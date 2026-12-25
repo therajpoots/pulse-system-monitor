@@ -635,6 +635,12 @@ pub fn kv_list(ui: &mut Ui, id: &str, rows: &[(String, String)]) {
     if rows.is_empty() {
         return;
     }
+    let kept: Vec<(String, String)>;
+    let mut rows = rows;
+    if rows.iter().any(|(_, value)| value.contains(" ·")) {
+        kept = rows.iter().map(|(name, value)| (name.clone(), dots_stay(value))).collect();
+        rows = &kept;
+    }
     let width = ui.available_width().max(60.0);
     let name_font = FontId::proportional(11.0);
     let value_font = FontId::monospace(11.5);

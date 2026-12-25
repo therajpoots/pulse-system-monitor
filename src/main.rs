@@ -1248,6 +1248,8 @@ impl App {
         const CLOCK_W: f32 = 66.0;
         let buttons_left = rect.right() - 21.0 - BUTTON_W * buttons as f32;
         let mut clock_fits = true;
+        // where the row of facts about the computer ends
+        let mut chips_end = rect.left();
         let gpu_load = snap
             .gpus
             .first()
@@ -1329,6 +1331,7 @@ impl App {
                 painter.galley(pos2(r.left() + 24.0, r.top() + 4.0), galley, MUTED());
                 x += w + 6.0;
             }
+            chips_end = x;
         }
 
         let y = cy;
@@ -1479,7 +1482,12 @@ impl App {
                 if sources::osd::AVAILABLE {
                     keys += " · Ctrl+Shift+O overlay";
                 }
-                ui.painter().text(pos2(right, rect.top() + 42.0), Align2::RIGHT_CENTER, keys, FontId::proportional(9.5), DIM());
+                // on a small screen the computer's own chips come first
+                let room = right - chips_end - 12.0;
+                if room >= 150.0 {
+                    let (keys, font) = widgets::fit_text(ui.painter(), &keys, 9.5, 9.0, room, DIM());
+                    ui.painter().text(pos2(right, rect.top() + 42.0), Align2::RIGHT_CENTER, keys, font, DIM());
+                }
             }
             response.on_hover_text("Drag to move");
         }

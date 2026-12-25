@@ -41,6 +41,8 @@ pub struct Flow<'a> {
     least: Option<f32>,
     /// How many rows of each card can take more height, in the frame before and in this one.
     airy: [Vec<usize>; 2],
+    /// Where the page may be drawn, while this flow scrolls and keeps to its own part of it.
+    whole: Option<Rect>,
 }
 
 /// Number of card columns that fit in `width` points.
@@ -387,6 +389,13 @@ fn heights_of(cards: &[Size], space: f32) -> Vec<f32> {
     heights
 }
 
+/// Whether so little is left of several cards that a page is read better by scrolling all of it.
+/// Happens on small screens only.
+fn crammed(slots: &[(usize, Rect)], sizes: &[Size]) -> bool {
+    let low = |(slot, size): &(&(usize, Rect), &Size)| slot.1.height() < 200.0 && slot.1.height() < 0.5 * size.least;
+    slots.iter().zip(sizes).filter(low).count() >= 2
+}
+
 /// Column and rectangle of every card.
 fn place(columns: &[Vec<usize>], sizes: &[Size], corner: Pos2, col_w: f32, gap: f32, avail: f32) -> Vec<(usize, Rect)> {
     let mut slots = vec![(0usize, Rect::NOTHING); sizes.len()];
@@ -403,7 +412,7 @@ fn place(columns: &[Vec<usize>], sizes: &[Size], corner: Pos2, col_w: f32, gap: 
 }
 
 /// What a flow in the fitted layout remembers from frame to frame besides the heights of its cards.
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Default)]
 struct Fitted {
     /// Number of cards, and the width and height of the place they are arranged for.
     shape: (usize, i32, i32),
@@ -417,6 +426,8 @@ struct Fitted {
     thought: u64,
     /// Heights and columns for which a better arrangement was looked for last.
     arranged: u64,
+    /// The screen is too small for these cards: the page scrolls until all of them fit.
+    scrolls: bool,
 }
 
 impl Fitted {
@@ -501,28 +512,33 @@ impl<'a> Flow<'a> {
             _ => n,
         };
         let col_w = ((rect.width() - gap * (n_eff as f32 - 1.0)) / n_eff as f32).max(60.0).floor();
+        let heights: Vec<[i32; 2]> = prev.iter().map(|size| [size.least, size.full].map(|h| h.round() as i32)).collect();
+        let arranged = egui::util::hash((heights, &prev_cols, n_eff, fit.map(|avail| avail.round() as i32)));
+        if let Some(avail) = fit.filter(|_| fitted.scrolls && fitted.arranged != arranged) {
+            fitted.arranged = arranged;
+            fitted.scrolls = cut_away(&arrange(&prev, n_eff, gap, avail, false), &prev, gap, avail) > 0.0;
+        }
         let mut slots = match fit {
-            Some(avail) if !prev.is_empty() => {
+            Some(avail) if !prev.is_empty() && !fitted.scrolls => {
                 // cards keep their columns from frame to frame, so none of them hops when a neighbour's
                 // text re-wraps; pinned ones decide the columns themselves
                 let kept = n_eff == prev_n && prev_cols.len() == prev.len() && prev_cols.iter().all(|c| *c < n_eff) && !pinned;
                 let columns = if kept {
                     let mut columns = vec![Vec::new(); n_eff];
                     prev_cols.iter().enumerate().for_each(|(i, c)| columns[*c].push(i));
-                    if fitted.settling(parent.input(|i| i.time)) {
-                        let heights: Vec<[i32; 2]> = prev.iter().map(|size| [size.least, size.full].map(|h| h.round() as i32)).collect();
-                        let arranged = egui::util::hash((heights, &prev_cols, avail.round() as i32));
-                        if fitted.arranged != arranged {
-                            fitted.arranged = arranged;
-                            improve(&mut columns, &prev, gap, avail, true);
-                        }
+                    if fitted.settling(parent.input(|i| i.time)) && fitted.arranged != arranged {
+                        fitted.arranged = arranged;
+                        improve(&mut columns, &prev, gap, avail, true);
                     }
                     columns
                 } else {
                     arrange(&prev, n_eff, gap, avail, true)
                 };
                 crate::layoutlog::columns(id, &columns, parent.input(|i| i.time));
-                place(&columns, &prev, rect.min, col_w, gap, avail)
+                let slots = place(&columns, &prev, rect.min, col_w, gap, avail);
+                // told by heights measured in as many columns as there can be
+                fitted.scrolls = n_eff == prev_n && n_eff == n.min(prev.len()) && crammed(&slots, &prev);
+                slots
             }
             _ => Vec::new(),
         };
@@ -530,26 +546,24 @@ impl<'a> Flow<'a> {
             parent.ctx().data_mut(|d| d.insert_temp(id.with("fitted"), fitted));
         }
         // more cards than the screen can hold even at their minimum height (the 24 h
-        // history with every metric): this flow scrolls as a page instead
+        // history with every metric), or a small screen: this flow scrolls as a page instead
         let mut scroll = None;
         if let Some(avail) = fit {
-            if slots.iter().any(|(_, r)| r.bottom() > rect.top() + avail + 1.0) {
+            if fitted.scrolls || slots.iter().any(|(_, r)| r.bottom() > rect.top() + avail + 1.0) {
                 slots.clear();
                 let scroll_id = id.with("scroll");
                 let content_h: f32 = parent.ctx().data(|d| d.get_temp(scroll_id)).unwrap_or(0.0);
-                let mut offset: f32 = parent.ctx().data(|d| d.get_temp(scroll_id.with("offset"))).unwrap_or(0.0);
-                let area = Rect::from_min_size(rect.min, vec2(rect.width(), avail));
-                if parent.rect_contains_pointer(area) {
-                    let delta = parent.ctx().input(|i| i.smooth_scroll_delta.y);
-                    if delta != 0.0 {
-                        offset -= delta;
-                    }
-                }
-                offset = offset.clamp(0.0, (content_h - avail).max(0.0));
-                parent.ctx().data_mut(|d| d.insert_temp(scroll_id.with("offset"), offset));
-                scroll = Some((offset, avail));
+                let offset: f32 = parent.ctx().data(|d| d.get_temp(scroll_id.with("offset"))).unwrap_or(0.0);
+                scroll = Some((offset.clamp(0.0, (content_h - avail).max(0.0)), avail));
             }
         }
+        // what scrolls stays below the head of the page
+        let whole = scroll.map(|(_, avail)| {
+            let whole = parent.clip_rect();
+            let own = Rect::from_min_max(pos2(whole.left(), rect.top() - 1.0), pos2(whole.right(), rect.top() + avail));
+            parent.set_clip_rect(whole.intersect(own));
+            whole
+        });
         let mut bottoms = vec![rect.top(); n_eff];
         for (c, r) in &slots {
             bottoms[*c] = bottoms[*c].max(r.bottom() + gap);
@@ -575,6 +589,7 @@ impl<'a> Flow<'a> {
             index: 0,
             least: None,
             airy: [airy, Vec::new()],
+            whole,
         }
     }
 
@@ -742,7 +757,17 @@ impl Drop for Flow<'_> {
             // page-scroll fallback: remember the content height and draw a thin scrollbar
             let content_h = (content_bottom - self.top).max(1.0);
             let scroll_id = self.id.with("scroll");
-            self.parent.ctx().data_mut(|d| d.insert_temp(scroll_id, content_h));
+            // what a list in one of the cards has not used of the wheel moves the page
+            let area = Rect::from_min_max(pos2(self.left, self.top), pos2(self.right, self.top + avail));
+            let wheel = if self.parent.rect_contains_pointer(area) { self.parent.ctx().input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+            let next = (offset - wheel).clamp(0.0, (content_h - avail).max(0.0));
+            self.parent.ctx().data_mut(|d| {
+                d.insert_temp(scroll_id, content_h);
+                d.insert_temp(scroll_id.with("offset"), next);
+            });
+            if next != offset {
+                self.parent.ctx().request_repaint();
+            }
             if content_h > avail {
                 let track = Rect::from_min_max(pos2(self.right - 6.0, self.top + 2.0), pos2(self.right - 2.0, self.top + avail - 2.0));
                 let handle_h = (track.height() * avail / content_h).max(24.0);
@@ -751,6 +776,9 @@ impl Drop for Flow<'_> {
                 painter.rect_filled(track, 2.0, faint(6));
                 painter.rect_filled(Rect::from_min_size(pos2(track.left(), handle_y), vec2(track.width(), handle_h)), 2.0, faint(40));
             }
+        }
+        if let Some(whole) = self.whole {
+            self.parent.set_clip_rect(whole);
         }
         self.parent
             .allocate_rect(Rect::from_min_max(pos2(self.left, self.top), pos2(self.right, bottom)), Sense::hover());
@@ -851,6 +879,18 @@ mod tests {
     fn a_pinned_card_keeps_its_side() {
         let sizes = [fixed(500.0), Size { pin: Some(true), ..elastic(80.0) }, fixed(300.0)];
         assert_eq!(arrange(&sizes, 2, GAP, 600.0, true), [vec![0, 2], vec![1]]);
+    }
+
+    #[test]
+    fn a_small_screen_scrolls_the_page() {
+        // the page System in two columns of a small screen: four cards of which a third is left
+        let sizes = [140.0, 100.0, 150.0, 130.0, 356.0, 290.0, 292.0, 262.0, 260.0].map(fixed);
+        let slots = |n: usize, avail: f32| place(&arrange(&sizes, n, GAP, avail, true), &sizes, Pos2::ZERO, 400.0, GAP, avail);
+        assert!(crammed(&slots(2, 560.0), &sizes));
+        // a large one, where one list scrolls
+        assert!(!crammed(&slots(4, 560.0), &sizes));
+        let long = [fixed(300.0), fixed(1_400.0), fixed(200.0)];
+        assert!(!crammed(&place(&[vec![0, 1], vec![2]], &long, Pos2::ZERO, 400.0, GAP, 460.0), &long));
     }
 
     #[test]
