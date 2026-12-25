@@ -1,0 +1,132 @@
+#!/bin/sh
+# Puts Pulse on any x86-64 Linux, for the present user, without root:
+#
+#   curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh
+#
+# The same line brings the newest version later. This takes Pulse away again:
+#
+#   curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh -s -- --remove
+set -eu
+
+name=pulse-system-monitor
+project=therajpoots/$name
+file=pulse-linux-x86_64
+release=${PULSE_RELEASE:-https://github.com/$project/releases/latest/download}
+pictures=https://raw.githubusercontent.com/$project/main/assets/linux
+
+programs=$HOME/.local/bin
+share=${XDG_DATA_HOME:-$HOME/.local/share}
+entry=$share/applications/$name.desktop
+icons=$share/icons/hicolor
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'Pulse was not installed: %s\n' "$*" >&2; exit 1; }
+there() { command -v "$1" >/dev/null 2>&1; }
+
+# get <address> <file>
+get() {
+    if there curl; then
+        curl -fsSL --retry 2 -o "$2" "$1"
+    elif there wget; then
+        wget -q -O "$2" "$1"
+    else
+        fail 'curl or wget is needed.'
+    fi
+}
+
+# the menu of the desktop reads its entries again
+refresh() {
+    ! there update-desktop-database || update-desktop-database -q "$share/applications" 2>/dev/null || true
+    ! there gtk-update-icon-cache || gtk-update-icon-cache -q -t "$icons" 2>/dev/null || true
+}
+
+remove() {
+    rm -f "$programs/$name" "$entry" "$icons/48x48/apps/$name.png" "$icons/128x128/apps/$name.png" "$icons/256x256/apps/$name.png"
+    refresh
+    say 'Pulse is gone. Its settings and its history still lie in '"$share/pulse"'; delete that folder to forget them, too.'
+}
+
+# which of the libraries that every desktop has are missing, and how to get them
+libraries() {
+    known=$(PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2>/dev/null) || return 0
+    [ -n "$known" ] || return 0
+    missing=
+    for library in libX11.so.6 libXcursor.so.1 libXi.so.6 libXrandr.so.2 libxkbcommon.so.0 libxkbcommon-x11.so.0; do
+        case $known in *"$library"*) ;; *) missing="$missing $library" ;; esac
+    done
+    case $known in *libGL.so.1* | *libEGL.so.1*) ;; *) missing="$missing libGL.so.1" ;; esac
+    [ -n "$missing" ] || return 0
+    say "These libraries are missing on this system:$missing"
+    if there apt-get; then
+        say '  sudo apt install libgl1 libx11-6 libxcursor1 libxi6 libxrandr2 libxkbcommon0 libxkbcommon-x11-0'
+    elif there dnf; then
+        say '  sudo dnf install mesa-libGL libX11 libXcursor libXi libXrandr libxkbcommon libxkbcommon-x11'
+    elif there pacman; then
+        say '  sudo pacman -S --needed mesa libx11 libxcursor libxi libxrandr libxkbcommon libxkbcommon-x11'
+    elif there zypper; then
+        say '  sudo zypper install Mesa-libGL1 libX11-6 libXcursor1 libXi6 libXrandr2 libxkbcommon0 libxkbcommon-x11-0'
+    fi
+}
+
+install_it() {
+    [ "$(uname -s)" = Linux ] || fail 'this is not Linux. For Windows there is Pulse.exe on the page of the project.'
+    case $(uname -m) in
+        x86_64 | amd64) ;;
+        *) fail "there is no file for $(uname -m) yet, only for x86-64. It can be built from its source." ;;
+    esac
+    libc=$(getconf GNU_LIBC_VERSION 2>/dev/null | cut -d ' ' -f 2) || libc=
+    [ -n "$libc" ] || fail 'it needs glibc, which this distribution (Alpine or another one with musl) does not have.'
+    oldest=$(printf '%s\n2.28\n' "$libc" | sort -t . -k 1,1n -k 2,2n | head -n 1)
+    [ "$oldest" = 2.28 ] || fail "it needs glibc 2.28 or later, and here is $libc."
+
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
+    say 'Loading Pulse from GitHub ...'
+    get "$release/$file" "$work/$file" || fail 'the file could not be loaded.'
+    get "$release/SHA256SUMS.txt" "$work/sums" || fail 'the list of fingerprints could not be loaded.'
+    wanted=$(awk -v file="$file" '$2 == file || $2 == "*" file { print $1 }' "$work/sums")
+    found=$(sha256sum "$work/$file" | cut -d ' ' -f 1)
+    [ -n "$wanted" ] && [ "$wanted" = "$found" ] || fail 'the file is not the one that was released. Please try again.'
+
+    mkdir -p "$programs" "$share/applications"
+    chmod 755 "$work/$file"
+    # beside its place first: a Pulse that runs keeps its old file until it ends
+    cp "$work/$file" "$programs/.$name.new"
+    mv -f "$programs/.$name.new" "$programs/$name"
+
+    for size in 48 128 256; do
+        if get "$pictures/$size.png" "$work/$size.png" 2>/dev/null; then
+            mkdir -p "$icons/${size}x$size/apps"
+            cp "$work/$size.png" "$icons/${size}x$size/apps/$name.png"
+        fi
+    done
+    cat > "$entry" <<END
+[Desktop Entry]
+Type=Application
+Name=Pulse
+GenericName=System Monitor
+Comment=What this computer is really doing
+Exec="$programs/$name"
+Icon=$name
+Terminal=false
+Categories=System;Monitor;
+Keywords=cpu;gpu;memory;network;temperature;battery;process;task;benchmark;
+StartupNotify=true
+END
+    refresh
+
+    say "Pulse is installed: $programs/$name"
+    libraries
+    case ":$PATH:" in
+        *":$programs:"*) say "Start it from the menu of your desktop, or with: $name" ;;
+        *) say "Start it from the menu of your desktop, or with: $programs/$name" ;;
+    esac
+}
+
+# at the end, so that a file that arrived only in part does nothing
+case ${1:-} in
+    --remove) remove ;;
+    '') install_it ;;
+    *) fail "the option $1 is not known; there is only --remove." ;;
+esac

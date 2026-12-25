@@ -12,10 +12,10 @@
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-4c9a2a)](LICENSE)
 
-| | Installer | Portable: one file, nothing to install |
-|---|---|---|
-| **Windows 10 and 11** | [Pulse-Setup.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse-Setup.exe) | [Pulse.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe) |
-| **Linux, x86-64** | [pulse-linux-amd64.deb](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb) for Debian, Ubuntu, Mint | [pulse-linux-x86_64](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64) |
+| | Installer | Portable: one file, nothing to install | Package |
+|---|---|---|---|
+| **Windows 10 and 11** | [Pulse-Setup.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse-Setup.exe) | [Pulse.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe) | [Pulse.msix](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.msix) ([how](#the-msix-package)) |
+| **Linux, x86-64** | [one line in a terminal](#linux) | [pulse-linux-x86_64](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64) | [pulse-linux-amd64.deb](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb) for Debian, Ubuntu, Mint |
 
 free and open source, no account, no advertisements
 
@@ -48,17 +48,47 @@ Everything works without administrator rights except FPS and the data use of eac
 
 The portable Pulse keeps its settings and history in the folder `Pulse-data` next to the file; to remove it, delete both. The installed one keeps them in `%LOCALAPPDATA%\Pulse` and goes away through *Settings > Apps* like any other program.
 
+### The MSIX package
+
+`Pulse.msix` is for those who install their programs as packages: Windows keeps the program and all its data in one place and removes both without a trace. The package has no paid signature, so a double click is not enough. Windows 11 installs it with these two lines, in a PowerShell that was started *as administrator*:
+
+```powershell
+Invoke-WebRequest https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.msix -OutFile $env:TEMP\Pulse.msix
+Add-AppxPackage -Path $env:TEMP\Pulse.msix -AllowUnsigned
+```
+
+The same lines bring a newer version. *Settings > Apps* takes it away, or `Get-AppxPackage Pulse.SystemMonitor | Remove-AppxPackage`. On Windows 10, take the installer.
+
 ## Linux
 
-Debian, Ubuntu and Mint: download the [package](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb) and open it, or
+One line in a terminal installs Pulse on any x86-64 distribution, with an entry in the menu and without root:
 
+```sh
+curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh
 ```
+
+The same with wget, where curl is missing:
+
+```sh
+wget -qO- https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh
+```
+
+[The script](install.sh) loads the newest release, checks its fingerprint (SHA-256) and puts it into `~/.local/bin`. If a library is missing, it says which one and how to get it. From then on Pulse updates itself, and the same line does it, too. This takes Pulse away again:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh -s -- --remove
+```
+
+As a package for Debian, Ubuntu and Mint:
+
+```sh
+wget https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb
 sudo apt install ./pulse-linux-amd64.deb
 ```
 
-Everywhere else, or without installing anything:
+Without installing anything:
 
-```
+```sh
 wget https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64
 chmod +x pulse-linux-x86_64
 ./pulse-linux-x86_64
@@ -68,7 +98,7 @@ chmod +x pulse-linux-x86_64
 
 First a C compiler, Git and curl, with the line of your distribution:
 
-```
+```sh
 sudo apt install -y build-essential git curl    # Debian, Ubuntu, Mint
 sudo dnf install -y gcc git curl                # Fedora
 sudo pacman -S --needed base-devel git curl     # Arch, Manjaro
@@ -76,7 +106,7 @@ sudo pacman -S --needed base-devel git curl     # Arch, Manjaro
 
 Then [Rust](https://rustup.rs), if it is not there yet, and Pulse:
 
-```
+```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 . "$HOME/.cargo/env"
 
@@ -88,7 +118,7 @@ cargo build --release
 
 On Debian, Ubuntu and Mint this makes a package of it and installs it, with an entry in the menu:
 
-```
+```sh
 .github/build-deb.sh
 sudo apt install ./pulse-linux-amd64.deb
 ```

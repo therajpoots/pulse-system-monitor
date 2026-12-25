@@ -49,12 +49,21 @@ jobs:
           ./.github/build-installer.ps1 Pulse.exe
           ./.github/installer-check.ps1 Pulse-Setup.exe
 
+      - name: MSIX package
+        shell: pwsh
+        run: |
+          ./.github/build-msix.ps1 Pulse.exe -Unsigned
+          # what the installed one left behind
+          Remove-Item "$env:LOCALAPPDATA\Pulse" -Recurse -Force -ErrorAction SilentlyContinue
+          ./.github/msix-check.ps1 Pulse.msix Pulse.exe -Unsigned
+
       - uses: actions/upload-artifact@v7
         with:
           name: program-windows
           path: |
             Pulse.exe
             Pulse-Setup.exe
+            Pulse.msix
           if-no-files-found: error
 
   # built on an old system, so that it also starts on Linux of the last seven years (glibc 2.28)
@@ -148,3 +157,9 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Pulse ${GITHUB_REF_NAME#v}" --notes-file notes.md files/* SHA256SUMS.txt
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+  # the shell command of the README, now with this release
+  linux-line:
+    name: Shell command for Linux
+    needs: publish
+    uses: ./.github/workflows/install.yml

@@ -177,7 +177,7 @@ impl View {
         };
         if crate::sources::package::packaged() {
             crate::sources::win::shell_open("ms-settings:startupapps");
-            self.said = Some((false, "A program from the Microsoft Store may not switch other programs, so Windows' own list is open now.".to_owned(), now));
+            self.said = Some((false, "Pulse is installed as a package, and such a program may not switch others. Windows' own list is open now.".to_owned(), now));
             return;
         }
         let (slot, sort) = (self.slot.clone(), self.sort);

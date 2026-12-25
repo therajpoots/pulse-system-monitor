@@ -135,7 +135,7 @@ pub fn give_up(ctx: &egui::Context, why: String) {
 
 /// Called with every frame: looks a while after the start and then once a day.
 pub fn tick(ctx: &egui::Context, wanted: bool, since_start: Duration) {
-    if package::packaged() {
+    if package::from_store() {
         return;
     }
     let due = SHARED.lock().is_ok_and(|s| s.looked.map_or(since_start > FIRST_LOOK, |at| at.elapsed() > NEXT_LOOK));
@@ -347,6 +347,18 @@ mod tests {
         assert!(!is_newer("0.5.0", "0.5.0") && !is_newer("0.4.9", "0.5.0"));
         // drafts and nonsense never count
         assert!(!is_newer("0.6.0-beta1", "0.5.0") && !is_newer("latest", "0.5.0") && !is_newer("", "0.5.0") && !is_newer("1.2.3.4", "0.5.0"));
+    }
+
+    /// Windows shows the one in the resources, and every PC compares it with the newest release.
+    #[test]
+    fn the_file_says_the_same_version() {
+        let (resources, version) = (include_str!("../assets/pulse.rc"), env!("CARGO_PKG_VERSION"));
+        for key in ["FileVersion", "ProductVersion"] {
+            assert!(resources.contains(&format!("\"{key}\", \"{version}\"")), "{key} in assets/pulse.rc is not {version}");
+        }
+        let numbers = version.replace('.', ",") + ",0";
+        assert_eq!(resources.matches(&format!("VERSION {numbers}")).count(), 2, "FILEVERSION and PRODUCTVERSION are not {numbers}");
+        assert!(include_str!("../CHANGELOG.md").contains(&format!("\n## {version} - ")), "CHANGELOG.md says nothing about {version}");
     }
 
     #[test]
