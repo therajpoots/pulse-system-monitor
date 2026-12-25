@@ -652,12 +652,7 @@ fn live(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, rows: V
 
 /// Height that is left in a panel; a sheet that is as tall as its content has none.
 fn room(ui: &Ui, natural: f32) -> f32 {
-    let height = ui.available_height();
-    if height < 1.0e5 {
-        height
-    } else {
-        natural
-    }
+    room_left(ui).unwrap_or(natural)
 }
 
 fn list_height(lines: usize) -> f32 {

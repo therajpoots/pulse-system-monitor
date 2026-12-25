@@ -2,8 +2,8 @@
 1 ICON "pulse.ico"
 1 24 "pulse.manifest"
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,7,0,0
- PRODUCTVERSION 0,7,0,0
+ FILEVERSION 0,7,1,0
+ PRODUCTVERSION 0,7,1,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -16,12 +16,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Pulse"
             VALUE "FileDescription", "Pulse - system vitals monitor: GPU, CPU, memory, storage, network, power, benchmarks"
-            VALUE "FileVersion", "0.7.0"
+            VALUE "FileVersion", "0.7.1"
             VALUE "InternalName", "pulse"
             VALUE "LegalCopyright", "Copyright (c) 2026 therajpoots, MIT licence"
             VALUE "OriginalFilename", "Pulse.exe"
             VALUE "ProductName", "Pulse"
-            VALUE "ProductVersion", "0.7.0"
+            VALUE "ProductVersion", "0.7.1"
         END
     END
     BLOCK "VarFileInfo"

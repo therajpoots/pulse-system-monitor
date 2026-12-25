@@ -6,8 +6,8 @@ use std::sync::Arc;
 use egui::epaint::Mesh;
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Layout, Pos2, Rect, RichText, Sense, Shape, Ui, UiBuilder, WidgetInfo, WidgetType};
 
+pub use crate::flow::*;
 use crate::theme::*;
-use crate::zoom;
 
 // ---- formatting ------------------------------------------------------------
 
@@ -251,9 +251,9 @@ pub fn ring_gauge(ui: &mut Ui, size: f32, frac: Option<f32>, color: Color32, val
             crate::theme::anim_tick(ui.ctx());
         }
     }
-    // the value shrinks to stay inside the ring ("14.91 GiB", "128.5 GiB", "1,024 MHz" …);
-    // in a small ring the decimals go before anything is cut off
-    let inner_w = size - 2.0 * stroke_w - 4.0;
+    // the value shrinks to stay inside the ring ("14.91 GiB", "128.5 GiB", "1,024 MHz" …) and
+    // off its line; in a small ring the decimals go before anything is cut off
+    let inner_w = size * 0.9 - 2.0 * stroke_w - 4.0;
     let mut candidates = vec![value.to_owned()];
     if let Some(dot) = value.find('.') {
         let rest = &value[dot + 1..];
@@ -343,10 +343,33 @@ pub fn sparkline_in(painter: &egui::Painter, rect: Rect, values: &[f32], max: f3
 
 /// Label + value on one line with a thin progress bar underneath.
 pub fn hbar(ui: &mut Ui, label: &str, value: &str, frac: Option<f32>, color: Color32) {
-    let height = 26.0;
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HBAR), Sense::hover());
+    hbar_in(ui.painter(), rect, label, value, frac, color);
+}
+
+/// Height of an `hbar`.
+const HBAR: f32 = 26.0;
+
+/// Several `hbar`s, two beside each other where there is room for the words of both. `widest` is
+/// the longest value there can be, so that the number of columns does not follow the numbers.
+pub fn hbars(ui: &mut Ui, widest: &str, bars: &[(&str, String, Option<f32>, Color32)]) {
+    const GAP: f32 = 18.0;
     let painter = ui.painter();
+    let long = |text: &str, font: FontId| painter.layout_no_wrap(text.to_owned(), font, TEXT()).size().x;
+    let name = bars.iter().map(|bar| long(bar.0, FontId::proportional(11.5))).fold(0.0, f32::max);
+    let width = ui.available_width();
+    let columns = if width >= 2.0 * (name + long(widest, FontId::monospace(11.5)) + 10.0) + GAP { 2 } else { 1 };
+    let bar_w = (width - GAP * (columns as f32 - 1.0)) / columns as f32;
+    let (area, _) = ui.allocate_exact_size(vec2(width, HBAR * bars.len().div_ceil(columns) as f32), Sense::hover());
+    // down the first column, then down the second
+    let rows = bars.len().div_ceil(columns).max(1);
+    for (i, (label, value, frac, color)) in bars.iter().enumerate() {
+        let corner = area.min + vec2((i / rows) as f32 * (bar_w + GAP), (i % rows) as f32 * HBAR);
+        hbar_in(ui.painter(), Rect::from_min_size(corner, vec2(bar_w, HBAR)), label, value, *frac, *color);
+    }
+}
+
+fn hbar_in(painter: &egui::Painter, rect: Rect, label: &str, value: &str, frac: Option<f32>, color: Color32) {
     painter.text(pos2(rect.left(), rect.top() + 6.0), Align2::LEFT_CENTER, label, FontId::proportional(11.5), MUTED());
     painter.text(pos2(rect.right(), rect.top() + 6.0), Align2::RIGHT_CENTER, value, FontId::monospace(11.5), TEXT());
     let bar = Rect::from_min_max(pos2(rect.left(), rect.top() + 17.0), pos2(rect.right(), rect.top() + 22.0));
@@ -400,18 +423,26 @@ pub fn tag(ui: &mut Ui, text: &str, color: Color32) {
     ui.painter().galley(rect.min + pad, galley, color);
 }
 
-/// Value over a small caption. Long values are truncated to the cell (full text on hover).
+/// Sizes of a value and of the caption under it, and how small they get where room is short.
+const STAT_VALUE: [f32; 2] = [13.5, 11.5];
+const STAT_NAME: [f32; 2] = [10.0, 9.0];
+
+/// Value over a small caption, made smaller to fit the cell; if that is not enough they are cut and
+/// shown whole on hover.
 pub fn stat(ui: &mut Ui, label: &str, value: &str, color: Color32) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
-        let max_w = ui.available_width();
-        let fits = ui.painter().layout_no_wrap(value.to_owned(), FontId::proportional(13.5), color).size().x <= max_w;
-        if fits || max_w < 30.0 {
-            ui.add(egui::Label::new(RichText::new(value).size(13.5).color(color)).wrap_mode(egui::TextWrapMode::Extend));
-        } else {
-            ui.add(egui::Label::new(RichText::new(value).size(13.5).color(color)).truncate()).on_hover_text(value);
+        let max_w = ui.available_width().max(30.0);
+        for (text, [size, least], color) in [(value, STAT_VALUE, color), (label, STAT_NAME, MUTED())] {
+            let (shown, font) = fit_text(ui.painter(), text, size, least, max_w, color);
+            // smaller letters stand on the same line as the large ones beside them
+            let missing = ui.fonts(|f| f.row_height(&FontId::proportional(size)) - f.row_height(&font));
+            ui.add_space(missing.max(0.0));
+            let response = ui.add(egui::Label::new(RichText::new(&shown).size(font.size).color(color)).wrap_mode(egui::TextWrapMode::Extend));
+            if shown != text {
+                response.on_hover_text(text);
+            }
         }
-        ui.add(egui::Label::new(RichText::new(label).size(10.0).color(MUTED())).truncate());
     });
 }
 
@@ -420,27 +451,75 @@ pub fn together<const N: usize>(parts: [String; N]) -> String {
     parts.into_iter().filter(|part| !part.trim().is_empty()).collect::<Vec<_>>().join("  ·  ")
 }
 
-/// Grid of stats, `columns` wide.
+/// Grid of stats, `columns` wide. One that needs more room than a column has gets two or more, and
+/// small ones that follow fill the gaps beside it.
 pub fn stat_grid(ui: &mut Ui, id: &str, columns: usize, items: &[(String, String)]) {
+    stat_rows(ui, id, columns, items, usize::MAX);
+}
+
+/// `stat_grid` with at most this many rows; what does not find room is left out.
+pub fn stat_rows(ui: &mut Ui, id: &str, columns: usize, items: &[(String, String)], most_rows: usize) {
+    const GAP: egui::Vec2 = vec2(14.0, 8.0);
     // what a dash stands for on Windows comes with the next reading or with more rights; Linux
     // never tells it
     let known = |(_, value): &&(String, String)| cfg!(windows) || !value.chars().all(|c| matches!(c, '\u{2014}' | '/' | ' '));
     let items: Vec<&(String, String)> = items.iter().filter(known).collect();
-    if items.is_empty() {
+    if items.is_empty() || most_rows == 0 {
         return;
     }
-    egui::Grid::new(id)
-        .num_columns(columns)
-        .spacing([14.0, 8.0])
-        .min_col_width(ui.available_width() / columns as f32 - 14.0)
-        .show(ui, |ui| {
-            for (i, (label, value)) in items.iter().enumerate() {
-                stat(ui, label, value, TEXT());
-                if (i + 1) % columns == 0 {
-                    ui.end_row();
+    let columns = columns.max(1);
+    let width = ui.available_width();
+    let cell_w = ((width - GAP.x * (columns as f32 - 1.0)) / columns as f32).max(20.0);
+    // how many columns each takes; never fewer again, or the others would jump about with a number
+    let id = ui.make_persistent_id(("stats", id, columns, width.round() as i32));
+    let mut spans: Vec<usize> = ui.data(|d| d.get_temp(id)).filter(|known: &Vec<usize>| known.len() == items.len()).unwrap_or_else(|| vec![1; items.len()]);
+    let mut grown = false;
+    for (span, (label, value)) in spans.iter_mut().zip(&items) {
+        let wide = |text: &str, size: f32| ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(size), TEXT()).size().x;
+        let needs = wide(value, STAT_VALUE[1]).max(wide(label, STAT_NAME[1]));
+        let count = (((needs + GAP.x) / (cell_w + GAP.x) - 0.01).ceil() as usize).clamp(1, columns);
+        grown |= count > *span;
+        *span = count.max(*span);
+    }
+    let (places, rows) = stat_places(&spans, columns);
+    if grown {
+        ui.data_mut(|d| d.insert_temp(id, spans.clone()));
+    }
+
+    let row_h = ui.fonts(|f| (f.row_height(&FontId::proportional(STAT_VALUE[0])) + f.row_height(&FontId::proportional(STAT_NAME[0])) + 1.0).ceil());
+    let rows = rows.min(most_rows);
+    let (area, _) = ui.allocate_exact_size(vec2(width, (row_h + GAP.y) * rows as f32 - GAP.y), Sense::hover());
+    for (i, (((row, column), span), (label, value))) in places.into_iter().zip(&spans).zip(&items).enumerate() {
+        let corner = area.min + vec2(column as f32 * (cell_w + GAP.x), row as f32 * (row_h + GAP.y));
+        let place = Rect::from_min_size(corner, vec2(cell_w * *span as f32 + GAP.x * (*span as f32 - 1.0), row_h));
+        if row < rows && ui.is_rect_visible(place) {
+            let mut cell = ui.new_child(UiBuilder::new().id_salt((id, i)).max_rect(place).layout(Layout::top_down(Align::Min)));
+            stat(&mut cell, label, value, TEXT());
+        }
+    }
+}
+
+/// Row and column of cells that are some columns wide, each in the first gap that takes it; and the
+/// number of rows.
+fn stat_places(spans: &[usize], columns: usize) -> (Vec<(usize, usize)>, usize) {
+    let mut rows: Vec<Vec<bool>> = Vec::new();
+    let places = spans
+        .iter()
+        .map(|span| {
+            let span = (*span).clamp(1, columns);
+            for row in 0.. {
+                if row == rows.len() {
+                    rows.push(vec![false; columns]);
+                }
+                if let Some(column) = (0..=columns - span).find(|c| rows[row][*c..c + span].iter().all(|taken| !taken)) {
+                    rows[row][column..column + span].fill(true);
+                    return (row, column);
                 }
             }
-        });
+            unreachable!()
+        })
+        .collect();
+    (places, rows.len())
 }
 
 /// Where the rows of a name/value list go: found once, used until a text or the width changes.
@@ -448,6 +527,8 @@ struct PairLayout {
     columns: Vec<PairColumn>,
     column_w: f32,
     height: f32,
+    /// How many names do not find room.
+    cut: usize,
 }
 
 struct PairColumn {
@@ -508,7 +589,8 @@ impl PairLayout {
             })
             .collect();
         let height = columns.iter().map(|c| c.rows.iter().sum::<f32>()).fold(0.0, f32::max);
-        Self { columns, column_w, height }
+        let cut = names.iter().filter(|w| **w > (column_w - 2.0 * PAIR_PAD) * 0.45 + 0.5).count();
+        Self { columns, column_w, height, cut }
     }
 
     fn wrapped(&self) -> usize {
@@ -544,7 +626,7 @@ pub fn kv_list(ui: &mut Ui, id: &str, rows: &[(String, String)]) {
             };
             let most = (((width + PAIR_GAP) / (NARROWEST + PAIR_GAP)) as usize).clamp(1, 4).min(rows.len());
             let mut best = PairLayout::new(width, 1, &names, &value_height);
-            let one_column_wrapped = best.wrapped();
+            let (one_column_wrapped, one_column_cut) = (best.wrapped(), best.cut);
             let before = known.map(|(_, layout)| layout.columns.len());
             for count in 2..=most {
                 let next = PairLayout::new(width, count, &names, &value_height);
@@ -552,7 +634,7 @@ pub fn kv_list(ui: &mut Ui, id: &str, rows: &[(String, String)]) {
                 // the number of columns in use is kept while it is nearly as good
                 let saved = best.height - next.height;
                 let needed = if before == Some(count) { -0.5 } else { 1.5 } * PAIR_ROW;
-                if saved > needed && next.wrapped() <= one_column_wrapped + rows.len() / 3 {
+                if saved > needed && next.cut <= one_column_cut && next.wrapped() <= one_column_wrapped + rows.len() / 3 {
                     best = next;
                 }
             }
@@ -700,6 +782,7 @@ pub fn section_icon(ui: &mut Ui, icon: crate::icons::Icon, title: &str, right: O
 
 /// Section title with a `badge` (words, colour, glow) behind it, for which the note makes room.
 pub fn section_with(ui: &mut Ui, icon: crate::icons::Icon, title: &str, sign: Option<(&str, Color32, f32)>, right: Option<&str>) {
+    crate::layoutlog::title(title);
     ui.horizontal(|ui| {
         let (icon_rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
         ui.painter().rect_filled(icon_rect, 5.0, accent().gamma_multiply(0.16));
@@ -873,6 +956,17 @@ pub fn action_button(ui: &mut Ui, icon: Option<crate::icons::Icon>, text: &str, 
 /// Outlined button for everything that is not the main action.
 pub fn ghost_button(ui: &mut Ui, icon: Option<crate::icons::Icon>, text: &str, color: Color32) -> egui::Response {
     paint_button(ui, icon, text, color, true, false)
+}
+
+/// A word that can be clicked, for small things beside others ("all", "none").
+pub fn word_button(ui: &mut Ui, text: &str, color: Color32) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(10.5), color);
+    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(10.0, 7.0), Sense::click());
+    if response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, 6.0, color.gamma_multiply(0.16));
+    }
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
+    named(response, text).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn paint_button(ui: &mut Ui, icon: Option<crate::icons::Icon>, text: &str, color: Color32, enabled: bool, solid: bool) -> egui::Response {
@@ -1304,7 +1398,7 @@ pub fn card<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// Fill, border, shadow (light theme) and dots (dark theme) of a card that covers exactly `outer`.
-fn card_background(painter: &egui::Painter, outer: Rect) -> Shape {
+pub(crate) fn card_background(painter: &egui::Painter, outer: Rect) -> Shape {
     let p = palette();
     let frame = egui::Frame::new()
         .fill(p.card)
@@ -1406,6 +1500,15 @@ pub fn fit_text_in(painter: &egui::Painter, text: &str, family: egui::FontFamily
     if width(text, &font) <= max_w {
         return (text.to_owned(), font);
     }
+    // several statements with dots between them: rather fewer of them than half a word
+    let mut whole = text;
+    while let Some((before, _)) = whole.rsplit_once(" · ") {
+        whole = before.trim_end();
+        if width(whole, &font) <= max_w {
+            crate::layoutlog::shortened(text, whole);
+            return fit_text_in(painter, whole, font.family, size, min_size, max_w, color);
+        }
+    }
     // how many characters fit in front of the "…"
     let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
     let cut = |n: usize| text[..ends[n]].trim_end().to_owned() + "…";
@@ -1418,6 +1521,7 @@ pub fn fit_text_in(painter: &egui::Painter, text: &str, family: egui::FontFamily
             too_many = middle;
         }
     }
+    crate::layoutlog::shortened(text, &cut(fits));
     (cut(fits), font)
 }
 
@@ -1541,512 +1645,6 @@ pub fn mono_colored(ui: &mut Ui, text: &str, color: Color32) {
     ui.label(RichText::new(text).size(11.5).monospace().color(color));
 }
 
-// ---- responsive card flow --------------------------------------------------
-
-/// Packs cards into `n` columns (shortest column first) so the same tab
-/// re-arranges itself when the window is resized. Every card gets an explicit
-/// rectangle: the frame is painted at exactly that rectangle and the content is
-/// clipped to it, so cards can never overlap or run into a neighbouring column.
-///
-/// With `fit` (full-screen / maximised), the card heights measured in the
-/// previous frame are scaled so every column fills the available height: the
-/// page never scrolls, and a card whose content is taller than its slot scrolls
-/// inside the card instead.
-pub struct Flow<'a> {
-    parent: &'a mut Ui,
-    left: f32,
-    top: f32,
-    right: f32,
-    col_w: f32,
-    gap: f32,
-    fit: Option<f32>,
-    id: egui::Id,
-    /// What the cards are known by: the same for every column count.
-    cards: egui::Id,
-    /// A double click opens a card as a sheet (not in the settings).
-    zoomable: bool,
-    prev: Vec<f32>,
-    prev_flex: Vec<bool>,
-    n_eff: usize,
-    slots: Vec<(usize, Rect)>,
-    /// Page-scroll fallback in the fitted layout: (offset, visible height).
-    scroll: Option<(f32, f32)>,
-    bottoms: Vec<f32>,
-    measured: Vec<f32>,
-    flex: Vec<bool>,
-    pins: Vec<Pin>,
-    cols: Vec<usize>,
-    index: usize,
-}
-
-/// Number of card columns that fit in `width` points.
-pub fn flow_columns(width: f32) -> usize {
-    ((width + 8.0) / 460.0).floor().clamp(1.0, 4.0) as usize
-}
-
-/// Height for a chart that should use the rest of its card in the fitted
-/// (full-screen) layout: `natural` elsewhere, at most `max`.
-pub fn fill_height(ui: &Ui, natural: f32, max: f32) -> f32 {
-    let avail = ui.available_height();
-    if avail.is_finite() && avail < 1.0e5 {
-        flow_flex(ui, ui.min_rect().height() + natural);
-        avail.min(max).max(40.0)
-    } else {
-        natural
-    }
-}
-
-const FLOW_MARGIN: egui::Vec2 = vec2(12.0, 8.0);
-
-/// Called from inside a flow card whose content can use any height (history
-/// fillers, long lists, charts): `min_height` is the content it needs at least.
-/// In the fitted layout such a card takes the spare height of its column instead
-/// of competing with the fixed cards next to it.
-pub fn flow_flex(ui: &Ui, min_height: f32) {
-    ui.ctx().data_mut(|d| {
-        let id = egui::Id::new("flow_flex_hint");
-        let current: f32 = d.get_temp(id).unwrap_or(0.0);
-        d.insert_temp(id, current.max(min_height));
-    });
-}
-
-/// Which column a card is pinned to: `Some(true)` = the rightmost, `Some(false)` = the leftmost.
-type Pin = Option<bool>;
-
-/// Height of the tallest column when the cards are packed shortest-column-first into `k` columns.
-fn packed_height(heights: &[f32], k: usize, gap: f32) -> f32 {
-    let mut totals = vec![0.0f32; k.max(1)];
-    for h in heights {
-        let c = (0..totals.len()).min_by(|a, b| totals[*a].partial_cmp(&totals[*b]).unwrap()).unwrap_or(0);
-        if totals[c] > 0.0 {
-            totals[c] += gap;
-        }
-        totals[c] += h;
-    }
-    totals.iter().cloned().fold(0.0, f32::max)
-}
-
-fn fit_slots(heights: &[f32], flex: &[bool], pins: &[Pin], sticky: Option<&[usize]>, n: usize, left: f32, top: f32, col_w: f32, gap: f32, avail: f32) -> Vec<(usize, Rect)> {
-    let n = n.max(1);
-    let mut members: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut totals = vec![0.0f32; n];
-    // the same cards keep their columns from frame to frame (only the heights are re-fitted),
-    // so a card does not hop between columns when a neighbour's text re-wraps
-    if let Some(cols) = sticky.filter(|c| c.len() == heights.len() && c.iter().all(|c| *c < n)) {
-        for (i, h) in heights.iter().enumerate() {
-            let c = cols[i];
-            if !members[c].is_empty() {
-                totals[c] += gap;
-            }
-            totals[c] += h;
-            members[c].push(i);
-        }
-        return place(&members, heights, flex, n, left, top, col_w, gap, avail);
-    }
-    // pinned cards first: they own their column when it is flexible (a status panel kept to one side)
-    let mut reserved = vec![false; n];
-    for (i, h) in heights.iter().enumerate() {
-        if let Some(right) = pins.get(i).copied().flatten() {
-            let c = if right { n - 1 } else { 0 };
-            if !members[c].is_empty() {
-                totals[c] += gap;
-            }
-            totals[c] += h;
-            members[c].push(i);
-            if n > 1 && flex.get(i).copied().unwrap_or(false) {
-                reserved[c] = true;
-            }
-        }
-    }
-    for (i, h) in heights.iter().enumerate() {
-        if pins.get(i).copied().flatten().is_some() {
-            continue;
-        }
-        let c = (0..n)
-            .filter(|c| !reserved[*c] || reserved.iter().all(|r| *r))
-            .min_by(|a, b| totals[*a].partial_cmp(&totals[*b]).unwrap())
-            .unwrap_or(0);
-        if !members[c].is_empty() {
-            totals[c] += gap;
-        }
-        totals[c] += h;
-        members[c].push(i);
-    }
-    place(&members, heights, flex, n, left, top, col_w, gap, avail)
-}
-
-fn place(members: &[Vec<usize>], heights: &[f32], flex: &[bool], n: usize, left: f32, top: f32, col_w: f32, gap: f32, avail: f32) -> Vec<(usize, Rect)> {
-    let _ = n;
-    let mut slots = vec![(0usize, Rect::NOTHING); heights.len()];
-    for (c, cards) in members.iter().enumerate() {
-        if cards.is_empty() {
-            continue;
-        }
-        let k = cards.len();
-        let space = avail - gap * (k as f32 - 1.0);
-        let natural: f32 = cards.iter().map(|&i| heights[i]).sum();
-        let mut sizes: Vec<f32> = cards.iter().map(|&i| heights[i]).collect();
-        if natural > space + 0.5 {
-            // shrink proportionally, but no card below its floor (it scrolls inside instead)
-            let floor = |h: f32| h.min(96.0);
-            let mut fixed = vec![false; k];
-            loop {
-                let fixed_sum: f32 = sizes.iter().zip(&fixed).filter(|(_, f)| **f).map(|(s, _)| *s).sum();
-                let free_nat: f32 = cards.iter().zip(&fixed).filter(|(_, f)| !**f).map(|(&i, _)| heights[i]).sum();
-                let s = ((space - fixed_sum) / free_nat.max(1.0)).max(0.0);
-                let mut changed = false;
-                for (j, &i) in cards.iter().enumerate() {
-                    if fixed[j] {
-                        continue;
-                    }
-                    let want = heights[i] * s;
-                    if want < floor(heights[i]) {
-                        sizes[j] = floor(heights[i]);
-                        fixed[j] = true;
-                        changed = true;
-                    } else {
-                        sizes[j] = want;
-                    }
-                }
-                if !changed {
-                    break;
-                }
-            }
-        } else if natural < space - 0.5 && cards.iter().any(|&i| flex.get(i).copied().unwrap_or(false)) {
-            // flexible cards (history fillers, lists, charts) take the spare height
-            let extra = space - natural;
-            let flex_count = cards.iter().filter(|&&i| flex.get(i).copied().unwrap_or(false)).count() as f32;
-            for (j, &i) in cards.iter().enumerate() {
-                if flex.get(i).copied().unwrap_or(false) {
-                    sizes[j] = heights[i] + extra / flex_count;
-                }
-            }
-        } else if natural < space - 0.5 {
-            // stretch so the column is used to the bottom: the extra goes mostly to the
-            // taller cards (weight h²) and no card grows past 2.4× its natural height
-            let extra = space - natural;
-            let weight_sum: f32 = cards.iter().map(|&i| heights[i] * heights[i]).sum::<f32>().max(1.0);
-            let mut left = extra;
-            for (j, &i) in cards.iter().enumerate() {
-                let share = extra * heights[i] * heights[i] / weight_sum;
-                let grown = (heights[i] + share).min(heights[i] * 2.4);
-                left -= grown - heights[i];
-                sizes[j] = grown;
-            }
-            // whatever the caps left over goes to the cards that still have room, by weight
-            if left > 1.0 {
-                let room: f32 = cards.iter().enumerate().map(|(j, &i)| (heights[i] * 2.4 - sizes[j]).max(0.0)).sum();
-                if room > 0.0 {
-                    for (j, &i) in cards.iter().enumerate() {
-                        let r = (heights[i] * 2.4 - sizes[j]).max(0.0);
-                        sizes[j] += left.min(room) * r / room;
-                    }
-                }
-            }
-        }
-        let x = left + c as f32 * (col_w + gap);
-        let mut y = top;
-        for (j, &i) in cards.iter().enumerate() {
-            let h = sizes[j].round();
-            slots[i] = (c, Rect::from_min_size(pos2(x, y), vec2(col_w, h)));
-            y += h + gap;
-        }
-    }
-    slots
-}
-
-impl<'a> Flow<'a> {
-    pub fn new(parent: &'a mut Ui, n: usize) -> Self {
-        Self::with_fit(parent, n, None, 0)
-    }
-
-    /// `fit` = the height the cards must fill (full-screen tabs); `salt` keeps the
-    /// measurements of several flows drawn in the same place apart.
-    pub fn with_fit(parent: &'a mut Ui, n: usize, fit: Option<f32>, salt: usize) -> Self {
-        let rect = parent.available_rect_before_wrap();
-        let gap = 12.0;
-        let cards = parent.id().with("flow_card").with(salt);
-        let id = parent.id().with("flow_heights").with(salt).with(n);
-        let (prev, prev_n, prev_flex, prev_pins): (Vec<f32>, usize, Vec<bool>, Vec<Pin>) = parent.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
-        let prev_cols: Vec<usize> = parent.ctx().data(|d| d.get_temp(id.with("cols"))).unwrap_or_default();
-        let n = n.max(1);
-        // full screen: the fewest columns whose packing holds the cards at their natural
-        // height (a few short cards get wide columns instead of a mostly empty screen; four
-        // tall cards go two per column instead of one stretched card per column), with
-        // hysteresis so the count is stable while text re-wraps
-        let floor_id = id.with("floor");
-        let n_eff = match fit {
-            Some(avail) if !prev.is_empty() => {
-                let max_n = n.min(prev.len()).max(1);
-                let k = prev_n.clamp(1, max_n);
-                // a count that overflowed is not tried again while the cards and the window are the same
-                let shape = (prev.len(), (rect.width() / 40.0).round() as i32, (avail / 40.0).round() as i32);
-                let (floor, floor_shape): (usize, (usize, i32, i32)) = parent.ctx().data(|d| d.get_temp(floor_id)).unwrap_or((1, shape));
-                let mut floor = if floor_shape == shape { floor.clamp(1, max_n) } else { 1 };
-                // a pinned card means "keep it on one side": never a single column then
-                if prev_pins.iter().any(|p| p.is_some()) && max_n >= 2 {
-                    floor = floor.max(2);
-                }
-                let col_width = |cols: usize| (rect.width() - gap * (cols as f32 - 1.0)) / cols as f32;
-                // heights were measured at the current column width; text re-wraps when the
-                // width changes, gauges and bars do not: scale by the square root in between
-                let estimate = |cols: usize| {
-                    let scale = (col_width(k) / col_width(cols)).sqrt().clamp(0.85, 1.45);
-                    let scaled: Vec<f32> = prev.iter().map(|h| h * scale).collect();
-                    packed_height(&scaled, cols, gap)
-                };
-                let tallest = |cols: usize| packed_height(&prev, cols, gap);
-                // one wide column is the biggest visual change, so it needs a clear margin
-                let ideal = (floor.max(1)..=max_n).find(|cols| estimate(*cols) <= avail * if *cols == 1 { 0.85 } else { 0.95 }).unwrap_or(max_n);
-                if std::env::var_os("PULSE_FLOW_DEBUG").is_some() {
-                    eprintln!("flow salt={salt} n={n} width={:.0} avail={avail:.0} heights={prev:?} flex={prev_flex:?} ideal={ideal} prev_n={k} floor={floor} tallest(k)={:.0}", rect.width(), tallest(k));
-                }
-                if tallest(k) > avail * 1.02 && k < max_n {
-                    // overflow (a scrollbar would appear): one column more, and never fewer again
-                    parent.ctx().data_mut(|d| d.insert_temp(floor_id, (k + 1, shape)));
-                    ((k + 1)..=max_n).find(|cols| estimate(*cols) <= avail).unwrap_or(max_n).max(k + 1)
-                } else if ideal < k {
-                    ideal
-                } else {
-                    k
-                }
-            }
-            _ => n,
-        };
-        let col_w = ((rect.width() - gap * (n_eff as f32 - 1.0)) / n_eff as f32).max(60.0).floor();
-        let mut slots = match fit {
-            Some(avail) if !prev.is_empty() => {
-                // columns are kept from frame to frame unless a card is pinned (pins decide the columns then)
-                let sticky = (n_eff == prev_n && prev_pins.iter().all(|p| p.is_none())).then_some(prev_cols.as_slice());
-                fit_slots(&prev, &prev_flex, &prev_pins, sticky, n_eff, rect.left(), rect.top(), col_w, gap, avail)
-            }
-            _ => Vec::new(),
-        };
-        // more cards than the screen can hold even at their minimum height (the 24 h
-        // history with every metric): this flow scrolls as a page instead
-        let mut scroll = None;
-        if let Some(avail) = fit {
-            if slots.iter().any(|(_, r)| r.bottom() > rect.top() + avail + 1.0) {
-                slots.clear();
-                let scroll_id = id.with("scroll");
-                let content_h: f32 = parent.ctx().data(|d| d.get_temp(scroll_id)).unwrap_or(0.0);
-                let mut offset: f32 = parent.ctx().data(|d| d.get_temp(scroll_id.with("offset"))).unwrap_or(0.0);
-                let area = Rect::from_min_size(rect.min, vec2(rect.width(), avail));
-                if parent.rect_contains_pointer(area) {
-                    let delta = parent.ctx().input(|i| i.smooth_scroll_delta.y);
-                    if delta != 0.0 {
-                        offset -= delta;
-                    }
-                }
-                offset = offset.clamp(0.0, (content_h - avail).max(0.0));
-                parent.ctx().data_mut(|d| d.insert_temp(scroll_id.with("offset"), offset));
-                scroll = Some((offset, avail));
-            }
-        }
-        let mut bottoms = vec![rect.top(); n_eff];
-        for (c, r) in &slots {
-            bottoms[*c] = bottoms[*c].max(r.bottom() + gap);
-        }
-        Self {
-            parent,
-            left: rect.left(),
-            top: rect.top(),
-            right: rect.right(),
-            col_w,
-            gap,
-            fit,
-            id,
-            cards,
-            zoomable: true,
-            prev,
-            prev_flex,
-            n_eff,
-            slots,
-            scroll,
-            bottoms,
-            measured: Vec::new(),
-            flex: Vec::new(),
-            pins: Vec::new(),
-            cols: Vec::new(),
-            index: 0,
-        }
-    }
-
-    /// The cards of this flow are not opened by a double click.
-    pub fn plain(mut self) -> Self {
-        self.zoomable = false;
-        self
-    }
-
-    pub fn card<R>(&mut self, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
-        zoom::by_reference(add_contents, |add| self.card_impl(None, None, add))
-    }
-
-    /// A card kept to one side of the flow: the rightmost column (`right`) or the leftmost.
-    pub fn card_pinned<R>(&mut self, right: bool, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
-        let pinned = self.pins.iter().filter(|p| p.is_some()).count();
-        zoom::by_reference(add_contents, |add| self.card_impl(Some(right), Some(egui::Id::new(("pinned", pinned))), add))
-    }
-
-    fn card_impl(&mut self, pin: Pin, key: Option<egui::Id>, add_contents: &mut dyn FnMut(&mut Ui)) {
-        let i = self.index;
-        self.index += 1;
-        self.pins.push(pin);
-        let margin = FLOW_MARGIN;
-        let (col, slot_top, slot_h) = match self.slots.get(i) {
-            Some((c, r)) => (*c, r.top(), Some(r.height())),
-            None => {
-                let c = match pin {
-                    Some(true) => self.bottoms.len() - 1,
-                    Some(false) => 0,
-                    None => (0..self.bottoms.len())
-                        .min_by(|a, b| self.bottoms[*a].partial_cmp(&self.bottoms[*b]).unwrap())
-                        .unwrap_or(0),
-                };
-                (c, self.bottoms[c], None)
-            }
-        };
-        let x = self.left + col as f32 * (self.col_w + self.gap);
-        let logical_top = slot_top;
-        let slot_top = slot_top - self.scroll.map(|(o, _)| o).unwrap_or(0.0);
-        let inner_bottom = match (slot_h, self.fit, self.scroll) {
-            (Some(h), _, _) => slot_top + h - margin.y,
-            (None, Some(avail), None) => (self.top + avail - margin.y).max(slot_top + margin.y + 40.0),
-            _ => slot_top + 1.0e6,
-        };
-        let inner = Rect::from_min_max(pos2(x + margin.x, slot_top + margin.y), pos2(x + self.col_w - margin.x, inner_bottom));
-        let card = self.cards.with(key.unwrap_or_else(|| egui::Id::new(i)));
-        if self.zoomable && zoom::is_open(self.parent.ctx(), card) {
-            // the content is in the sheet; its place in the page stays as it was
-            let natural = self.prev.get(i).copied().unwrap_or(120.0);
-            let height = slot_h.unwrap_or(natural);
-            let outer = Rect::from_min_size(pos2(x, slot_top), vec2(self.col_w, height));
-            let background = card_background(self.parent.painter(), outer);
-            self.parent.painter().add(background);
-            self.measured.push(natural);
-            self.flex.push(self.prev_flex.get(i).copied().unwrap_or(false));
-            self.cols.push(col);
-            if slot_h.is_none() {
-                self.bottoms[col] = logical_top + height + self.gap;
-            }
-            let ctx = self.parent.ctx().clone();
-            zoom::show(&ctx, card, outer, add_contents);
-            return;
-        }
-        let needs_scroll = matches!((slot_h, self.prev.get(i)), (Some(h), Some(nat)) if *nat > h + 1.0);
-        let bg_idx = self.parent.painter().add(Shape::Noop);
-        let mut child = self
-            .parent
-            .new_child(UiBuilder::new().id_salt(("flow_card", i)).max_rect(inner).layout(Layout::top_down(Align::Min)));
-        let clip_bottom = match (slot_h, self.scroll) {
-            (Some(_), _) => inner.bottom(),
-            (None, Some((_, avail))) => self.top + avail,
-            _ => f32::INFINITY,
-        };
-        child.set_clip_rect(self.parent.clip_rect().intersect(Rect::from_min_max(inner.min, pos2(inner.right(), clip_bottom))));
-        child.set_min_width(inner.width());
-        let returning = if self.zoomable { zoom::returning(self.parent.ctx(), card) } else { None };
-        if let Some(opacity) = returning {
-            child.set_opacity(opacity);
-        }
-        if self.zoomable {
-            zoom::begin_card(self.parent);
-        }
-        self.parent.ctx().data_mut(|d| d.remove_temp::<f32>(egui::Id::new("flow_flex_hint")));
-        let (content_h, cut) = if needs_scroll {
-            child.spacing_mut().scroll = egui::style::ScrollStyle::floating();
-            let width = inner.width();
-            let out = egui::ScrollArea::vertical()
-                .id_salt(("flow_scroll", self.id, i))
-                .auto_shrink([false, false])
-                .max_height(inner.height())
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-                .show(&mut child, |ui| {
-                    ui.set_min_width(width);
-                    add_contents(ui);
-                });
-            let below = out.content_size.y - out.state.offset.y - out.inner_rect.height();
-            (out.content_size.y, below > 4.0)
-        } else {
-            add_contents(&mut child);
-            let content_h = child.min_rect().bottom() - inner.top();
-            (content_h, slot_h.is_some() && content_h > inner.height() + 4.0)
-        };
-        let hint: Option<f32> = self.parent.ctx().data_mut(|d| d.remove_temp(egui::Id::new("flow_flex_hint")));
-        let natural = match hint {
-            // flexible content: its minimum is what the layout plans with
-            Some(min_h) if slot_h.is_some() => (min_h.max(12.0) + 2.0 * margin.y).round(),
-            _ => (content_h.max(12.0) + 2.0 * margin.y).round(),
-        };
-        let height = slot_h.unwrap_or((content_h.max(12.0) + 2.0 * margin.y).round());
-        self.flex.push(hint.is_some());
-        let outer = Rect::from_min_size(pos2(x, slot_top), vec2(self.col_w, height));
-        self.parent.painter().set(bg_idx, card_background(self.parent.painter(), outer));
-        self.measured.push(natural);
-        self.cols.push(col);
-        if slot_h.is_none() {
-            self.bottoms[col] = logical_top + height + self.gap;
-        }
-        if self.zoomable {
-            let on_screen = match self.scroll {
-                Some((_, avail)) => Rect::from_min_max(pos2(self.left, self.top), pos2(self.right, self.top + avail)),
-                None => Rect::EVERYTHING,
-            };
-            zoom::offer(self.parent, card, outer, on_screen, egui::layers::ShapeIdx(bg_idx.0 + 1), cut && returning.is_none());
-        }
-    }
-}
-
-impl Drop for Flow<'_> {
-    fn drop(&mut self) {
-        let content_bottom = self.bottoms.iter().copied().fold(self.top, f32::max) - self.gap;
-        let bottom = match (self.fit, self.scroll) {
-            (Some(avail), _) if !self.slots.is_empty() => self.top + avail,
-            (Some(avail), Some(_)) => self.top + avail,
-            _ => content_bottom,
-        };
-        let bottom = bottom.max(self.top);
-        if let Some((offset, avail)) = self.scroll {
-            // page-scroll fallback: remember the content height and draw a thin scrollbar
-            let content_h = (content_bottom - self.top).max(1.0);
-            let scroll_id = self.id.with("scroll");
-            self.parent.ctx().data_mut(|d| d.insert_temp(scroll_id, content_h));
-            if content_h > avail {
-                let track = Rect::from_min_max(pos2(self.right - 6.0, self.top + 2.0), pos2(self.right - 2.0, self.top + avail - 2.0));
-                let handle_h = (track.height() * avail / content_h).max(24.0);
-                let handle_y = track.top() + (track.height() - handle_h) * (offset / (content_h - avail).max(1.0));
-                let painter = self.parent.painter();
-                painter.rect_filled(track, 2.0, faint(6));
-                painter.rect_filled(Rect::from_min_size(pos2(track.left(), handle_y), vec2(track.width(), handle_h)), 2.0, faint(40));
-            }
-        }
-        self.parent
-            .allocate_rect(Rect::from_min_max(pos2(self.left, self.top), pos2(self.right, bottom)), Sense::hover());
-        // the stored column count must always be the one the cards were measured with
-        let changed = self.measured.len() != self.prev.len()
-            || self.measured.iter().zip(&self.prev).any(|(a, b)| (a - b).abs() > 1.0)
-            || self.parent.ctx().data(|d| d.get_temp::<(Vec<f32>, usize, Vec<bool>, Vec<Pin>)>(self.id)).map(|(_, n, f, p)| n != self.n_eff || f != self.flex || p != self.pins).unwrap_or(true);
-        if changed {
-            let measured = std::mem::take(&mut self.measured);
-            let flex = std::mem::take(&mut self.flex);
-            let pins = std::mem::take(&mut self.pins);
-            let (id, n_eff) = (self.id, self.n_eff);
-            self.parent.ctx().data_mut(|d| d.insert_temp(id, (measured, n_eff, flex, pins)));
-        }
-        // the columns are remembered every frame (they only matter while the card count is the same)
-        if !self.cols.is_empty() {
-            let cols = std::mem::take(&mut self.cols);
-            let id = self.id.with("cols");
-            self.parent.ctx().data_mut(|d| d.insert_temp(id, cols));
-            // another frame only while the measurements still move (first frames of a tab);
-            // a settled layout must not keep the window redrawing
-            if self.fit.is_some() && (changed || self.slots.is_empty()) {
-                self.parent.ctx().request_repaint();
-            }
-        }
-    }
-}
-
 /// EV-style battery: segmented fill, flowing energy animation while charging
 /// (left→right) or discharging (right→left), rate and time labels. `limit`: where charging stops.
 pub fn battery_bar(ui: &mut Ui, power: &crate::snapshot::PowerSample, limit: Option<u8>, size: egui::Vec2) {
@@ -2130,5 +1728,33 @@ pub fn battery_bar(ui: &mut Ui, power: &crate::snapshot::PowerSample, limit: Opt
     painter.text(pos2(rect.left() + 4.0, rect.bottom() - 1.0), Align2::LEFT_BOTTOM, status, FontId::proportional(10.0), MUTED());
     if let Some(t) = time_left {
         painter.text(pos2(rect.right() - 16.0, rect.bottom() - 1.0), Align2::RIGHT_BOTTOM, t, FontId::proportional(10.0), DIM());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_stats_get_more_columns_and_small_ones_fill_the_gaps() {
+        assert_eq!(stat_places(&[1, 1, 1, 1], 3), (vec![(0, 0), (0, 1), (0, 2), (1, 0)], 2));
+        assert_eq!(stat_places(&[1, 1, 2, 1, 1], 3), (vec![(0, 0), (0, 1), (1, 0), (0, 2), (1, 2)], 2));
+        // never wider than the grid
+        assert_eq!(stat_places(&[5, 1], 2), (vec![(0, 0), (1, 0)], 2));
+    }
+
+    #[test]
+    fn a_line_that_is_too_long_loses_whole_statements() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |ctx| {
+            let painter = ctx.debug_painter();
+            let fit = |text: &str, room: f32| fit_text(&painter, text, 11.0, 10.0, room, Color32::WHITE).0;
+            let wide = |text: &str| painter.layout_no_wrap(text.to_owned(), FontId::proportional(10.0), Color32::WHITE).size().x;
+            let text = "16 cores · kernel 11% · user 30%";
+            assert_eq!(fit(text, 500.0), text);
+            assert_eq!(fit(text, wide("16 cores · kernel 11% · us")), "16 cores · kernel 11%");
+            assert_eq!(fit(text, wide("16 cores · ker")), "16 cores");
+            assert!(fit(text, wide("16 co")).ends_with('…'));
+        });
     }
 }

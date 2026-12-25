@@ -70,6 +70,7 @@ mod charge_card;
 mod charge_sign;
 mod chart;
 mod chime;
+mod clean_start;
 mod cleaner;
 mod commands;
 mod dashboard;
@@ -78,6 +79,7 @@ mod diagnostics;
 mod diskmap;
 mod engine;
 mod flash;
+mod flow;
 mod footer;
 mod fpshold;
 mod fps_past;
@@ -89,6 +91,7 @@ mod history;
 mod hold;
 mod icons;
 mod json;
+mod layoutlog;
 mod limit_panel;
 mod limits;
 mod longterm;
@@ -568,6 +571,8 @@ struct App {
     show_network_window: bool,
     /// Detail tab shown instead of the grid while full screen / maximised (None = the grid).
     dash_tab: Option<Tab>,
+    /// Whether the last frame was drawn like that.
+    was_large: bool,
     /// Close button pressed: "Close Pulse?" is shown.
     close_dialog: bool,
     /// Its "always do this" box.
@@ -732,6 +737,7 @@ impl App {
             show_settings_window: opts.settings_window,
             show_network_window: opts.network_window,
             dash_tab,
+            was_large: false,
             close_dialog: false,
             close_remember: false,
             finish_shown: false,
@@ -973,7 +979,9 @@ impl App {
                 _ => {}
             }
         }
-        self.store.set("tab", self.tab.key().to_owned());
+        // the page that was seen last, also on a large window
+        let seen = if self.was_large && self.mode == Mode::Full { self.dash_tab.unwrap_or(Tab::Overview) } else { self.tab };
+        self.store.set("tab", seen.key().to_owned());
         self.store.save();
     }
 
@@ -1225,9 +1233,20 @@ impl App {
         }
         let painter = ui.painter();
         let editable = matches!(self.mode, Mode::Board | Mode::Dashboard | Mode::Bar);
+        // a narrow window leaves out what also has a key or a place in the settings
+        const BUTTON_W: f32 = 26.0;
+        let all = 8 + editable as usize + sources::osd::AVAILABLE as usize;
+        let mut missing = all.saturating_sub(((rect.width() - 38.0) / BUTTON_W) as usize);
+        let mut keep = |there: bool| {
+            let left_out = there && missing > 0;
+            missing -= left_out as usize;
+            there && !left_out
+        };
+        let (with_overlay, with_bar, with_full) = (keep(sources::osd::AVAILABLE), compact || keep(true), keep(true));
+        let buttons = 6 + editable as usize + with_overlay as usize + with_bar as usize + with_full as usize;
         // where the row of buttons at the right begins; the clock stands before it
         const CLOCK_W: f32 = 66.0;
-        let buttons_left = rect.right() - 21.0 - 26.0 * (8 + editable as u8 + sources::osd::AVAILABLE as u8) as f32;
+        let buttons_left = rect.right() - 21.0 - BUTTON_W * buttons as f32;
         let mut clock_fits = true;
         let gpu_load = snap
             .gpus
@@ -1266,8 +1285,11 @@ impl App {
             icons::draw(painter, logo.shrink(4.0), icons::Icon::Pulse, if snap.seq == 0 { DIM() } else { accent() });
             let gpu_name = snap.gpus.first().map(|g| g.name.clone()).unwrap_or_else(|| "system vitals".to_owned());
             // the name of the card gets the room between the app name and the clock, or none
-            let name_w = painter.text(pos2(rect.left() + 42.0, cy), Align2::LEFT_CENTER, APP_NAME, FontId::proportional(17.0), TEXT()).width();
-            let sep_x = rect.left() + 42.0 + name_w + 12.0;
+            let name = painter.layout_no_wrap(APP_NAME.to_owned(), FontId::proportional(17.0), TEXT());
+            let sep_x = rect.left() + 42.0 + name.size().x + 12.0;
+            if sep_x < buttons_left + BUTTON_W {
+                painter.galley(pos2(rect.left() + 42.0, cy - name.size().y / 2.0), name, TEXT());
+            }
             let room = buttons_left - CLOCK_W - 14.0 - (sep_x + 12.0);
             if room >= 60.0 {
                 painter.line_segment([pos2(sep_x, cy - 8.0), pos2(sep_x, cy + 8.0)], stroke(1.0, CARD_BORDER()));
@@ -1317,18 +1339,18 @@ impl App {
             if resp.hovered() || resp.has_focus() {
                 ui.painter().rect_filled(r, 5.0, HOVER());
             }
-            x -= 26.0;
+            x -= BUTTON_W;
             (r, resp)
         };
         let board = self.mode == Mode::Board;
         let (close_rect, close) = next(ui, "Close");
         let (max_rect, maximise) = next(ui, "Maximise");
         let (min_rect, minimise) = next(ui, "Minimise");
-        let (mode_rect, mode_btn) = next(ui, if compact { "Full view" } else { "Bar mode" });
+        let bar_or_full = with_bar.then(|| next(ui, if compact { "Full view" } else { "Bar mode" }));
         let (board_rect, board_btn) = next(ui, "Widget");
-        let (dash_rect, dash_btn) = next(ui, "Full screen");
+        let full_screen = with_full.then(|| next(ui, "Full screen"));
         let edit = editable.then(|| next(ui, "Edit layout"));
-        let overlay = sources::osd::AVAILABLE.then(|| next(ui, "Overlay"));
+        let overlay = with_overlay.then(|| next(ui, "Overlay"));
         let (pin_rect, pin) = next(ui, "Always on top");
         let (gear_rect, gear) = next(ui, "Settings");
         let painter = ui.painter();
@@ -1340,11 +1362,9 @@ impl App {
         painter.rect_stroke(Rect::from_center_size(max_rect.center(), vec2(9.0, 9.0)), 1.0, stroke(1.5, if maximized { accent() } else { MUTED() }), egui::StrokeKind::Middle);
         let m = min_rect.center();
         painter.line_segment([m + vec2(-4.0, 2.0), m + vec2(4.0, 2.0)], stroke(1.5, MUTED()));
-        let md = mode_rect.center();
-        if compact {
-            painter.rect_stroke(Rect::from_center_size(md, vec2(9.0, 11.0)), 1.0, stroke(1.5, MUTED()), egui::StrokeKind::Middle);
-        } else {
-            painter.rect_stroke(Rect::from_center_size(md, vec2(12.0, 5.0)), 1.0, stroke(1.5, MUTED()), egui::StrokeKind::Middle);
+        if let Some((at, _)) = &bar_or_full {
+            let shape = if compact { vec2(9.0, 11.0) } else { vec2(12.0, 5.0) };
+            painter.rect_stroke(Rect::from_center_size(at.center(), shape), 1.0, stroke(1.5, MUTED()), egui::StrokeKind::Middle);
         }
         // widget window: four tiles, filled while it is on
         let b = board_rect.center();
@@ -1358,12 +1378,13 @@ impl App {
                 painter.rect_stroke(tile, 0.5, bs, egui::StrokeKind::Middle);
             }
         }
-        let d = dash_rect.center();
-        let corner_stroke = stroke(1.5, if dashboard { accent() } else { MUTED() });
-        for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-            let c = d + vec2(5.0 * sx, 5.0 * sy);
-            painter.line_segment([c, c + vec2(-3.0 * sx, 0.0)], corner_stroke);
-            painter.line_segment([c, c + vec2(0.0, -3.0 * sy)], corner_stroke);
+        if let Some((at, _)) = &full_screen {
+            let corner_stroke = stroke(1.5, if dashboard { accent() } else { MUTED() });
+            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let c = at.center() + vec2(5.0 * sx, 5.0 * sy);
+                painter.line_segment([c, c + vec2(-3.0 * sx, 0.0)], corner_stroke);
+                painter.line_segment([c, c + vec2(0.0, -3.0 * sy)], corner_stroke);
+            }
         }
         // edit: pencil
         if let Some((edit_rect, _)) = &edit {
@@ -1404,17 +1425,21 @@ impl App {
         if minimise.clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
         }
-        if mode_btn.clicked() {
-            let mode = if compact { Mode::Full } else { Mode::Bar };
-            self.set_mode(ctx, mode, chips);
+        if let Some((_, button)) = bar_or_full {
+            if button.clicked() {
+                self.set_mode(ctx, if compact { Mode::Full } else { Mode::Bar }, chips);
+            }
+            button.on_hover_text(if compact { "Full view" } else { "Bar mode (overview strip only)" });
         }
         if board_btn.clicked() {
             self.toggle_widget();
             self.save_settings();
         }
-        if dash_btn.clicked() {
-            let mode = if dashboard { Mode::Full } else { Mode::Dashboard };
-            self.set_mode(ctx, mode, chips);
+        if let Some((_, button)) = full_screen {
+            if button.clicked() {
+                self.set_mode(ctx, if dashboard { Mode::Full } else { Mode::Dashboard }, chips);
+            }
+            button.on_hover_text(if dashboard { "Leave full screen (Esc)" } else { "Full-screen dashboard (F11)" });
         }
         if let Some((_, edit_btn)) = &edit {
             if edit_btn.clicked() {
@@ -1437,9 +1462,7 @@ impl App {
             self.show_settings_window = !self.show_settings_window;
         }
         pin.on_hover_text(if self.settings().always_on_top { "Always on top: on" } else { "Always on top: off" });
-        dash_btn.on_hover_text(if dashboard { "Leave full screen (Esc)" } else { "Full-screen dashboard (F11)" });
         board_btn.on_hover_text(if widget_on { "Widget window: on — click to hide it" } else { "Widget window: show your own tile layout as a separate window (its pencil arranges it)" });
-        mode_btn.on_hover_text(if compact { "Full view" } else { "Bar mode (overview strip only)" });
         maximise.on_hover_text(if maximized { "Restore" } else { "Maximise" });
         minimise.on_hover_text("Minimise");
         close.on_hover_text("Close");
@@ -1543,7 +1566,9 @@ impl App {
         let Some(path) = self.screenshot.clone() else {
             return;
         };
-        if !self.screenshot_requested && self.started.elapsed() >= self.screenshot_delay {
+        let now = !self.screenshot_requested && self.started.elapsed() >= self.screenshot_delay;
+        layoutlog::end_frame(ctx, now);
+        if now {
             self.screenshot_requested = true;
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(UserData::default()));
         }
@@ -1854,6 +1879,15 @@ impl eframe::App for App {
             let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
             // maximised (also by Windows' own title double-click) = the full dashboard grid, in every mode
             let use_dashboard = self.mode == Mode::Dashboard || (maximized && ui.available_width() >= 900.0);
+            if self.mode == Mode::Full && use_dashboard != self.was_large {
+                // the page that is open stays open; only the overview grows to the dashboard
+                if !use_dashboard {
+                    self.tab = self.dash_tab.take().unwrap_or(self.tab);
+                } else if self.dash_tab.is_none() && self.tab != Tab::Overview {
+                    self.dash_tab = Some(self.tab);
+                }
+            }
+            self.was_large = use_dashboard;
             match self.mode {
                 Mode::Bar if !use_dashboard => {
                     tabs_diagnosis::refresh_findings(&tab_ctx, &mut self.tab_state);

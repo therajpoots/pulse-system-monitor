@@ -1116,11 +1116,11 @@ fn in_short(ends: &[End]) -> String {
 
 /// The addresses in a table that leaves `below` free for what follows.
 fn ends_table(ui: &mut Ui, ends: &[End], measured: bool, below: f32) {
-    let room = ui.available_height() - below;
-    let height = if room.is_finite() { Table::natural(ends.len(), ends.len(), false).min(room.max(70.0)) } else { Table::natural(ends.len(), 14, false) };
+    let room = room_left(ui).map(|room| (room - below).max(70.0));
+    let height = room.map_or_else(|| Table::natural(ends.len(), 14, false), |room| Table::natural(ends.len(), ends.len(), false).min(room));
     let columns: &[Column] = if measured { &ENDS } else { &ENDS_PLAIN };
     let table = Table { rest: 110.0, least: 400.0, ..Table::new("network_ends", columns, height) };
-    let shown = if ui.available_height().is_finite() || zoom::in_sheet() { ends.len() } else { ends.len().min(14) };
+    let shown = if room.is_some() || zoom::in_sheet() { ends.len() } else { ends.len().min(14) };
     table.show(ui, shown, &mut |line, pen| {
         let end = &ends[line];
         let (host, owner) = (host_name(end.ip), owners::of(&end.ip));

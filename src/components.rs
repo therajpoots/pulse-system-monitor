@@ -1,6 +1,6 @@
 //! 2D component cards: vector icons with the live stats embedded.
 
-use egui::{emath::TSTransform, pos2, vec2, Align2, Color32, Pos2, Rect, Sense, Shape, Ui, Vec2};
+use egui::{emath::TSTransform, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Ui, Vec2};
 
 use crate::tabs::{gpu_load, gpu_temp, gpu_vram, short_gpu_name, TabCtx};
 use crate::theme::*;
@@ -42,8 +42,8 @@ fn draw_shrunk(p: &egui::Painter, place: Rect, drawing: &dyn Fn(&egui::Painter, 
     });
 }
 
-fn draw_card(ui: &mut Ui, size: egui::Vec2, card: &Card) {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
+    let response = ui.interact(rect, ui.id().with(("component", &card.title)), Sense::hover());
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     if !dark() {
         p.rect_filled(rect.translate(vec2(0.0, 2.0)), 9.0, palette().shadow);
@@ -95,10 +95,10 @@ fn draw_card(ui: &mut Ui, size: egui::Vec2, card: &Card) {
             clip.text(pos2(text_left, rect.top() + value_y), Align2::LEFT_CENTER, value, value_font, TEXT());
         }
     }
-    let lines = (((rect.bottom() - bar_h - 6.0) - first_line + 6.0) / 12.0).floor().clamp(0.0, 3.0) as usize;
+    let room = (((rect.bottom() - bar_h - 6.0) - first_line + 6.0) / 12.0).floor().clamp(0.0, 5.0) as usize;
     let mut y = first_line;
-    for line in card.lines.iter().take(lines) {
-        let (shown, font) = fit_text(&clip, line, 9.5, 8.0, max_w, MUTED());
+    for line in spread(&clip, &card.lines, room, max_w) {
+        let (shown, font) = fit_text(&clip, &line, 9.5, 8.0, max_w, MUTED());
         clip.text(pos2(text_left, y), Align2::LEFT_CENTER, shown, font, MUTED());
         y += 12.0;
     }
@@ -108,6 +108,26 @@ fn draw_card(ui: &mut Ui, size: egui::Vec2, card: &Card) {
         p.rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * f.clamp(0.0, 1.0)).max(2.0), bar.height())), 2.0, card.color);
     }
     response.on_hover_text(format!("{}\n{}\n{}", card.title, card.value, card.lines.join("\n")));
+}
+
+/// The lines of a card. Where there is room for more of them, what does not fit into one goes on in
+/// the next.
+fn spread(painter: &egui::Painter, lines: &[String], room: usize, max_w: f32) -> Vec<String> {
+    let fits = |text: &str| painter.layout_no_wrap(text.to_owned(), FontId::proportional(9.5), MUTED()).size().x <= max_w;
+    let mut shown: Vec<String> = lines.iter().filter(|line| !line.is_empty()).cloned().collect();
+    let mut at = 0;
+    while at < shown.len() && shown.len() < room {
+        let parts: Vec<&str> = shown[at].split(" · ").collect();
+        if parts.len() > 1 && !fits(&shown[at]) {
+            let count = (1..parts.len()).rev().find(|count| fits(&parts[..*count].join(" · "))).unwrap_or(1);
+            let (line, rest) = (parts[..count].join(" · "), parts[count..].join(" · "));
+            shown[at] = line;
+            shown.insert(at + 1, rest);
+        }
+        at += 1;
+    }
+    shown.truncate(room);
+    shown
 }
 
 fn fan(p: &egui::Painter, center: Pos2, r: f32, angle: f32, color: Color32) {
@@ -323,6 +343,16 @@ fn power_icon(on_ac: bool, draw_w: f32) -> impl Fn(&egui::Painter, Rect, f64) {
     }
 }
 
+/// "up 3d 20h": the two largest parts are enough.
+fn up_for(seconds: f64) -> String {
+    let minutes = (seconds / 60.0) as u64;
+    match (minutes / 1440, minutes / 60 % 24, minutes % 60) {
+        (0, 0, m) => format!("up {m}m"),
+        (0, h, m) => format!("up {h}h {m}m"),
+        (d, h, _) => format!("up {d}d {h}h"),
+    }
+}
+
 /// Row of component cards (wraps with the width).
 pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
     let snap = cx.snap;
@@ -444,15 +474,18 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         (a.rx_bps.unwrap_or(0.0) + a.tx_bps.unwrap_or(0.0)).partial_cmp(&(b.rx_bps.unwrap_or(0.0) + b.tx_bps.unwrap_or(0.0))).unwrap()
     });
     let link = active.and_then(|a| a.bandwidth_bps).filter(|l| *l > 0.0 && *l < 1e15);
+    // "Ethernet" says as much as the name of the chip and fits
+    let plain = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let active_name = active.map(|a| snap.adapters.iter().find(|known| plain(&known.description) == plain(&a.name)).map_or(&a.name, |known| &known.name));
     let ping = snap.net_quality.first().and_then(|q| q.last_ms);
     cards.push(Card {
         title: "NETWORK".to_owned(),
         value: fmt_net_rate(rx),
         lines: vec![
-            match (ping, active) {
-                (Some(p), Some(a)) => format!("ping {p:.0} ms · {}", a.name),
+            match (ping, active_name) {
+                (Some(p), Some(name)) => format!("ping {p:.0} ms · {name}"),
                 (Some(p), None) => format!("ping {p:.0} ms"),
-                (None, Some(a)) => a.name.clone(),
+                (None, Some(name)) => name.clone(),
                 _ => "no adapter".to_owned(),
             },
             active.map(|a| link_words(a.bandwidth_bps)).unwrap_or_default(),
@@ -465,14 +498,14 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
     let sys = &snap.system;
     cards.push(Card {
         title: "SYSTEM".to_owned(),
-        value: sys.uptime_s.map(|u| format!("up {}", fmt_duration(u))).unwrap_or_else(|| cx.info.host.clone()),
+        value: sys.uptime_s.map(up_for).unwrap_or_else(|| cx.info.host.clone()),
         lines: vec![
             format!(
                 "{} processes · {} threads",
                 sys.processes.map(|v| format!("{v:.0}")).unwrap_or_else(dash),
                 sys.threads.map(|v| format!("{v:.0}")).unwrap_or_else(dash)
             ),
-            format!("{} {} · {}", cx.info.os_name, cx.info.os_version, cx.info.host),
+            format!("{} · {} · {}", cx.info.os_name, cx.info.os_version, cx.info.host),
         ],
         color: TEAL,
         frac: sys.context_switches_ps.map(|v| (v / 100_000.0).min(1.0)),
@@ -497,33 +530,31 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         pair: None,
     });
 
-    // a grid that uses the whole card: as many per row as fit at >= 150 pt, every row the same
-    // width, and in the fitted (full-screen) layout the rows share the card's height
+    // a grid that uses the whole card: as many per row as fit at >= 150 pt, spread over the rows
+    // so that every row is full, and in the fitted (full-screen) layout the rows share the
+    // card's height
+    const GAP: f32 = 8.0;
     let n = cards.len().max(1);
     let avail_w = ui.available_width();
-    let per_row = ((avail_w + 8.0) / (w + 8.0)).floor().clamp(1.0, n as f32) as usize;
-    let rows = (n + per_row - 1) / per_row;
-    let card_w = ((avail_w - 8.0 * (per_row as f32 - 1.0)) / per_row as f32).floor();
-    let avail_h = ui.available_height();
-    let card_h = if avail_h.is_finite() && avail_h < 1.0e5 {
-        crate::widgets::flow_flex(ui, ui.min_rect().height() + rows as f32 * (height + 8.0));
-        ((avail_h - 8.0 * (rows as f32 - 1.0)) / rows as f32).clamp(height.min(60.0), 150.0)
-    } else {
-        height
+    let per_row = ((avail_w + GAP) / (w + GAP)).floor().clamp(1.0, n as f32) as usize;
+    let rows = n.div_ceil(per_row);
+    let between = GAP * (rows as f32 - 1.0);
+    let card_h = match room_left(ui) {
+        Some(room) => {
+            flow_flex(ui, ui.min_rect().height() + rows as f32 * height + between);
+            ((room - between) / rows as f32).clamp(height.min(60.0), 150.0)
+        }
+        None => height,
     };
-    let size = vec2(card_w, card_h);
-    let mut index = 0;
-    for _ in 0..rows {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            for _ in 0..per_row {
-                if let Some(card) = cards.get(index) {
-                    draw_card(ui, size, card);
-                }
-                index += 1;
-            }
-        });
-        ui.add_space(4.0);
+    let (place, _) = ui.allocate_exact_size(vec2(avail_w, card_h * rows as f32 + between), Sense::hover());
+    let mut rest = cards.iter();
+    for row in 0..rows {
+        let count = n / rows + (row < n % rows) as usize;
+        let card_w = (avail_w - GAP * (count as f32 - 1.0)) / count as f32;
+        for (column, card) in rest.by_ref().take(count).enumerate() {
+            let corner = place.min + vec2(column as f32 * (card_w + GAP), row as f32 * (card_h + GAP));
+            draw_card(ui, Rect::from_min_size(corner, vec2(card_w, card_h)), card);
+        }
     }
     crate::theme::anim_tick(ui.ctx());
 }

@@ -58,6 +58,9 @@ pub enum Icon {
     /// A ring with a cross: a place on a map.
     Target,
     Back,
+    Cube,
+    /// The sign for a sum.
+    Sum,
 }
 
 /// Icon that fits a card title (first matching keyword wins).
@@ -66,6 +69,22 @@ pub fn for_title(title: &str) -> Icon {
     let has = |k: &str| t.contains(k);
     if has("SHUT DOWN") {
         Icon::Power
+    } else if t == "COMPONENTS" {
+        Icon::Grid
+    } else if has("RAY TRACING") || has("RENDER") || has("3D GAME") {
+        Icon::Cube
+    } else if has("MATHEMATICS") {
+        Icon::Sum
+    } else if has("AI WORKLOAD") {
+        Icon::Brain
+    } else if has("COMPUTE WORKLOADS") {
+        Icon::Chip
+    } else if has("TCP ·") {
+        Icon::Net
+    } else if has("VIDEO") || has("AUDIO") {
+        Icon::Play
+    } else if t == "LAST 90 SECONDS" {
+        Icon::Clock
     } else if t == "PLACES" || t == "WORLD MAP" {
         Icon::Globe
     } else if t == "SERVERS" {
@@ -179,6 +198,7 @@ pub fn for_title(title: &str) -> Icon {
     } else if has("WHAT YOU") || has("HOW ") || has("DETAILS") {
         Icon::Info
     } else {
+        crate::layoutlog::no_icon(title);
         Icon::Dot
     }
 }
@@ -509,6 +529,16 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             for (x, y) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
                 line(p(x * 0.28, y * 0.28), p(x * 0.46, y * 0.46), st);
             }
+        }
+        Icon::Cube => {
+            let corner = |i: usize| c + s * 0.42 * egui::Vec2::angled(i as f32 * PI / 3.0 - PI / 2.0);
+            painter.add(Shape::closed_line((0..6).map(corner).collect(), st));
+            for i in [1, 3, 5] {
+                line(c, corner(i), st);
+            }
+        }
+        Icon::Sum => {
+            poly(vec![p(0.3, -0.22), p(0.3, -0.38), p(-0.3, -0.38), p(0.06, 0.0), p(-0.3, 0.38), p(0.3, 0.38), p(0.3, 0.22)], st);
         }
         Icon::Back => {
             line(p(-0.36, 0.0), p(0.38, 0.0), st);

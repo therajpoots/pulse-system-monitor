@@ -358,6 +358,69 @@ impl View {
     }
 }
 
+/// Every test of a section with all its runs as a curve, for the room a page has left. A click opens
+/// one in large.
+pub fn runs_card(ui: &mut Ui, cx: &TabCtx, marks: &Marks, kind: Kind) {
+    const LEAST: f32 = 46.0;
+    const GAP: f32 = 6.0;
+    section_icon(ui, crate::icons::Icon::Chart, "ALL RUNS SO FAR", Some("a click shows one in large"));
+    let rows: Vec<(Test, String)> = kind.tests().into_iter().flat_map(|test| marks.devices(test).into_iter().map(move |on| (test, on.to_owned()))).collect();
+    if rows.is_empty() {
+        ui.label(RichText::new("Every run is kept and drawn here, so you see when something gets slower.").size(11.0).color(DIM()));
+        return;
+    }
+    ui.spacing_mut().item_spacing.y = GAP;
+    let count = rows.len() as f32;
+    let high = ((fill_height(ui, count * (LEAST + GAP) - GAP, count * 126.0) + GAP) / count - GAP).max(LEAST).floor();
+    for (test, on) in &rows {
+        run_line(ui, cx, marks, *test, on, high);
+    }
+}
+
+fn run_line(ui: &mut Ui, cx: &TabCtx, marks: &Marks, test: Test, on: &str, high: f32) {
+    let color = section_color(test.kind());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::click());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 8.0, if response.hovered() { HOVER() } else { faint(4) });
+    let runs: Vec<&Mark> = marks.runs(test, on).collect();
+    let Some(newest) = runs.last().copied() else { return };
+    let equal: Vec<&Mark> = runs.iter().copied().filter(|mark| mark.how == newest.how).collect();
+    let best = best_of(test, &equal);
+
+    let y = rect.center().y;
+    let side = (rect.width() * 0.3).clamp(96.0, 190.0);
+    let left = rect.left() + 12.0;
+    let name = if on.is_empty() { capital(test.label()) } else { format!("{} {on}", capital(test.label())) };
+    let (name, font) = fit_text(&painter, &name, 12.0, 10.0, side - 14.0, TEXT());
+    painter.text(pos2(left, y - 8.0), Align2::LEFT_CENTER, name, font, TEXT());
+    let when = crate::when::friendly(newest.when, benchmarks_now(), cx.utc_offset);
+    let words = if runs.len() == 1 { format!("one run, {when}") } else { format!("{} runs · last {when}", runs.len()) };
+    let (words, font) = fit_text(&painter, &words, 10.0, 8.5, side - 14.0, DIM());
+    painter.text(pos2(left, y + 8.0), Align2::LEFT_CENTER, words, font, DIM());
+
+    let right = rect.right() - 12.0;
+    let value = painter.text(pos2(right, y - 8.0), Align2::RIGHT_CENTER, test.words(newest.value), FontId::monospace(12.5), TEXT());
+    let of_best = if std::ptr::eq(best, newest) { "the best so far".to_owned() } else { format!("best {}", test.words(best.value)) };
+    let foot = painter.text(pos2(right, y + 8.0), Align2::RIGHT_CENTER, of_best, FontId::proportional(10.0), if std::ptr::eq(best, newest) && equal.len() > 1 { GREEN } else { DIM() });
+
+    let place = Rect::from_min_max(pos2(rect.left() + side + 8.0, rect.top() + 9.0), pos2(value.left().min(foot.left()) - 18.0, rect.bottom() - 9.0));
+    if place.width() > 40.0 {
+        let recent: Vec<f64> = equal.iter().rev().take(60).rev().map(|mark| mark.value).collect();
+        if recent.len() > 1 {
+            let points = curve_points(&recent, place.shrink2(vec2(0.0, place.height() * 0.12)));
+            chart::paint_area(&painter, &points, place.bottom(), color);
+            painter.add(Shape::line(points.clone(), stroke(1.8, color)));
+            painter.circle_filled(points[points.len() - 1], 3.0, color);
+        } else {
+            painter.line_segment([place.left_center(), place.right_center()], stroke(1.0, grid_color()));
+            painter.circle_filled(place.center(), 3.5, color);
+        }
+    }
+    if named(response, test.label()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(test.help()).clicked() {
+        ask(ui.ctx(), test, on);
+    }
+}
+
 fn best_of<'a>(test: Test, runs: &[&'a Mark]) -> &'a Mark {
     let better = |a: &&&'a Mark, b: &&&'a Mark| if test.less_is_better() { b.value.total_cmp(&a.value) } else { a.value.total_cmp(&b.value) };
     runs.iter().max_by(better).copied().unwrap_or(runs[0])

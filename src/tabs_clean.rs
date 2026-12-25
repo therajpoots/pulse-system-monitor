@@ -11,7 +11,7 @@ use crate::theme::*;
 use crate::widgets::*;
 use crate::{autoclean, tabs_disk, zoom};
 
-fn kind_color(kind: Kind) -> Color32 {
+pub(crate) fn kind_color(kind: Kind) -> Color32 {
     match kind {
         Kind::Temp => AMBER,
         Kind::Browser => CYAN,
@@ -25,7 +25,7 @@ fn kind_color(kind: Kind) -> Color32 {
     }
 }
 
-fn risk_tag(risk: Risk) -> (&'static str, Color32) {
+pub(crate) fn risk_tag(risk: Risk) -> (&'static str, Color32) {
     match risk {
         Risk::Safe => ("safe", GREEN),
         Risk::Careful => ("careful", AMBER),
@@ -322,11 +322,11 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ui.label(RichText::new(format!("{} in total. Files in use are skipped; nothing outside the listed folders is touched.", fmt_bytes(selected))).size(10.5).color(MUTED()));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new("Clean now").size(11.5).strong().color(Color32::BLACK)).fill(GREEN)).clicked() {
+                if action_button(ui, Some(Icon::Clean), "Clean now", GREEN, true).clicked() {
                     cleaner::start_clean(&hub, ctx.clone(), true);
                     state.clean_confirm = false;
                 }
-                if ui.button("Cancel").clicked() {
+                if ghost_button(ui, None, "Cancel", accent()).clicked() {
                     state.clean_confirm = false;
                 }
             });
@@ -334,6 +334,12 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         if modal.should_close() {
             state.clean_confirm = false;
         }
+    }
+
+    if scanning || categories.is_empty() {
+        let now = crate::clean_start::Now { hub: &hub, found: &categories, ticked: &on, looking: scanning.then_some(progress.phase.as_str()) };
+        crate::clean_start::page(ui, cx, state, &now);
+        return;
     }
 
     // ---- categories ----
@@ -370,13 +376,14 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                     });
                 }
             });
-            if narrow {
-                ui.horizontal(|ui| {
-                    tag(ui, risk_label, risk_color);
-                    if needs_admin {
-                        tag(ui, "NEEDS ADMINISTRATOR", AMBER);
-                    }
-                });
+            let tags = |ui: &mut Ui| {
+                tag(ui, risk_label, risk_color);
+                if needs_admin {
+                    tag(ui, "NEEDS ADMINISTRATOR", AMBER);
+                }
+            };
+            if narrow && cat.is_none() {
+                ui.horizontal(tags);
             }
             match &cat {
                 None => {
@@ -399,12 +406,14 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                             _ => format!("{} files", group_thousands(c.files as u64)),
                         };
                         painter.text(pos2(rect.left() + 10.0, rect.top() + 35.0), Align2::LEFT_CENTER, cap, FontId::proportional(9.5), MUTED());
-                        if !narrow {
-                            ui.add_space(6.0);
-                            ui.vertical(|ui| {
+                        ui.add_space(6.0);
+                        ui.vertical(|ui| {
+                            if narrow {
+                                tags(ui);
+                            } else {
                                 ui.add(egui::Label::new(RichText::new(kind.describe()).size(10.0).color(DIM())).wrap());
-                            });
-                        }
+                            }
+                        });
                     });
                     if narrow {
                         ui.add(egui::Label::new(RichText::new(kind.describe()).size(10.0).color(DIM())).wrap());
@@ -416,7 +425,7 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                         ui.label(RichText::new(crate::words::here(format!("counted, but removing needs administrator rights: {}", c.admin_roots.join(", ")))).size(10.0).color(AMBER));
                     }
                     if needs_admin {
-                        if !cx.elevated && crate::words::CAN_RAISE && ui.small_button("Restart as administrator").clicked() {
+                        if !cx.elevated && crate::words::CAN_RAISE && ghost_button(ui, Some(Icon::Shield), "Restart as administrator", AMBER).clicked() {
                             crate::tabs::relaunch(ui.ctx(), state, cx.args, crate::tabs::Tab::Clean, &[]);
                         }
                     }
@@ -426,8 +435,9 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                             if !c.roots.is_empty() {
                                 let max = c.roots.first().map(|r| r.1).unwrap_or(1).max(1) as f64;
                                 let shown = if zoom::in_sheet() { 24 } else { 6 };
-                                for (name, bytes, files) in c.roots.iter().take(shown) {
-                                    folder_row(ui, name, *bytes, *files as u64, (*bytes as f64 / max) as f32, color);
+                                let titles = folder_titles(c.roots.iter().map(|root| root.0.as_str()));
+                                for ((name, bytes, files), title) in c.roots.iter().zip(titles).take(shown) {
+                                    folder_row(ui, &title, name, *bytes, *files as u64, (*bytes as f64 / max) as f32, color);
                                 }
                                 if c.roots.len() > shown {
                                     ui.label(RichText::new(format!("and {} more folders", c.roots.len() - shown)).size(9.5).color(DIM()));
@@ -439,65 +449,54 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             }
         });
     }
+    flow.card(|ui| drives(ui, cx));
     flow.card(|ui| by_itself(ui, cx, state));
-    // ---- what the system has of its own ----
-    flow.card(|ui| {
-        #[cfg(windows)]
-        tools(ui);
-        #[cfg(not(windows))]
-        for_root(ui);
-        ui.add_space(6.0);
-        let bin = match cleaner::recycle_bin_now(ui.ctx()) {
-            Some((bytes, items)) => crate::words::here(format!("Recycle Bin right now: {} in {} items", fmt_bytes(bytes), group_thousands(items))),
-            None => here!("Recycle Bin: counting…").to_owned(),
-        };
-        ui.label(RichText::new(bin).size(10.5).color(MUTED()));
-        let vols: Vec<String> = cx
-            .snap
-            .volumes
-            .iter()
-            .filter_map(|v| {
-                let free_mb = v.free_mb?;
-                let pct = v.free_pct?;
-                let total_mb = if pct > 0.0 { free_mb * 100.0 / pct as f64 } else { 0.0 };
-                Some(format!("{} {} free of {} ({:.0} % free)", v.name, fmt_bytes((free_mb * 1048576.0) as u64), fmt_bytes((total_mb * 1048576.0) as u64), pct))
-            })
-            .collect();
-        if !vols.is_empty() {
-            ui.label(RichText::new(vols.join(" · ")).size(10.0).color(DIM()));
-        }
-    });
+    flow.yielding(110.0).card(tools);
 }
 
-/// Windows' own tools.
+/// How full every drive is, and what waits in the Recycle Bin.
+pub(crate) fn drives(ui: &mut Ui, cx: &TabCtx) {
+    section(ui, "DRIVES", Some("free space"));
+    crate::tabs::volume_bars(ui, cx.snap);
+    ui.add_space(2.0);
+    let bin = match cleaner::recycle_bin_now(ui.ctx()) {
+        Some((bytes, items)) => crate::words::here(format!("Recycle Bin right now: {} in {} items", fmt_bytes(bytes), group_thousands(items))),
+        None => here!("Recycle Bin: counting…").to_owned(),
+    };
+    ui.label(RichText::new(bin).size(10.5).color(MUTED()));
+}
+
+/// Windows' own cleaners, started from here.
 #[cfg(windows)]
-fn tools(ui: &mut Ui) {
-    section(ui, "OPTIMIZE · WINDOWS TOOLS", Some("the system's own cleaners, started from here"));
-    let text = "What Pulse does not touch itself is one click away: the component store (needs DISM), the SSD's TRIM / defragmentation pass, Disk Cleanup with its system categories, and Storage Sense for automatic clean-ups.";
-    ui.add(egui::Label::new(RichText::new(text).size(10.5).color(MUTED())).wrap());
-    ui.add_space(4.0);
+pub(crate) fn tools(ui: &mut Ui) {
+    section(ui, "OPTIMIZE · WINDOWS TOOLS", Some("the system's own cleaners"));
+    ui.spacing_mut().item_spacing.y = 6.0;
     let tools = [
-        ("optimize", "Optimize drive (TRIM)", "defrag C: /O - retrims an SSD, defragments a hard disk; asks for administrator rights"),
-        (
-            "dism",
-            "Component store cleanup",
-            "DISM /Online /Cleanup-Image /StartComponentCleanup - superseded Windows components; asks for administrator rights, shows how far it is and closes when done",
-        ),
-        ("cleanmgr", "Disk Cleanup", "Windows' cleanmgr with its own categories"),
-        ("storage-sense", "Storage Sense", "Settings page for automatic clean-ups"),
+        ("optimize", Icon::Disk, "Optimize the drive", "Trims an SSD, defragments a hard disk. Asks for administrator rights.", "defrag C: /O", TEAL),
+        ("dism", Icon::Windows, "Clean the component store", "Removes the parts of Windows that updates have replaced. Asks for administrator rights.", "DISM /Online /Cleanup-Image /StartComponentCleanup", BLUE),
+        ("cleanmgr", Icon::Clean, "Disk Cleanup", "Windows' own program with its own list.", "cleanmgr", AMBER),
+        ("storage-sense", Icon::Gear, "Storage Sense", "The settings of Windows for cleaning by itself.", "ms-settings:storagesense", PURPLE),
     ];
-    ui.horizontal_wrapped(|ui| {
-        for (key, name, tip) in tools {
-            if ui.button(RichText::new(name).size(11.0)).on_hover_text(tip).clicked() {
-                cleaner::open_tool(key);
-            }
+    let wide = ui.available_width() >= 560.0;
+    let row = |ui: &mut Ui, (key, icon, name, text, command, color): &(&str, Icon, &str, &str, &str, Color32)| {
+        if choice_row(ui, *icon, name, text, *color).on_hover_text(*command).clicked() {
+            cleaner::open_tool(key);
         }
-    });
+    };
+    for pair in tools.chunks(if wide { 2 } else { 1 }) {
+        match pair {
+            [one, other] => ui.columns(2, |halves| {
+                row(&mut halves[0], one);
+                row(&mut halves[1], other);
+            }),
+            _ => pair.iter().for_each(|one| row(ui, one)),
+        }
+    }
 }
 
 /// What only root may clean here: the commands for it, to paste them into a terminal.
 #[cfg(not(windows))]
-fn for_root(ui: &mut Ui) {
+pub(crate) fn tools(ui: &mut Ui) {
     section(ui, "WHAT ONLY ROOT MAY CLEAN", Some("commands for a terminal"));
     ui.add(egui::Label::new(RichText::new("The system and its packages clean up after themselves with these. A click copies the command.").size(10.5).color(MUTED())).wrap());
     ui.add_space(4.0);
@@ -516,7 +515,7 @@ fn for_root(ui: &mut Ui) {
 }
 
 /// Cleaning on a schedule, and what the last cleanings have brought.
-fn by_itself(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+pub(crate) fn by_itself(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let now = crate::when::now();
     let set = &mut state.settings;
     let before = set.clone();
@@ -584,9 +583,42 @@ fn by_itself(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     }
 }
 
-/// One folder of a category: its way, a bar against the largest one, its size and its files, in
+/// What the folders of a category are called here. "Edge: Code Cache" tells more than the end of a
+/// long way; the way itself is shown on hover. The names are "<folder> · <what it is>".
+fn folder_titles<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    const VENDORS: [&str; 9] = ["Microsoft", "Google", "BraveSoftware", "Mozilla", "mozilla", "NVIDIA Corporation", "Packages", "Opera Software", "app"];
+    const PLACES: [&str; 9] = ["Local", "Roaming", "LocalLow", "ProgramData", ".cache", ".config", "snap", ".var", "share"];
+    let capital = |word: &str| word.chars().take(1).flat_map(char::to_uppercase).chain(word.chars().skip(1)).collect::<String>();
+    let names: Vec<(Vec<&str>, &str)> = names
+        .map(|name| {
+            let (way, what) = name.rsplit_once(" · ").unwrap_or((name, ""));
+            (way.split(['\\', '/']).filter(|part| !part.is_empty()).collect(), what)
+        })
+        .collect();
+    let title = |parts: &[&str], what: &str| -> String {
+        let last = parts.last().copied().unwrap_or_default();
+        if !what.is_empty() && !what.ends_with("cache") {
+            // these say what it is better than the folder does; it comes along where two are alike
+            let alike = names.iter().filter(|other| other.1 == what).count() > 1;
+            return if alike { format!("{}: {last}", capital(what)) } else { capital(what) };
+        }
+        let inside = &parts[parts.iter().rposition(|part| PLACES.contains(part)).map_or(0, |at| at + 1)..];
+        let inside = if inside.len() > 2 && VENDORS.contains(&inside[0]) { &inside[1..] } else { inside };
+        let app = capital(inside.first().copied().unwrap_or(last).trim_end_matches("-Browser"));
+        match inside.len() {
+            0 | 1 => app,
+            count => match inside[1..count - 1].iter().find(|part| part.starts_with("Profile ")) {
+                Some(profile) => format!("{app}: {last} ({profile})"),
+                None => format!("{app}: {last}"),
+            },
+        }
+    };
+    names.iter().map(|(parts, what)| title(parts, what)).collect()
+}
+
+/// One folder of a category: its name, a bar against the largest one, its size and its files, in
 /// columns that line up from row to row.
-fn folder_row(ui: &mut Ui, name: &str, bytes: u64, files: u64, share: f32, color: Color32) {
+fn folder_row(ui: &mut Ui, title: &str, way: &str, bytes: u64, files: u64, share: f32, color: Color32) {
     const FILES: f32 = 70.0;
     const SIZE: f32 = 62.0;
     const BAR: f32 = 60.0;
@@ -604,9 +636,9 @@ fn folder_row(ui: &mut Ui, name: &str, bytes: u64, files: u64, share: f32, color
         painter.rect_filled(bar.with_max_x(bar.left() + (BAR * share.clamp(0.0, 1.0)).max(2.0)), 2.0, color);
         end = bar.left() - 10.0;
     }
-    let (way, font) = fit_path(painter, name, 10.0, 9.0, (end - rect.left()).max(20.0), MUTED());
-    painter.text(pos2(rect.left(), y), Align2::LEFT_CENTER, way, font, MUTED());
-    response.on_hover_text(name);
+    let (title, font) = fit_text(painter, title, 10.5, 9.0, (end - rect.left()).max(20.0), MUTED());
+    painter.text(pos2(rect.left(), y), Align2::LEFT_CENTER, title, font, MUTED());
+    response.on_hover_text(way);
 }
 
 /// Per-file selection list for installers and duplicate groups.
@@ -616,9 +648,10 @@ fn file_picker(ui: &mut Ui, hub: &cleaner::Hub, kind: Kind, cat: &cleaner::Categ
         return;
     }
     let picked: std::collections::HashSet<std::path::PathBuf> = hub.lock().map(|s| s.picked.clone()).unwrap_or_default();
+    let color = kind_color(kind);
     ui.horizontal_wrapped(|ui| {
         if kind == Kind::Duplicates {
-            if ui.small_button("tick all but the oldest copy").clicked() && !busy {
+            if word_button(ui, "Tick all but the oldest copy", color).clicked() && !busy {
                 if let Ok(mut s) = hub.lock() {
                     let mut seen = std::collections::HashSet::new();
                     for e in &cat.entries {
@@ -631,7 +664,7 @@ fn file_picker(ui: &mut Ui, hub: &cleaner::Hub, kind: Kind, cat: &cleaner::Categ
                     }
                 }
             }
-            if ui.small_button("tick all but the newest copy").clicked() && !busy {
+            if word_button(ui, "Tick all but the newest copy", color).clicked() && !busy {
                 if let Ok(mut s) = hub.lock() {
                     let mut newest: std::collections::HashMap<u32, std::path::PathBuf> = std::collections::HashMap::new();
                     for e in &cat.entries {
@@ -650,14 +683,14 @@ fn file_picker(ui: &mut Ui, hub: &cleaner::Hub, kind: Kind, cat: &cleaner::Categ
                     }
                 }
             }
-        } else if ui.small_button("tick all").clicked() && !busy {
+        } else if word_button(ui, "Tick all", color).clicked() && !busy {
             if let Ok(mut s) = hub.lock() {
                 for e in &cat.entries {
                     s.picked.insert(e.path.clone());
                 }
             }
         }
-        if ui.small_button("untick").clicked() && !busy {
+        if word_button(ui, "Untick", color).clicked() && !busy {
             if let Ok(mut s) = hub.lock() {
                 for e in &cat.entries {
                     s.picked.remove(&e.path);
@@ -716,4 +749,28 @@ fn file_picker(ui: &mut Ui, hub: &cleaner::Hub, kind: Kind, cat: &cleaner::Categ
             .on_hover_text(cleaner::shown(&e.path));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folders_are_called_by_their_program() {
+        let titles = |names: &[&str]| folder_titles(names.iter().copied());
+        assert_eq!(
+            titles(&[
+                r"C:\Users\a\AppData\Local\Microsoft\Edge\User Data\Default\Code Cache · browser cache",
+                r"C:\Users\a\AppData\Local\Google\Chrome\User Data\Profile 3\Cache · browser cache",
+                r"C:\Users\a\AppData\Local\BraveSoftware\Brave-Browser\User Data\GrShaderCache · browser shader cache",
+                r"C:\Users\a\AppData\Roaming\discord\Service Worker\CacheStorage · app cache",
+                r"C:\Users\a\AppData\Local\D3DSCache · shader cache",
+                "/home/a/.cache/mesa_shader_cache · shader cache",
+            ]),
+            ["Edge: Code Cache", "Chrome: Cache (Profile 3)", "Brave: GrShaderCache", "Discord: CacheStorage", "D3DSCache", "Mesa_shader_cache"]
+        );
+        let windows = [r"C:\Windows\SoftwareDistribution\Download · update downloads", r"C:\Windows\Logs\CBS · servicing logs", r"C:\Windows\Logs\DISM · servicing logs"];
+        assert_eq!(titles(&windows), ["Update downloads", "Servicing logs: CBS", "Servicing logs: DISM"]);
+        assert_eq!(titles(&[r"C:\Users\a\AppData\Local\Temp · user temp"]), ["User temp"]);
+    }
 }

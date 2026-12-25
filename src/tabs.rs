@@ -874,11 +874,8 @@ fn spacing_of(ui: &Ui) -> f32 {
 
 /// Fills whatever height is left in a panel with 26 px history rows (last 90 s), most important first.
 pub(crate) fn fill_history(ui: &mut Ui, cx: &TabCtx, rows: &[(&str, &str, Color32, Option<f32>, &str, usize)]) {
-    let avail = ui.available_height() - 2.0;
-    if !avail.is_finite() || avail > 1.0e5 {
-        // natural (scrolling) layout: the card is as tall as its content, nothing to fill
-        return;
-    }
+    // where the card is as tall as its content there is nothing to fill
+    let Some(avail) = room_left(ui).map(|room| room - 2.0) else { return };
     // the card takes the spare height of its column; it needs room for two rows at least
     flow_flex(ui, ui.min_rect().height() + 2.0 * 26.0 + spacing_of(ui));
     let spacing = ui.spacing().item_spacing.y;
@@ -1214,11 +1211,16 @@ fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
                 rows.insert(4, ("GPU CLOCK", n.clk_graphics.map(|c| format!("{c} MHz")).unwrap_or_else(dash), "gpu0.clock", n.max_clk_graphics.unwrap_or(2000) as f32, CYAN));
             }
         }
+        let (count, gap) = (rows.len() as f32, ui.spacing().item_spacing.y);
+        let height = room_left(ui).map_or(26.0, |room| {
+            flow_flex(ui, ui.min_rect().height() + count * (20.0 + gap));
+            ((room + gap) / count - gap).clamp(16.0, 60.0)
+        });
         let shared = cx.shared.lock().unwrap();
         for (label, value, key, max, color) in rows {
             let values = history::metric_index(key).map(|i| shared.history.recent(i, 90)).unwrap_or_default();
             let max = if max.is_nan() { values.iter().copied().filter(|v| v.is_finite()).fold(0.0, f32::max) * 1.1 } else { max };
-            metric_row(ui, label, &value, &values, max, color);
+            metric_row_h(ui, height, label, &value, &values, max, color);
         }
     });
 
@@ -1347,7 +1349,7 @@ pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
         }
         let height = zoom::list_height(ui, Table::natural(FIRST, FIRST, false), f32::INFINITY);
         // a page that scrolls has no list that scrolls in it
-        let total = if ui.available_height().is_finite() { top.len() } else { top.len().min(FIRST) };
+        let total = if room_left(ui).is_some() { top.len() } else { top.len().min(FIRST) };
         Table::new(title, columns, height).show(ui, total, &mut |line, pen| {
             let p = top[line];
             pen.about(p.pid, false);
@@ -1444,13 +1446,8 @@ pub(crate) fn core_grid(ui: &mut Ui, cores: &[f32], least: f32, tall: f32) {
     let rows = cores.len().div_ceil(most);
     let per_row = cores.len().div_ceil(rows).max(1);
     let bar_w = (width / per_row as f32 - GAP).clamp(4.0, 60.0);
-    let room = ui.available_height();
-    let bar_h = if room < 1.0e5 {
-        let gap = ui.spacing().item_spacing.y;
-        ((room + gap) / rows as f32 - gap).min(tall)
-    } else {
-        tall
-    };
+    let gap = ui.spacing().item_spacing.y;
+    let bar_h = room_left(ui).map_or(tall, |room| ((room + gap) / rows as f32 - gap).min(tall));
     if bar_h < 24.0 {
         return;
     }
@@ -1545,18 +1542,17 @@ fn gpu_engines(ui: &mut Ui, gpu: &GpuSample) {
     if gpu.engines.is_empty() {
         ui.label(RichText::new("no engine activity reported").size(11.0).color(DIM()));
     }
-    for (name, pct) in &gpu.engines {
-        let color = match name.to_ascii_lowercase().as_str() {
-            "3d" => BLUE,
-            "cuda" | "compute" | "compute_0" | "compute_1" => NV_GREEN,
-            "copy" => CYAN,
-            "videodecode" => PINK,
-            "videoencode" => ORANGE,
-            "videoprocessing" => PURPLE,
-            _ => MUTED(),
-        };
-        hbar(ui, name, &format!("{pct:.1}%"), Some(pct / 100.0), color);
-    }
+    let color = |name: &str| match name.to_ascii_lowercase().as_str() {
+        "3d" => BLUE,
+        "cuda" | "compute" | "compute_0" | "compute_1" => NV_GREEN,
+        "copy" => CYAN,
+        "videodecode" => PINK,
+        "videoencode" => ORANGE,
+        "videoprocessing" => PURPLE,
+        _ => MUTED(),
+    };
+    let bars: Vec<_> = gpu.engines.iter().map(|(name, pct)| (name.as_str(), format!("{pct:.1}%"), Some(pct / 100.0), color(name))).collect();
+    hbars(ui, "100.0%", &bars);
     if let Some(n) = gpu.nvml.as_ref().filter(|_| cfg!(windows)) {
         // always there, so that nothing below moves when the load comes and goes
         let seen = gpu.engines.iter().map(|(_, v)| *v).fold(0.0, f32::max);
@@ -1577,8 +1573,8 @@ fn gpu_memory(ui: &mut Ui, gpu: &GpuSample, i: usize) {
         ("Dedicated used".to_owned(), bytes(gpu.dedicated_used)),
         ("Shared used".to_owned(), bytes(gpu.shared_used)),
         ("Total committed".to_owned(), bytes(gpu.committed)),
-        ("Per program, dedicated".to_owned(), bytes(gpu.local_budget)),
-        ("Per program, shared".to_owned(), bytes(gpu.nonlocal_budget)),
+        ("Dedicated budget".to_owned(), bytes(gpu.local_budget)),
+        ("Shared budget".to_owned(), bytes(gpu.nonlocal_budget)),
         ("Dedicated total".to_owned(), fmt_bytes(gpu.dedicated_total)),
     ];
     if let Some(n) = &gpu.nvml {
@@ -1592,24 +1588,19 @@ fn gpu_memory(ui: &mut Ui, gpu: &GpuSample, i: usize) {
 
 fn gpu_clocks(ui: &mut Ui, gpu: &GpuSample) {
     let Some(n) = &gpu.nvml else { return };
-    section(ui, "CLOCKS", Some("current / max"));
-    for (label, cur, max, color) in [
+    section(ui, "CLOCKS", Some("MHz now / at most"));
+    let bars = [
         ("Graphics", n.clk_graphics, n.max_clk_graphics, CYAN),
         ("SM", n.clk_sm, n.max_clk_sm, CYAN),
         ("Memory", n.clk_mem, n.max_clk_mem, PURPLE),
         ("Video", n.clk_video, n.max_clk_video, MUTED()),
-    ] {
-        let value = match (cur, max) {
-            (Some(c), Some(m)) => format!("{c} / {m} MHz"),
-            (Some(c), None) => format!("{c} MHz"),
-            _ => dash(),
-        };
-        let frac = match (cur, max) {
-            (Some(c), Some(m)) if m > 0 => Some(c as f32 / m as f32),
-            _ => None,
-        };
-        hbar(ui, label, &value, frac, color);
-    }
+    ]
+    .map(|(label, now, most, color)| match (now, most) {
+        (Some(now), Some(most)) if most > 0 => (label, format!("{now} / {most}"), Some(now as f32 / most as f32), color),
+        (Some(now), _) => (label, now.to_string(), None, color),
+        _ => (label, dash(), None, color),
+    });
+    hbars(ui, "00000 / 00000", &bars);
     ui.add_space(4.0);
 }
 
@@ -1840,10 +1831,10 @@ fn cpu_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ("Model".to_owned(), if sm.cpu_version.is_empty() { cx.info.cpu_name.clone() } else { sm.cpu_version.clone() }),
             ("Socket".to_owned(), sm.cpu_socket.clone()),
             ("Cores / threads".to_owned(), format!("{cores} / {threads}")),
-            ("Logical processors (OS)".to_owned(), cx.info.logical_cpus.to_string()),
-            ("Max speed (SMBIOS)".to_owned(), mhz(sm.cpu_max_mhz)),
-            ("Current speed (SMBIOS)".to_owned(), mhz(sm.cpu_current_mhz)),
-            ("Base frequency (OS)".to_owned(), cpu.base_mhz.map(|b| format!("{b:.0} MHz")).unwrap_or_else(dash)),
+            ("Logical processors".to_owned(), cx.info.logical_cpus.to_string()),
+            ("Highest clock".to_owned(), mhz(sm.cpu_max_mhz)),
+            ("Clock at the start".to_owned(), mhz(sm.cpu_current_mhz)),
+            ("Base clock".to_owned(), cpu.base_mhz.map(|b| format!("{b:.0} MHz")).unwrap_or_else(dash)),
         ];
         // what the firmware does not tell is left out
         rows.retain(|(_, value)| !value.is_empty());
@@ -1950,8 +1941,7 @@ fn fans_row(ui: &mut Ui, turns: [u16; 2]) {
 fn zones_chart(ui: &mut Ui, cx: &TabCtx, color: &dyn Fn(usize) -> Color32) {
     const MINUTES: f64 = 30.0;
     flow_flex(ui, ui.min_rect().height());
-    let room = ui.available_height();
-    let height = if room.is_finite() && room < 1.0e5 { (room - 32.0).min(360.0) } else { 130.0 };
+    let height = room_left(ui).map_or(130.0, |room| (room - 32.0).min(360.0));
     if height < 80.0 {
         return;
     }
@@ -2113,55 +2103,18 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ("Hard faults (pages in)".to_owned(), mem.hard_faults_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
             ("Pages".to_owned(), mem.pages_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
             ("Page reads / writes".to_owned(), format!("{} / {}", mem.page_reads_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash), mem.page_writes_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash))),
-            ("Page size".to_owned(), format!("{} B", mem.page_size)),
             ("Handles / processes / threads".to_owned(), format!("{} / {} / {}", group_thousands(mem.handles as u64), mem.processes, mem.threads)),
         ];
         stat_grid(ui, "mem_details", 3, &items);
     });
-    let modules = &cx.info.smbios.memory;
-    flow.card(|ui| {
-        section(ui, "MEMORY MODULES (SMBIOS)", Some(&format!("{} populated", modules.len())));
-        if modules.is_empty() {
+    // the card with every fact about the modules follows; where nothing is known this says why
+    if cx.info.smbios.memory.is_empty() {
+        flow.card(|ui| {
+            section(ui, "MEMORY MODULES", None);
             let why = if cfg!(windows) { "no module information from firmware" } else { "This Linux shows them only to root: sudo dmidecode -t memory" };
             ui.label(RichText::new(why).size(11.0).color(DIM()));
-            return;
-        }
-        let width = ui.available_width();
-        let (with_part, with_maker, with_conf) = (width >= 760.0, width >= 600.0, width >= 480.0);
-        let columns = 4 + with_part as usize + with_maker as usize + with_conf as usize;
-        egui::Grid::new("mem_modules").num_columns(columns).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
-            for (h, on) in [("Slot", true), ("Size", true), ("Type", true), ("Speed", true), ("Configured", with_conf), ("Manufacturer", with_maker), ("Part number", with_part)] {
-                if on {
-                    th(ui, h);
-                }
-            }
-            ui.end_row();
-            for m in modules {
-                let slot = if width >= 600.0 { format!("{} {}", m.locator, m.bank) } else { m.locator.clone() };
-                mono(ui, &slot);
-                mono(ui, &fmt_gib(m.size_bytes));
-                let speed = |mts: u32| if mts > 0 { format!("{mts} MT/s") } else { dash() };
-                let kind = format!("{} {}", m.type_name, m.form_factor);
-                mono(ui, if kind.trim().is_empty() { "\u{2014}" } else { kind.trim() });
-                mono(ui, &speed(m.speed_mts));
-                if with_conf {
-                    mono(ui, &format!("{}{}", speed(m.configured_mts), if m.configured_mv > 0 { format!(" · {:.2} V", m.configured_mv as f32 / 1000.0) } else { String::new() }));
-                }
-                if with_maker {
-                    ui.label(RichText::new(&m.manufacturer).size(11.0));
-                }
-                if with_part {
-                    ui.label(RichText::new(&m.part_number).size(11.0).color(MUTED()));
-                }
-                ui.end_row();
-            }
         });
-        if !(with_part && with_maker) {
-            for m in modules.iter().filter(|m| !m.manufacturer.is_empty() || !m.part_number.is_empty()) {
-                ui.label(RichText::new(format!("{}: {} {}", m.locator, m.manufacturer, m.part_number)).size(10.0).color(DIM()));
-            }
-        }
-    });
+    }
     top_processes_card(&mut flow, cx, TopBy::Memory);
     crate::tabs_bench::memory_spec_card(&mut flow, cx);
 }
@@ -2171,7 +2124,9 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
 fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
     let mut flow = flow_for(ui, cx);
     let snap = cx.snap;
-    for d in &snap.disks {
+    // beside a single drive, the sum of all drives would only say the same again
+    let single = snap.disks.iter().filter(|d| d.name != "_Total").count() == 1;
+    for d in snap.disks.iter().filter(|d| !single || d.name != "_Total") {
         let is_total = d.name == "_Total";
         flow.card(|ui| {
             section(
@@ -2232,31 +2187,15 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
                 }
                 stat_grid(ui, &format!("smart_{}", d.name), 4, &items);
             }
+            if single {
+                ui.add_space(4.0);
+                drive_graphs(ui, cx);
+            }
         });
     }
     flow.card(|ui| {
         section(ui, "VOLUMES", Some("free space"));
-        if snap.volumes.is_empty() {
-            ui.label(RichText::new("no logical disks").size(11.0).color(DIM()));
-        }
-        for v in &snap.volumes {
-            let free_frac = v.free_pct.map(|p| p / 100.0);
-            let used_frac = free_frac.map(|f| 1.0 - f);
-            let free_mb = v.free_mb.unwrap_or(0.0);
-            let total_mb = free_frac.filter(|f| *f > 0.0001).map(|f| free_mb / f as f64);
-            hbar(
-                ui,
-                &v.name,
-                &format!(
-                    "{} free of {}  ({:.0}% used)",
-                    fmt_bytes((free_mb * 1024.0 * 1024.0) as u64),
-                    total_mb.map(|t| fmt_bytes((t * 1024.0 * 1024.0) as u64)).unwrap_or_else(dash),
-                    used_frac.unwrap_or(0.0) * 100.0
-                ),
-                used_frac,
-                used_frac.map(|u| if u > 0.9 { RED } else if u > 0.8 { AMBER } else { TEAL }).unwrap_or(TEAL),
-            );
-        }
+        volume_bars(ui, snap);
         let sys = &snap.system;
         ui.add_space(4.0);
         let items = vec![
@@ -2264,19 +2203,51 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
             ("File write (system)".to_owned(), sys.file_write_bps.map(fmt_rate).unwrap_or_else(dash)),
         ];
         stat_grid(ui, "storage_sys", 2, &items);
-        ui.add_space(4.0);
-        fill_history(
-            ui,
-            cx,
-            &[
-                ("busy", "disk.busy", AMBER, Some(100.0), "%", 0),
-                ("read", "disk.read", TEAL, None, " MB/s", 1),
-                ("write", "disk.write", ORANGE, None, " MB/s", 1),
-                ("latency", "disk.latency", RED, None, " ms", 1),
-            ],
-        );
+        if !single {
+            ui.add_space(4.0);
+            drive_graphs(ui, cx);
+        }
     });
     top_processes_card(&mut flow, cx, TopBy::Io);
+}
+
+/// All drives together over the last minutes, in the room that is left.
+fn drive_graphs(ui: &mut Ui, cx: &TabCtx) {
+    fill_history(
+        ui,
+        cx,
+        &[
+            ("busy", "disk.busy", AMBER, Some(100.0), "%", 0),
+            ("read", "disk.read", TEAL, None, " MB/s", 1),
+            ("write", "disk.write", ORANGE, None, " MB/s", 1),
+            ("latency", "disk.latency", RED, None, " ms", 1),
+        ],
+    );
+}
+
+/// One bar for every drive letter.
+pub(crate) fn volume_bars(ui: &mut Ui, snap: &Snapshot) {
+    if snap.volumes.is_empty() {
+        ui.label(RichText::new("no logical disks").size(11.0).color(DIM()));
+    }
+    for v in &snap.volumes {
+        let free_frac = v.free_pct.map(|p| p / 100.0);
+        let used_frac = free_frac.map(|f| 1.0 - f);
+        let free_mb = v.free_mb.unwrap_or(0.0);
+        let total_mb = free_frac.filter(|f| *f > 0.0001).map(|f| free_mb / f as f64);
+        hbar(
+            ui,
+            &v.name,
+            &format!(
+                "{} free of {}  ({:.0}% used)",
+                fmt_bytes((free_mb * 1024.0 * 1024.0) as u64),
+                total_mb.map(|t| fmt_bytes((t * 1024.0 * 1024.0) as u64)).unwrap_or_else(dash),
+                used_frac.unwrap_or(0.0) * 100.0
+            ),
+            used_frac,
+            used_frac.map(|u| if u > 0.9 { RED } else if u > 0.8 { AMBER } else { TEAL }).unwrap_or(TEAL),
+        );
+    }
 }
 
 // ---- network tab -----------------------------------------------------------
@@ -2516,10 +2487,46 @@ pub(crate) fn take_open_network(ctx: &egui::Context) -> bool {
 }
 
 fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
-    let mut flow = flow_for(ui, cx);
+    const GAP: f32 = 12.0;
+    /// What the two cards under the map need.
+    const BELOW: f32 = 216.0;
     let snap = cx.snap;
-    let rx: f64 = snap.nets.iter().filter_map(|n| n.rx_bps).sum();
-    let tx: f64 = snap.nets.iter().filter_map(|n| n.tx_bps).sum();
+    let room = ui.available_rect_before_wrap();
+    let large = cx.fit && cx.settings.overview_columns == 0 && room.width() >= 1250.0 && room.height() >= 560.0;
+    if !large || snap.nets.len() > 2 {
+        let mut flow = flow_for(ui, cx);
+        speed_card(&mut flow, cx);
+        flow.card(|ui| crate::worldmap::card(ui, cx, state));
+        quality_card(&mut flow, cx);
+        bandwidth_card(&mut flow, cx);
+        adapters_card(&mut flow, cx);
+        interface_cards(&mut flow, cx);
+        tcp_card(&mut flow, cx);
+        return;
+    }
+    // on a large screen the whole world, two columns wide, and the rest around it
+    let side = ((room.width() - 2.0 * GAP) / 3.0).floor();
+    let cut = pos2(room.right() - side - GAP, room.bottom() - BELOW - GAP);
+    let world = Rect::from_min_max(room.min, cut);
+    let below = Rect::from_min_max(pos2(room.left(), cut.y + GAP), pos2(cut.x, room.bottom()));
+    let beside = Rect::from_min_max(pos2(cut.x + GAP, room.top()), room.max);
+    flow_in(ui, "world", world, 1, |flow| flow.card(|ui| crate::worldmap::card(ui, cx, state)));
+    flow_in(ui, "below", below, 2, |flow| {
+        quality_card(flow, cx);
+        bandwidth_card(flow, cx);
+    });
+    flow_in(ui, "beside", beside, 1, |flow| {
+        speed_card(flow, cx);
+        interface_cards(flow, cx);
+        adapters_card(flow, cx);
+        tcp_card(flow, cx);
+    });
+    ui.allocate_rect(room, Sense::hover());
+}
+
+fn speed_card(flow: &mut Flow, cx: &TabCtx) {
+    let rx: f64 = cx.snap.nets.iter().filter_map(|n| n.rx_bps).sum();
+    let tx: f64 = cx.snap.nets.iter().filter_map(|n| n.tx_bps).sum();
     flow.card(|ui| {
         section(ui, "SPEED", Some("all interfaces · last 90 s"));
         let recent = |key: &str| -> Vec<f32> {
@@ -2543,12 +2550,17 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ],
         );
     });
-    flow.card(|ui| crate::worldmap::card(ui, cx, state));
+}
+
+fn quality_card(flow: &mut Flow, cx: &TabCtx) {
     flow.card(|ui| {
         section(ui, "LINK QUALITY", Some("one ping per second · jitter = change between answers"));
         link_quality(ui, cx, false);
         crate::netwindow::answer_times(ui, cx);
     });
+}
+
+fn bandwidth_card(flow: &mut Flow, cx: &TabCtx) {
     flow.card(|ui| {
         section(ui, "APPS USING BANDWIDTH", cfg!(windows).then_some("measured by Windows · per program"));
         if let Some((pid, name)) = top_net_apps(ui, cx, 5, false) {
@@ -2560,6 +2572,10 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             state_open_network(ui);
         }
     });
+}
+
+fn adapters_card(flow: &mut Flow, cx: &TabCtx) {
+    let snap = cx.snap;
     flow.card(|ui| {
         section(ui, "ADAPTERS", Some("addresses · gateway · DNS · DHCP · link"));
         if let Some(w) = &snap.wifi {
@@ -2580,22 +2596,26 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             });
         }
     });
-    if snap.nets.is_empty() {
+}
+
+/// One card for every interface that Windows counts traffic for.
+fn interface_cards(flow: &mut Flow, cx: &TabCtx) {
+    if cx.snap.nets.is_empty() {
         flow.card(|ui| {
             ui.label(RichText::new("no network interfaces reported").color(MUTED()));
         });
     }
-    for n in &snap.nets {
+    for n in &cx.snap.nets {
         flow.card(|ui| {
             let bw = n.bandwidth_bps.unwrap_or(0.0);
             section(ui, &n.name.to_uppercase(), Some(&link_words(n.bandwidth_bps)));
             let rx = n.rx_bps.unwrap_or(0.0);
             let tx = n.tx_bps.unwrap_or(0.0);
-            hbar(ui, "Receive", &fmt_net_rate(rx), (bw > 0.0).then(|| (rx / bw) as f32), GREEN);
-            hbar(ui, "Send", &fmt_net_rate(tx), (bw > 0.0).then(|| (tx / bw) as f32), BLUE);
+            let share = |rate: f64| (bw > 0.0).then(|| (rate / bw) as f32);
+            hbars(ui, "0000.0 Mb/s", &[("Receive", fmt_net_rate(rx), share(rx), GREEN), ("Send", fmt_net_rate(tx), share(tx), BLUE)]);
             let items = vec![
-                ("Receive".to_owned(), fmt_rate(rx)),
-                ("Send".to_owned(), fmt_rate(tx)),
+                ("Receive, in bytes".to_owned(), fmt_rate(rx)),
+                ("Send, in bytes".to_owned(), fmt_rate(tx)),
                 ("Packets in / out".to_owned(), format!("{} / {} /s", n.packets_rx_ps.map(|v| format!("{v:.0}")).unwrap_or_else(dash), n.packets_tx_ps.map(|v| format!("{v:.0}")).unwrap_or_else(dash))),
                 ("Receive errors".to_owned(), n.errors_rx.map(|v| format!("{v:.0}")).unwrap_or_else(dash)),
                 ("Receive discards".to_owned(), n.discards_rx.map(|v| format!("{v:.0}")).unwrap_or_else(dash)),
@@ -2604,7 +2624,10 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             stat_grid(ui, &format!("net_{}", n.name), 3, &items);
         });
     }
-    let sys = &snap.system;
+}
+
+fn tcp_card(flow: &mut Flow, cx: &TabCtx) {
+    let sys = &cx.snap.system;
     flow.card(|ui| {
         section(ui, "TCP", None);
         let items = vec![
@@ -2789,7 +2812,8 @@ fn power_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
 fn system_tab(ui: &mut Ui, cx: &TabCtx) {
     use crate::when;
     let booted = |t: f64| format!("{} {}, {}", when::weekday(t, cx.utc_offset), when::day(t, cx.utc_offset), when::time(t, cx.utc_offset));
-    let mut flow = flow_for(ui, cx);
+    // a data sheet: four columns on a wide screen
+    let mut flow = flow_salted(ui, cx, 1);
     let info = cx.info;
     let sm = &info.smbios;
     flow.card(|ui| {
@@ -2806,43 +2830,16 @@ fn system_tab(ui: &mut Ui, cx: &TabCtx) {
     });
     flow.card(|ui| {
         section(ui, "HARDWARE (SMBIOS)", None);
-        let topology = &info.specs.topology;
-        let (cores, threads) = if sm.cpu_cores > 0 { (sm.cpu_cores, sm.cpu_threads) } else { (topology.physical_cores, topology.logical) };
-        let memory = if sm.memory.is_empty() {
-            format!("{} in use by the system", fmt_gib(cx.snap.mem.total))
-        } else {
-            format!(
-                "{} in {} module(s){}",
-                fmt_gib(sm.memory.iter().map(|m| m.size_bytes).sum()),
-                sm.memory.len(),
-                sm.memory.first().map(|m| format!(" · {} {} MT/s", m.type_name, m.speed_mts)).unwrap_or_default()
-            )
-        };
-        let rows = vec![
+        let mut rows = vec![
             ("System".to_owned(), format!("{} {}", sm.machine(), sm.sys_version).trim().to_owned()),
             ("Mainboard".to_owned(), format!("{} {}", sm.board_manufacturer, sm.board_product).trim().to_owned()),
             ("BIOS".to_owned(), format!("{} {} ({})", sm.bios_vendor, sm.bios_version, sm.bios_date).trim().to_owned()),
-            ("Processor".to_owned(), if sm.cpu_version.is_empty() { info.cpu_name.clone() } else { sm.cpu_version.clone() }),
-            ("Cores / threads".to_owned(), format!("{cores} / {threads} (OS sees {} logical)", info.logical_cpus)),
-            ("Memory".to_owned(), memory),
         ];
-        kv_list(ui, "sys_hw", &rows);
-    });
-    flow.card(|ui| {
-        section(ui, "GRAPHICS ADAPTERS", None);
-        for gpu in &cx.snap.gpus {
-            let mut rows = vec![
-                ("Adapter".to_owned(), format!("{} ({})", gpu.name, gpu.vendor)),
-                ("IDs".to_owned(), format!("vendor 0x{:04X} · device 0x{:04X}{}", gpu.vendor_id, gpu.device_id, if cfg!(windows) { format!(" · LUID {}", gpu.luid) } else { String::new() })),
-                ("Memory".to_owned(), format!("dedicated {} · shared {}", fmt_gib(gpu.dedicated_total), fmt_gib(gpu.shared_total))),
-            ];
-            if let Some(n) = &gpu.nvml {
-                rows.push(("Driver".to_owned(), format!("{} · CUDA {} · VBIOS {}", n.driver, n.cuda, n.vbios)));
-                rows.push(("Silicon".to_owned(), format!("{} · CC {} · {} CUDA cores · {} bit bus", n.arch, n.compute_capability, n.cuda_cores.map(|c| c.to_string()).unwrap_or_else(dash), n.mem_bus_width.map(|w| w.to_string()).unwrap_or_else(dash))));
-            }
-            kv_list(ui, &format!("sys_gpu_{}", gpu.luid), &rows);
-            ui.add_space(4.0);
+        // the modules have a card of their own where the firmware tells about them
+        if sm.memory.is_empty() {
+            rows.push(("Memory".to_owned(), format!("{} in use by the system", fmt_gib(cx.snap.mem.total))));
         }
+        kv_list(ui, "sys_hw", &rows);
     });
     let bs = &info.battery;
     if bs.present {
@@ -2864,7 +2861,7 @@ fn system_tab(ui: &mut Ui, cx: &TabCtx) {
     crate::tabs_bench::memory_spec_card(&mut flow, cx);
     crate::tabs_bench::gpu_spec_card(&mut flow, cx);
     crate::tabs_bench::storage_spec_card(&mut flow, cx, &crate::benchmarks::storage::volumes_cached());
-    flow.card(|ui| {
+    flow.yielding(150.0).card(|ui| {
         section(ui, "DATA SOURCES", None);
         kv_list(ui, "sys_sources", &info.sources);
         ui.add_space(4.0);
@@ -3026,7 +3023,6 @@ fn flops_card(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
     }
     let cpu = &cx.snap.cpu;
     let cores = if cx.info.smbios.cpu_cores > 0 { cx.info.smbios.cpu_cores } else { cx.info.specs.topology.physical_cores }.max(1) as f64;
-    let threads = cx.info.logical_cpus.max(1) as f64;
     let freq = cpu.freq_mhz.unwrap_or(cpu.base_mhz.unwrap_or(0.0)) as f64 * 1e6;
     #[cfg(target_arch = "x86_64")]
     let (avx512, avx2) = (std::is_x86_feature_detected!("avx512f"), std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma"));
@@ -3039,29 +3035,32 @@ fn flops_card(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
     let slot = Arc::clone(&state.bench_slot);
     let mut start = false;
     flow.card(|ui| {
-        section(ui, "FLOPS", Some("FP32 · theoretical from clocks · measured by a real FMA benchmark"));
-        let mut items = vec![
-            ("CPU theoretical now".to_owned(), format!("{theoretical:.0} GFLOPS")),
-            ("Assumption".to_owned(), format!("{cores:.0} cores × {:.2} GHz × {per_cycle:.0} FLOP/cycle ({})", freq / 1e9, if avx512 { "AVX-512 FMA" } else if avx2 { "2× AVX2 FMA" } else { "SSE" })),
-            ("Logical threads".to_owned(), format!("{threads:.0}")),
-        ];
-        match &bench {
-            Some(b) => items.push(("CPU measured".to_owned(), format!("{:.0} GFLOPS ({} threads, {}, {} ms)", b.gflops, b.threads, b.path, b.duration_ms))),
-            None => items.push(("CPU measured".to_owned(), if bench_running { "running…".to_owned() } else { "not measured yet".to_owned() })),
-        }
+        section(ui, "FLOPS", Some("calculations with FP32 numbers a second"));
+        let kind = if avx512 { "AVX-512 FMA" } else if avx2 { "2× AVX2 FMA" } else { "SSE" };
+        let possible = format!("{cores:.0} cores × {:.2} GHz × {per_cycle:.0} per clock ({kind})", freq / 1e9);
+        let mut ways = vec![format!("Processor: {possible}.")];
+        let measured = match &bench {
+            Some(b) => (format!("{:.0} GFLOPS", b.gflops), "processor, measured", CYAN, format!("{} threads, {}, {} ms", b.threads, b.path, b.duration_ms)),
+            None if bench_running => ("…".to_owned(), "processor, being measured", CYAN, String::new()),
+            None => (dash(), "processor, not measured yet", CYAN, "The button below measures it.".to_owned()),
+        };
+        let mut tiles = vec![(format!("{theoretical:.0} GFLOPS"), "processor, possible now", BLUE, possible), measured];
         for gpu in &cx.snap.gpus {
-            if let Some(n) = &gpu.nvml {
-                if let (Some(c), Some(cur), Some(max)) = (n.cuda_cores, n.clk_graphics.or(gpu.asleep.then_some(0)), n.max_clk_graphics) {
-                    items.push((format!("{} FP32 now / boost", short_gpu_name(&gpu.name)), format!("{:.2} / {:.2} TFLOPS ({c} CUDA cores × 2 × clock)", c as f64 * 2.0 * cur as f64 * 1e6 / 1e12, c as f64 * 2.0 * max as f64 * 1e6 / 1e12)));
-                }
+            let Some(n) = &gpu.nvml else { continue };
+            if let (Some(count), Some(now), Some(most)) = (n.cuda_cores, n.clk_graphics.or(gpu.asleep.then_some(0)), n.max_clk_graphics) {
+                let teraflops = |mhz: u32| count as f64 * 2.0 * mhz as f64 * 1e6 / 1e12;
+                let way = format!("{count} CUDA cores × 2 × clock");
+                tiles.push((format!("{:.2} / {:.2} T", teraflops(now), teraflops(most)), "graphics card, now / boost", NV_GREEN, format!("{}: {way}, in TFLOPS", gpu.name)));
+                ways.push(format!("{}: {way}.", short_gpu_name(&gpu.name)));
             }
         }
-        stat_grid(ui, "flops", 2, &items);
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(!bench_running, egui::Button::new("Measure CPU FLOPS (1 s, all cores)")).clicked() {
-                start = true;
-            }
-            ui.label(RichText::new("loads every core to 100% for one second — also a quick CPU stress test").size(10.0).color(DIM()));
+        number_tiles(ui, 138.0, &tiles);
+        ui.add_space(2.0);
+        ui.label(RichText::new(ways.join(" ")).size(10.0).color(DIM()));
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            start = action_button(ui, Some(crate::icons::Icon::Play), "Measure the processor", BLUE, !bench_running).clicked();
+            ui.label(RichText::new("One second with every core at full load.").size(10.0).color(DIM()));
         });
     });
     if start {

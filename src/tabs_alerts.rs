@@ -62,6 +62,7 @@ pub fn alerts_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         rules_card(&mut flow, state);
         this_pc_card(&mut flow, cx, state);
         phone_card(&mut flow, cx, state, &mut view);
+        limits_card(&mut flow, cx, &state.settings);
     }
     state.alerts = view;
     if state.settings != before {
@@ -402,11 +403,12 @@ pub fn rules_card(flow: &mut Flow, state: &mut TabState) {
     flow.card(|ui| {
         let on = alerts::rules().filter(|r| set.alert_rules.iter().any(|k| k == r.key)).count();
         section(ui, "WHAT TO TELL ME", Some(&format!("{on} of {} on", alerts::rules().count())));
-        // Spare height goes between the lines, so the card has no empty end.
+        // spare height goes between the lines, so the card has no empty end; where it is short
+        // they move together a little
         let rows = alerts::rules().count() as f32;
         let natural = rows * 25.0 + GROUPS.len() as f32 * 19.0 + 26.0;
-        let extra = (fill_height(ui, natural, natural + rows * 11.0) - natural) / rows;
-        ui.spacing_mut().item_spacing.y = 2.0 + extra.clamp(0.0, 11.0);
+        let extra = (fill_height(ui, natural - rows * 1.8, natural + rows * 11.0) - natural) / rows;
+        ui.spacing_mut().item_spacing.y = 2.0 + extra.clamp(-1.8, 11.0);
         for (i, group) in GROUPS.iter().enumerate() {
             if i > 0 {
                 ui.add_space(5.0);
@@ -533,6 +535,89 @@ pub fn this_pc_card(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
             if set.alert_quiet_from == set.alert_quiet_to {
                 ui.label(RichText::new("Twice the same hour: sound at any time.").size(10.0).color(DIM()));
             }
+        }
+    });
+}
+
+/// A value that has a limit: how far it has come, and where the limit is, as shares of its bar.
+struct Near {
+    name: String,
+    value: String,
+    limit: String,
+    share: f32,
+    mark: f32,
+    /// Reached, and whether somebody would be told.
+    over: bool,
+    told: bool,
+}
+
+/// Every value with a limit as it is now.
+fn near(cx: &TabCtx, set: &UserSettings) -> Vec<Near> {
+    let snap = cx.snap;
+    let told = |rule: &str| set.alert_rules.iter().any(|key| key == rule);
+    let line = |rule: &str, name: String, value: String, limit: String, share: f32, mark: f32| Near { name, value, limit, share, mark, over: share >= mark, told: told(rule) };
+    let percent = |value: f32| format!("{value:.0} %");
+    let mut lines = Vec::new();
+    for gpu in &snap.gpus {
+        let name = tabs::short_gpu_name(&gpu.name);
+        let (used, total) = tabs::gpu_vram(gpu);
+        // the "dedicated" memory of an integrated GPU is a token 128 MB and always full
+        if let (Some(used), true) = (used, total >= 1 << 30) {
+            let share = used as f32 / total as f32;
+            lines.push(line("vram", format!("Memory of {name}"), percent(share * 100.0), percent(set.alert_vram_pct), share, set.alert_vram_pct / 100.0));
+        }
+        if let Some(t) = gpu.nvml.as_ref().and_then(|n| n.temp) {
+            lines.push(line("gpu_hot", format!("Heat of {name}"), fmt_temp(t as f32, 0), fmt_temp(set.alert_gpu_c, 0), t as f32 / 110.0, set.alert_gpu_c / 110.0));
+        }
+    }
+    if let Some(t) = snap.cpu.temp_c {
+        lines.push(line("cpu_hot", "Heat of the processor".to_owned(), fmt_temp(t, 0), fmt_temp(set.alert_cpu_c, 0), t / 110.0, set.alert_cpu_c / 110.0));
+    }
+    lines.push(line("ram", "Memory in use".to_owned(), percent(snap.mem.load_pct), percent(set.alert_ram_pct), snap.mem.load_pct / 100.0, set.alert_ram_pct / 100.0));
+    for v in snap.volumes.iter().filter(|v| win::is_volume(&v.name)) {
+        let (Some(free_mb), Some(free_pct)) = (v.free_mb, v.free_pct) else { continue };
+        let (free, whole) = (free_mb / 1024.0, free_mb / 1024.0 * 100.0 / (free_pct as f64).max(0.01));
+        let limit = set.alert_disk_gb as f64;
+        let share = |left: f64| (1.0 - left / whole.max(1.0)).clamp(0.0, 1.0) as f32;
+        lines.push(line("disk_low", format!("Free on {}", v.name), format!("{free:.1} GB"), format!("{limit:.0} GB"), share(free), share(limit)));
+    }
+    lines
+}
+
+/// Where the values stand that have a limit, each with a mark at its limit.
+fn limits_card(flow: &mut Flow, cx: &TabCtx, set: &UserSettings) {
+    const ROW: f32 = 28.0;
+    let lines = near(cx, set);
+    flow.card(|ui| {
+        section_icon(ui, Icon::Gauge, "NOW AND YOUR LIMITS", Some("the line in a bar is the limit"));
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let natural = lines.len() as f32 * ROW;
+        let high = (fill_height(ui, natural, natural * 1.8) / lines.len() as f32).max(ROW);
+        for of in &lines {
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
+            let painter = ui.painter();
+            let color = match () {
+                _ if !of.told => DIM(),
+                _ if of.over => RED,
+                _ if of.share > of.mark * 0.93 => AMBER,
+                _ => accent(),
+            };
+            let words = rect.center().y - 5.0;
+            let small = FontId::proportional(10.5);
+            let limit = painter.text(pos2(rect.right(), words), Align2::RIGHT_CENTER, format!(" / {}", of.limit), small, DIM());
+            let value = painter.text(pos2(limit.left(), words), Align2::RIGHT_CENTER, &of.value, FontId::monospace(11.5), if of.over && of.told { RED } else { TEXT() });
+            let (name, font) = fit_text(painter, &of.name, 11.5, 9.5, value.left() - rect.left() - 10.0, MUTED());
+            painter.text(pos2(rect.left(), words), Align2::LEFT_CENTER, name, font, MUTED());
+            let bar = Rect::from_min_max(pos2(rect.left(), rect.center().y + 5.0), pos2(rect.right(), rect.center().y + 10.0));
+            painter.rect_filled(bar, 3.0, TRACK());
+            painter.rect_filled(bar.with_max_x(bar.left() + (bar.width() * of.share.clamp(0.0, 1.0)).max(4.0)), 3.0, color);
+            let mark = bar.left() + bar.width() * of.mark.clamp(0.0, 1.0);
+            painter.line_segment([pos2(mark, bar.top() - 3.0), pos2(mark, bar.bottom() + 3.0)], stroke(1.6, TEXT()));
+            response.on_hover_text(match (of.told, of.over) {
+                (false, _) => "Switched off in \"What to tell me\".",
+                (_, true) => "Over your limit: Pulse has told you, or does when it stays like this.",
+                _ => "Below your limit.",
+            });
         }
     });
 }
