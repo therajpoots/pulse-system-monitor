@@ -700,6 +700,11 @@ pub fn section_with(ui: &mut Ui, icon: crate::icons::Icon, title: &str, sign: Op
 
 const TITLE_GAP: &str = "gap in the title row";
 
+/// The free part of the title row of the card that is being drawn.
+pub fn title_gap(ui: &Ui) -> Option<Rect> {
+    ui.data(|d| d.get_temp::<Rect>(egui::Id::new(TITLE_GAP)))
+}
+
 /// A small button in the title row of the card that is being drawn, right behind the title;
 /// to be called first after `section`. Leaves its words out where the row is too full.
 pub fn title_button(ui: &mut Ui, icon: crate::icons::Icon, text: &str, tip: &str) -> bool {
@@ -1006,6 +1011,11 @@ pub fn choices<'a>(ui: &mut Ui, current: &str, items: &[(&'a str, &str, &str)], 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
         for (key, label, hint) in items {
+            // a pill never sticks out at the right: it begins the next row
+            let width = ui.painter().layout_no_wrap((*label).to_owned(), FontId::proportional(11.5), TEXT()).size().x + 20.0;
+            if ui.cursor().left() > ui.max_rect().left() + 1.0 && ui.cursor().left() + width > ui.max_rect().right() {
+                ui.end_row();
+            }
             let enabled = !off.contains(key);
             let response = ui.add_enabled_ui(enabled, |ui| pill_button(ui, None, label, enabled && *key == current, accent())).inner;
             let response = if hint.is_empty() { response } else { response.on_hover_text(*hint).on_disabled_hover_text(*hint) };

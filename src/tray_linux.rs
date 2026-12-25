@@ -45,8 +45,13 @@ pub fn start(_hotkey: Arc<AtomicBool>) {
             for knock in listener.incoming().flatten() {
                 let mut word = String::new();
                 let _ = knock.take(16).read_to_string(&mut word);
-                if let (Some(services), "show") = (engine::get(), word.trim()) {
-                    services.send(UiCmd::Show);
+                let command = match word.trim() {
+                    "show" => UiCmd::Show,
+                    "quit" => UiCmd::Quit,
+                    _ => continue,
+                };
+                if let Some(services) = engine::get() {
+                    services.send(command);
                 }
             }
         });
@@ -96,6 +101,18 @@ pub fn remove() {
 /// Called by a second start: wakes the running Pulse, wherever it hides.
 pub fn raise_running() -> bool {
     UnixStream::connect(door()).and_then(|mut door| door.write_all(b"show")).is_ok()
+}
+
+/// `--quit`: asks the running Pulse to save and quit. False when it is still there after ten seconds.
+pub fn quit_running() -> bool {
+    let knock = |word: &[u8]| UnixStream::connect(door()).and_then(|mut door| door.write_all(word)).is_ok();
+    if !knock(b"quit") {
+        return true;
+    }
+    (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        !door().exists()
+    })
 }
 
 /// Nobody runs a desktop program as root next to one without those rights.

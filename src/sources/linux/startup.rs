@@ -160,6 +160,9 @@ pub fn set(_place: Place, key: &str, on: bool) -> Result<(), String> {
 
 const OWN: &str = "pulse-system-monitor.desktop";
 
+/// The package manager knows the version.
+pub fn note_version() {}
+
 pub fn own_start() -> bool {
     read(own_folder().join(OWN)).is_some_and(|text| is_on(&text))
 }

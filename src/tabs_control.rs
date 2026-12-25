@@ -19,7 +19,7 @@ use crate::table::{numbers, unless_zero, words, Column, Sort, Table, NOTHING};
 use crate::tabs::{self, TabCtx, TabState};
 use crate::theme::*;
 use crate::widgets::*;
-use crate::{appicon, hold, limit_panel, program_notes, tabs_training, zoom};
+use crate::{appicon, hold, limit_panel, off_card, program_notes, tabs_training, zoom};
 
 const BETWEEN: f32 = 10.0;
 /// A profile card with all of its lines, and the least width that shows them without cutting.
@@ -112,6 +112,8 @@ pub struct View {
     used_at: f64,
     /// The profile shown where there is only room for one.
     picked: usize,
+    /// Shutting down by "plan", or after a "job".
+    rest: &'static str,
     seen_at: f64,
 }
 
@@ -125,6 +127,7 @@ impl Default for View {
             uses: Vec::new(),
             used_at: 0.0,
             picked: 0,
+            rest: "plan",
             seen_at: f64::NEG_INFINITY,
         }
     }
@@ -237,9 +240,9 @@ pub fn control_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             startup_list(ui, cx, &mut view, found);
         });
         flow.card(|ui| {
-            section(ui, "WHEN IT FINISHES", None);
-            tabs_training::finish(ui, cx, state);
-            by_itself(ui, found);
+            section(ui, REST, None);
+            ways(ui, &mut view);
+            rest(ui, cx, state, &view, found);
         });
         if firewall::AVAILABLE {
             flow.card(|ui| {
@@ -255,6 +258,7 @@ pub fn control_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
 }
 
 const PROFILES_NOTE: &str = "what was set before comes back afterwards";
+const REST: &str = "SHUT DOWN AND SLEEP";
 const STARTS: &str = if cfg!(windows) { "STARTS WITH WINDOWS" } else { "STARTS WITH THE DESKTOP" };
 
 /// Everything at once, without scrolling the page.
@@ -291,15 +295,43 @@ fn in_view(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, foun
     panel(ui, profiles_at, "PROFILES", Some(PROFILES_NOTE), |ui| profile_cards(ui, cx, state, view, found, true));
     panel(ui, limits_at, "PROGRAM LIMITS", Some(&limit_panel::note()), |ui| limit_panel::overview(ui, cx, state));
     panel(ui, startup_at, STARTS, Some(&startup_note(found)), |ui| startup_list(ui, cx, view, found));
-    panel(ui, cut(finish_at, if firewall::AVAILABLE { BETWEEN } else { 0.0 }, 0.0), "WHEN IT FINISHES", None, |ui| {
+    panel(ui, cut(finish_at, if firewall::AVAILABLE { BETWEEN } else { 0.0 }, 0.0), REST, None, |ui| {
+        ways(ui, view);
         let height = ui.available_height();
-        zoom::scroll(ui, "when_it_finishes", height, |ui| {
-            tabs_training::finish(ui, cx, state);
-            by_itself(ui, found);
-        });
+        zoom::scroll(ui, ("shut down", view.rest), height, |ui| rest(ui, cx, state, view, found));
     });
     if firewall::AVAILABLE {
         panel(ui, internet_at, "PROGRAMS WITHOUT INTERNET", None, |ui| state.blocker.list(ui, cx.snap.t_unix));
+    }
+}
+
+/// The two ways to a PC that is off, in the row of the title where there is room for them.
+fn ways(ui: &mut Ui, view: &mut View) {
+    let ways = [
+        ("plan", "By plan", "Shut down, restart or sleep in a while, at a time, or when something is over"),
+        ("job", "After a GPU job", "What happens when the last job of the graphics card is over, and keeping the PC awake until then"),
+    ];
+    if let Some(gap) = title_gap(ui).filter(|gap| gap.width() > 190.0) {
+        let place = UiBuilder::new().id_salt("ways to switch off").max_rect(gap.expand2(vec2(0.0, 4.0)).translate(vec2(0.0, 4.0))).layout(Layout::right_to_left(Align::Center));
+        let mut place = ui.new_child(place);
+        place.spacing_mut().item_spacing.x = 5.0;
+        for (key, name, hint) in ways.iter().rev() {
+            if pill_button(&mut place, None, name, view.rest == *key, accent()).on_hover_text(*hint).clicked() {
+                view.rest = key;
+            }
+        }
+    } else if let Some(way) = choices(ui, view.rest, &ways, &[]) {
+        view.rest = way;
+    }
+    ui.add_space(4.0);
+}
+
+fn rest(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &View, found: Option<&Found>) {
+    if view.rest == "plan" {
+        off_card::content(ui, cx, state);
+    } else {
+        tabs_training::finish(ui, cx, state);
+        by_itself(ui, found);
     }
 }
 

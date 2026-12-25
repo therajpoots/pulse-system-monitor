@@ -88,7 +88,9 @@ mod limits;
 mod longterm;
 mod netapps;
 mod netwindow;
+mod off_card;
 mod offscreen;
+mod offtimer;
 mod overlay;
 mod owners;
 mod plot;
@@ -360,6 +362,14 @@ fn main() -> eframe::Result {
     if line.first().is_some_and(|a| a == "--helper") {
         std::process::exit(sources::helper::run(&line[1..]));
     }
+    // the installer wants the file for itself, and at the end everything as it was
+    if let [order @ ("--quit" | "--leave")] = &line.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        let gone = tray::quit_running();
+        if *order == "--leave" {
+            hold::leave();
+        }
+        std::process::exit(if gone { 0 } else { 1 });
+    }
     // the small run that holds the charge limit and the fan speed
     if line.first().is_some_and(|a| a == "--keeper") {
         std::process::exit(sources::keeper::run(&line[1..]));
@@ -383,6 +393,7 @@ fn main() -> eframe::Result {
     }
     // what an update has left behind
     update::tidy();
+    sources::startup::note_version();
     let store = Store::load();
     let mut user = UserSettings::from_store(&store);
     // "always start as administrator": this copy hands over right away
@@ -547,6 +558,7 @@ struct App {
     close_remember: bool,
     /// The countdown window before the PC goes to sleep is shown.
     finish_shown: bool,
+    plan_shown: bool,
     /// The window is put away, only the tray icon is there.
     hidden: bool,
     /// The reading at which the keeper was looked at last, whether its question was asked since the
@@ -701,6 +713,7 @@ impl App {
             close_dialog: false,
             close_remember: false,
             finish_shown: false,
+            plan_shown: false,
             hidden,
             update: Default::default(),
             keeper_seq: 0,
@@ -1754,7 +1767,13 @@ impl eframe::App for App {
             tabs_diagnosis::refresh_findings(&tab_ctx, &mut self.tab_state);
         }
         self.side_windows(ctx, &tab_ctx);
+        // for pictures: questions stand inside the window, not in windows of their own
+        #[cfg(feature = "samples")]
+        if std::env::var_os("PULSE_EMBED").is_some() {
+            ctx.set_embed_viewports(true);
+        }
         self.finish_question(ctx);
+        self.plan_question(ctx);
         if minimized {
             self.handle_actions(ctx, chips);
             self.autosave();

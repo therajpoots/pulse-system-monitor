@@ -62,6 +62,7 @@ pub const RULES: &[Rule] = &[
     Rule { key: "ram", group: "System", title: "Memory nearly full", what: "Above your limit for a minute: Windows starts swapping to disk and everything slows down." },
     Rule { key: "disk_low", group: "System", title: "Disk nearly full", what: "Less free space than your limit on one of the drives: checkpoints and updates start to fail." },
     Rule { key: "net_down", group: "System", title: "Internet connection lost", what: "No answer from the ping target for longer than your limit, and once more when it is back." },
+    Rule { key: "plan", group: "System", title: "Planned shutdown", what: "One minute before the PC shuts down, restarts or sleeps by plan, and when a plan was missed." },
     Rule { key: "clean_done", group: "System", title: "Scheduled cleaning finished", what: "The planned cleaning ran; the message says how much space it freed." },
     Rule { key: "health_report", group: "System", title: "Weekly health report is ready", what: "The report about battery, SSD and temperatures was written." },
 ];
@@ -74,6 +75,21 @@ pub fn rules() -> impl Iterator<Item = &'static Rule> + Clone {
 
 pub fn default_rules() -> Vec<String> {
     RULES.iter().map(|r| r.key.to_owned()).collect()
+}
+
+/// A rule that came with a newer version is on until the user switches it off. `known` are the rules
+/// there were when the settings were written; version 0.5 did not write them down.
+pub fn with_new_rules(mut on: Vec<String>, known: Option<&str>) -> Vec<String> {
+    let is_new = |key: &str| match known {
+        Some(known) => !known.split(',').any(|old| old == key),
+        None => matches!(key, "plan" | "clean_done"),
+    };
+    for rule in RULES.iter().filter(|rule| is_new(rule.key)) {
+        if !on.iter().any(|key| key == rule.key) {
+            on.push(rule.key.to_owned());
+        }
+    }
+    on
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -718,6 +734,16 @@ mod tests {
 
     const DRIVE: &str = if cfg!(windows) { "C:" } else { "/" };
     use crate::sources::ping::ProbeStats;
+
+    #[test]
+    fn rules_of_a_newer_version_are_on() {
+        let on = |keys: &[&str], known: Option<&str>| with_new_rules(keys.iter().map(|key| key.to_string()).collect(), known);
+        // settings of 0.5, in which the user had switched all but one off
+        assert_eq!(on(&["ram"], None), ["ram", "plan", "clean_done"]);
+        // switched off since: stays off
+        let known = default_rules().join(",");
+        assert_eq!(on(&["ram"], Some(&known)), ["ram"]);
+    }
 
     #[test]
     fn holds_tells_once_and_arms_again() {

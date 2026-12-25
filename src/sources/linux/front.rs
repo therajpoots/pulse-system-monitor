@@ -31,6 +31,20 @@ impl Eyes {
     }
 }
 
+/// Whether some program asks to keep the screen on (a film, a call), as far as it tells systemd. Asked
+/// anew after ten seconds.
+pub fn screen_is_held() -> bool {
+    static SEEN: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let Ok(mut seen) = SEEN.lock() else { return false };
+    if let Some((_, held)) = seen.filter(|(at, _)| at.elapsed() < Duration::from_secs(10)) {
+        return held;
+    }
+    let list = told("systemd-inhibit", &["--list", "--no-legend", "--no-pager"]).unwrap_or_default();
+    let held = list.lines().any(|line| !line.starts_with("Pulse") && line.contains("idle") && line.trim_end().ends_with("block"));
+    *seen = Some((Instant::now(), held));
+    held
+}
+
 /// Whether this desktop tells which program is in front.
 pub fn possible() -> bool {
     way().is_some()

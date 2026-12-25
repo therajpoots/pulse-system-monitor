@@ -1,8 +1,8 @@
 # Everything Pulse can do
 
-The complete list for version 0.5. For a first look see the [README](README.md).
+The complete list for version 0.6. For a first look see the [README](README.md).
 
-Every number is read live from Windows, the drivers or the hardware. Nothing is estimated or made up: what a PC does not report is shown as "not reported".
+Every number is read live from the system, the drivers or the hardware. Nothing is estimated or made up: what a PC does not report is shown as "not reported".
 
 **In short:** one file of about 11 MB, no installer, 0.1 to 0.7 % of the processor and 60 to 110 MB of memory, written in Rust (egui, OpenGL).
 
@@ -13,6 +13,7 @@ Every number is read live from Windows, the drivers or the hardware. Nothing is 
 - [Alerts](#alerts)
 - [Settings](#settings)
 - [Command line](#command-line)
+- [On Linux](#on-linux)
 - [Files and privacy](#files-and-privacy)
 - [What it cannot do](#what-it-cannot-do)
 
@@ -91,6 +92,7 @@ All programs, one line per program or per process, with processor, graphics card
 ### Clean
 
 - **Clean:** temporary files, caches of browsers and programs, shader caches, crash dumps, leftovers of Windows updates, the Recycle Bin, old installers and duplicate files. First it only counts, you see every folder, and only what is ticked goes. Files in use, files changed a moment ago, cookies, logins, passwords and sessions are never touched. Installers and duplicates go to the Recycle Bin. Windows' own tools (TRIM, component store, Disk Cleanup, Storage Sense) are one click away.
+- **Clean by itself:** every day, week or month at an hour of your choice, with the caches you choose. It waits while a game fills the screen and, if you like, while a GPU job runs. When the PC was off at that hour it happens some minutes after the next start. The last times are listed with their size.
 - **Disk map:** every folder as large as what lies in it, the biggest files, the kinds of files, what came in the last 30 days, and when the drive will be full.
 
 ### Control
@@ -102,7 +104,7 @@ All programs, one line per program or per process, with processor, graphics card
 
 ### Benchmarks
 
-33 tests, each can be chosen alone. Nothing they do harms the PC, and every number can be compared with the last run.
+33 tests, each can be chosen alone. Nothing they do harms the PC.
 
 - **Graphics card:** *City at dusk* (a game scene with shadows and reflections), *Studio* (path tracing), *Mountain lake* (ray marching), *City lights* (fill rate), *Two galaxies* (N-body), FP32 and FP64 peak, AI matrix multiply in FP32 and FP16, convolution, memory copy, reduction, video transform
 - **Processor:** digits of pi with one thread and with all, FMA peak, *Flower of mirrors* (ray tracing), *Island* (3D without a graphics card), AI kernels, primes, sorting, video and audio encoding
@@ -111,6 +113,10 @@ All programs, one line per program or per process, with processor, graphics card
 - **Local network and internet:** ping, DNS, connection time, download and upload, also for one chosen adapter
 
 The scene opens large while it is drawn, with the card's temperature, clock and power beside it.
+
+- **What is new:** the results of the last run carry a NEW badge, the sections with new results a counter, and older results say how old they are. A row on top shows the new numbers with their change
+- **History:** 200 runs of each test on each device, with a curve, the best, the average and the first number. Only runs with the same settings are compared
+- **Picture:** all results with the scenes and the hardware as a PNG file or in the clipboard, without names or addresses
 
 ### System
 
@@ -159,7 +165,7 @@ The limits can be changed under *Settings > Warnings*.
 
 ## Alerts
 
-GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready.
+GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready, scheduled cleaning done.
 
 As a notification of Windows, with a sound of your choice, or on the phone through ntfy, Telegram or Discord. With quiet hours, and every message can be tried.
 
@@ -189,9 +195,20 @@ As a notification of Windows, with a sound of your choice, or on the phone throu
 
 One Pulse runs at a time: a second start brings the first one to the front.
 
+## On Linux
+
+The same program for x86-64 Linux with glibc 2.28 or later, under X11 and Wayland, without root.
+
+- **As on Windows:** the pages Overview, Diagnosis, GPU, CPU, Memory, Storage, Network, Power, Load monitoring, History, Alerts, Processes, Clean, Control, Benchmarks, System and Settings, screen time, the widget, the bar, the full screen, profiles, updates
+- **Graphics cards:** NVIDIA through its own library, AMD and Intel through the kernel (load, memory and programs, temperature of AMD cards)
+- **Send a command:** all 31 signals of Linux, `nice`, `ionice`, `taskset`, pauses for a while and restarts: 57 commands
+- **Limits:** processor and memory of a program, through control groups of systemd
+- **Charge limit:** where the kernel offers it (`charge_control_end_threshold`); the change asks for the password
+- **Not there yet:** FPS and the overlay, the benchmark of the graphics card, the reliability page, the firewall, the traffic of each program, the icon in the panel. Screen time needs X11, Hyprland or Sway, and knows programs but not websites
+
 ## Files and privacy
 
-Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, records of GPU jobs, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. Delete the folder to begin anew.
+Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, records of GPU jobs, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. On Linux it is `~/.local/share/pulse`. Delete the folder to begin anew.
 
 There is no account and no telemetry. Pulse goes to the internet only for the ping, for an internet benchmark you start, for messages to your phone you set up, and once a day to GitHub to look for a new version (can be switched off).
 

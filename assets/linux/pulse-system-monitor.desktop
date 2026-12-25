@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pulse
+GenericName=System Monitor
+Comment=What this computer is really doing
+Exec=pulse-system-monitor
+Icon=pulse-system-monitor
+Terminal=false
+Categories=System;Monitor;
+Keywords=cpu;gpu;memory;network;temperature;battery;process;task;benchmark;
+StartupNotify=true

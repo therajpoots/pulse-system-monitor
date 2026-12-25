@@ -361,6 +361,20 @@ pub fn own_start() -> bool {
     program_of(&command).eq_ignore_ascii_case(&exe) && is_on(&marks_of(Place::User), OWN)
 }
 
+/// The list of installed programs shows the version that the installer brought; after an update from
+/// within Pulse it is corrected here.
+pub fn note_version() {
+    const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{7D0E3C0B-5A5F-4C39-9C0E-7B8F1D2A6E41}_is1";
+    let version = env!("CARGO_PKG_VERSION");
+    if !crate::settings::installed() || !Key::read(USER, ENTRY).and_then(|key| key.text("DisplayVersion")).is_some_and(|known| known != version) {
+        return;
+    }
+    if let Ok(key) = Key::write(USER, ENTRY) {
+        let _ = key.set("DisplayVersion", &Value::Text(version.to_owned()));
+        let _ = key.set("DisplayName", &Value::Text(format!("Pulse {version}")));
+    }
+}
+
 /// Pulse starts next to the clock, without a window and without administrator rights.
 pub fn set_own_start(on: bool) -> Result<(), String> {
     let run = Key::write(USER, RUN)?;

@@ -1,5 +1,30 @@
 # What is new
 
+## 0.6.0 - 2026-12-25
+
+Pulse runs on Linux, and the benchmarks remember.
+
+### New
+
+- **Linux:** the same program for x86-64 Linux, one file without an installer. What is missing there is in the README
+- **NEW badges on benchmark results:** run only some of the tests, and what they measured is marked, on the page and on the buttons of the sections. Older results say how old they are
+- **Benchmark history:** every run of every test is kept. Click a result to see its curve, the best and the average number and all runs
+- **Results as a picture:** all numbers with the scenes and the hardware in one picture, to save or to copy. Names and addresses stay out of it
+- **Cleaning by itself:** every day, week or month at the hour you choose, only the caches you choose. It waits while a game or a GPU job runs, and lists what it removed
+
+### Better
+
+- When the server of the internet test refuses, Pulse says why and what helps
+- The power page of a PC without a battery shows only what is there
+- An adapter that does not tell its speed no longer reads "link down"
+
+### Fixed
+
+- After a run with other settings the results of the skipped tests showed the wrong number of threads
+- Results older than a day showed only a time of day instead of the date
+- `--bench` on the command line ran all tests, also those that were switched off
+- A scroll bar without use on the pages Processes, History and FPS
+
 ## 0.5.0 - 2026-12-25
 
 The first version on GitHub. From now on Pulse finds new versions by itself and installs them with one click.

@@ -1,4 +1,4 @@
-# A tag like v0.5.0 makes a release: built from the tagged source on a clean machine of GitHub,
+# A tag like v0.5.0 makes a release: built from the tagged source on clean machines of GitHub,
 # tested, and published with its notes from CHANGELOG.md. Pulse finds it by itself ("Update").
 name: Release
 
@@ -43,15 +43,77 @@ jobs:
           ./.github/start-check.ps1 target/release/pulse.exe
           Copy-Item target/release/pulse.exe Pulse.exe
 
+      - name: Installer
+        shell: pwsh
+        run: |
+          ./.github/build-installer.ps1 Pulse.exe
+          ./.github/installer-check.ps1 Pulse-Setup.exe
+
       - uses: actions/upload-artifact@v7
         with:
           name: program-windows
-          path: Pulse.exe
+          path: |
+            Pulse.exe
+            Pulse-Setup.exe
+          if-no-files-found: error
+
+  # built on an old system, so that it also starts on Linux of the last seven years (glibc 2.28)
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Release build
+        run: .github/build-linux.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-linux
+          path: pulse-linux-x86_64
+          if-no-files-found: error
+
+  linux-start:
+    name: Linux, tests and start
+    needs: linux
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tests
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo test --locked
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: program-linux
+
+      - name: The program starts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb xauth libgl1-mesa-dri libegl1 libgl1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+          chmod +x pulse-linux-x86_64
+          bash .github/start-check.sh ./pulse-linux-x86_64 pictures overview dashboard widget
+
+      - name: Package for Debian and Ubuntu
+        run: |
+          .github/build-deb.sh pulse-linux-x86_64 "${GITHUB_REF_NAME#v}" pulse-linux-amd64.deb
+          sudo apt-get install -y -q --no-install-recommends ./pulse-linux-amd64.deb
+          bash .github/start-check.sh /usr/bin/pulse-system-monitor installed overview
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-deb
+          path: pulse-linux-amd64.deb
           if-no-files-found: error
 
   publish:
     name: Publish
-    needs: windows
+    needs: [windows, linux, linux-start]
     runs-on: ubuntu-latest
     permissions:
       contents: write

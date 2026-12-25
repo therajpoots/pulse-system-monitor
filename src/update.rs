@@ -173,6 +173,19 @@ pub fn look(ctx: &egui::Context, by_hand: bool) {
     });
 }
 
+/// Whether Pulse can put a new file in its own place. A package of the system belongs to root, and its
+/// new version comes as a package, too.
+pub fn by_itself() -> bool {
+    static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CAN.get_or_init(|| {
+        let Ok(exe) = own_file() else { return false };
+        let trial = beside(&exe, "trial");
+        let can = std::fs::write(&trial, b"").is_ok();
+        let _ = std::fs::remove_file(trial);
+        can
+    })
+}
+
 /// Loads the newer release and puts it in the place of this program.
 pub fn install(ctx: &egui::Context) {
     let Some(release) = newer() else { return };

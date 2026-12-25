@@ -103,7 +103,7 @@ fn window_in_front() -> Option<(isize, u32)> {
 }
 
 /// Whether some program asks Windows not to switch the screen off.
-fn screen_is_held() -> bool {
+pub fn screen_is_held() -> bool {
     use windows_sys::Win32::System::Power::{CallNtPowerInformation, SystemExecutionState, ES_DISPLAY_REQUIRED};
     let mut state = 0u32;
     let done = unsafe { CallNtPowerInformation(SystemExecutionState, std::ptr::null(), 0, (&mut state as *mut u32).cast(), 4) };

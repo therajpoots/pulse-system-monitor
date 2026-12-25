@@ -1,6 +1,6 @@
 <div align="center">
 
-# Pulse - system monitor for Windows
+# Pulse - system monitor for Windows and Linux
 
 **See what your PC really does: true GPU load (also while an AI model trains), FPS of every game, temperatures, network, battery, screen time and much more. One small portable file, written in Rust.**
 
@@ -8,19 +8,20 @@
 [![Release](https://img.shields.io/github/v/release/therajpoots/pulse-system-monitor?color=76b900)](https://github.com/therajpoots/pulse-system-monitor/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/therajpoots/pulse-system-monitor/total?color=58a6ff)](https://github.com/therajpoots/pulse-system-monitor/releases)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
+![Linux x86-64](https://img.shields.io/badge/Linux-x86--64-e8a33d)
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
 
-### [Download Pulse.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe)
+### [Download for Windows](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe) · [Download for Linux](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64)
 
-no installer, no account, no advertisements
+one file, no installer, no account, no advertisements
 
-[Quick start](#quick-start) · [Features](#features) · [Guide](#guide) · [Questions](#questions) · [All capabilities](CAPABILITIES.md) · [What is new](CHANGELOG.md)
+[Quick start](#quick-start) · [Linux](#linux) · [Features](#features) · [Guide](#guide) · [Questions](#questions) · [All capabilities](CAPABILITIES.md) · [What is new](CHANGELOG.md)
 
 ![Pulse shows GPU, processor, memory, network and processes live](docs/dashboard.gif)
 
 </div>
 
-Pulse is a performance monitor for Windows in the place of five separate tools: a hardware monitor, an FPS counter with overlay, a network monitor, a disk space viewer and a better Task Manager. Every number is read live from Windows, the drivers or the hardware. What your PC does not report is shown as "not reported", never guessed.
+Pulse is a performance monitor for Windows and Linux in the place of five separate tools: a hardware monitor, an FPS counter with overlay, a network monitor, a disk space viewer and a better Task Manager. Every number is read live from the system, the drivers or the hardware. What your PC does not report is shown as "not reported", never guessed.
 
 | | Task Manager | Pulse |
 |---|---|---|
@@ -41,6 +42,19 @@ Pulse is a performance monitor for Windows in the place of five separate tools: 
 Everything works without administrator rights except FPS and the data use of each program: Windows tells these only to an administrator. Pulse has a button for it and asks when you want it.
 
 Pulse keeps its settings and history in the folder `Pulse-data` next to the file. To remove Pulse, delete both.
+
+## Linux
+
+```
+chmod +x pulse-linux-x86_64
+./pulse-linux-x86_64
+```
+
+It runs on x86-64 distributions since about 2018 (glibc 2.28 or later) under X11 and Wayland, and needs no root. The pages are the same as on Windows: graphics card, processor, memory, drives, network, history, load monitoring, alerts, processes, screen time, disk map, cleaner, profiles and benchmarks. NVIDIA cards need NVIDIA's own driver; load and temperature of AMD cards come from the kernel.
+
+What Linux does not have yet: FPS and the overlay, the benchmark of the graphics card, the reliability page, blocking a program from the internet and the traffic of each program. Limits work for processor and memory, through systemd. Screen time needs X11, Hyprland or Sway, because other Wayland desktops do not tell which window is in front.
+
+Settings and history lie in `~/.local/share/pulse`, or in a folder `Pulse-data` next to the program if you make one there.
 
 ## Features
 
@@ -94,7 +108,7 @@ Every folder is as large as what lies in it. Double-click to go inside, and find
 
 ### Disk cleaner
 
-Finds temporary files, browser and program caches, shader caches, crash dumps, leftovers of updates, old installers and duplicate files. You see everything first and only what you tick is removed. Cookies, logins and passwords are never touched, so you stay signed in.
+Finds temporary files, browser and program caches, shader caches, crash dumps, leftovers of updates, old installers and duplicate files. You see everything first and only what you tick is removed. Cookies, logins and passwords are never touched, so you stay signed in. If you like, the caches go by themselves every day, week or month at the hour you choose, never in the middle of a game.
 
 ![The cleaner looks through a drive](docs/cleaner.gif)
 
@@ -121,6 +135,10 @@ Every value, second by second at first and minute by minute for a whole day, and
 33 tests for the graphics card, processor, memory, drive and network: a city at dusk, a path-traced studio, a mountain lake, colliding galaxies, AI kernels, digits of pi, video and audio encoding. The scene opens large while it renders. All tests are short and harmless.
 
 ![The benchmark scenes](docs/benchmarks.gif)
+
+Run all of them or only the ones you tick: what the last run measured carries a **NEW** badge, everything else says how old it is. Every test keeps its history, so you see whether the PC gets slower, and all results fit into one picture to keep or to share.
+
+![All results as one picture](docs/benchmark-results.png)
 
 ### Profiles
 
@@ -173,7 +191,7 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 
 **Find out what sends data.** *Network > Open the network window > Apps*. Point at a pattern to read what it means. Without administrator rights only the connections are known, not the amounts.
 
-**Free some space.** *Clean > Scan the drive*, look through the list, *Clean selected*. *Disk map* shows the rest.
+**Free some space.** *Clean > Scan the drive*, look through the list, *Clean selected*. *Disk map* shows the rest. *Clean by itself* on the same page does it on a schedule; the list below it shows what was removed and when.
 
 **Make it yours.** The pencil in the title bar moves, resizes, adds and removes tiles. *Settings > Look* has the theme, colours and size.
 
@@ -218,7 +236,7 @@ You can check it yourself: every release is built by GitHub from this source, in
 
 ### Does Pulse send anything about me?
 
-No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page, the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Screen time, history and settings stay in `Pulse-data` on your PC.
+No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page, the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Screen time, history and settings stay on your PC.
 
 ### Does cleaning log me out of websites or programs?
 
@@ -230,11 +248,11 @@ About 0.1 to 0.7 % of the processor and 60 to 110 MB of memory. *Settings > Gene
 
 ### Which graphics cards and laptops work?
 
-Load, memory and programs are read on every graphics card. Temperature, power, clocks, fans and throttle reasons need an NVIDIA card for now. The charge limit knows HP, Lenovo, ASUS, Acer, MSI, Huawei, LG, Gigabyte, Framework and Dell; it has been tried on real HP hardware only, the others follow what open-source drivers do. Reports are welcome.
+Load, memory and programs are read on every graphics card. Temperature, power, clocks, fans and throttle reasons need an NVIDIA card for now (on Linux the temperature of AMD cards is read as well). The charge limit knows HP, Lenovo, ASUS, Acer, MSI, Huawei, LG, Gigabyte, Framework and Dell; it has been tried on real HP hardware only, the others follow what open-source drivers do. Reports are welcome.
 
 ### Is there a version for Linux?
 
-It is being worked on.
+Yes, since 0.6.0. [What it can do and what is missing](#linux). It is tried on GitHub's Ubuntu machines only, so [reports from real desktops](https://github.com/therajpoots/pulse-system-monitor/issues) are very welcome.
 
 ## What Pulse cannot do
 
@@ -246,7 +264,7 @@ It is being worked on.
 
 ## Build it yourself
 
-You need [Rust](https://rustup.rs) and either Microsoft's build tools or MinGW.
+You need [Rust](https://rustup.rs) and on Windows either Microsoft's build tools or MinGW, on Linux a C compiler for linking.
 
 ```
 git clone https://github.com/therajpoots/pulse-system-monitor
@@ -254,7 +272,7 @@ cd pulse-system-monitor
 cargo build --release
 ```
 
-The program is then `target/release/pulse.exe`. `cargo test` runs the tests. Every change is built and tested on GitHub ([ci.yml](.github/workflows/ci.yml)), and a tag like `v0.5.0` makes a release ([release.yml](.github/workflows/release.yml)).
+The program is then `target/release/pulse.exe`, on Linux `target/release/pulse`. `cargo test` runs the tests. Every change is built and tested on Windows and Linux by GitHub ([ci.yml](.github/workflows/ci.yml)), and a tag like `v0.6.0` makes a release ([release.yml](.github/workflows/release.yml)).
 
 ## Licence
 
@@ -266,4 +284,4 @@ Something is wrong or missing? [Open an issue](https://github.com/therajpoots/pu
 
 ---
 
-<sub>The pictures were made with Pulse itself. Program names, addresses, frame rates, the battery, the drive and the times in them are made up, so that nothing private is shown. Windows, NVIDIA, CUDA and other names belong to their owners. Pulse is not connected with them.</sub>
+<sub>The pictures were made with Pulse itself. Program names, addresses, frame rates, the battery, the drive and the times in them are made up, so that nothing private is shown. Windows, Linux, NVIDIA, CUDA and other names belong to their owners. Pulse is not connected with them.</sub>

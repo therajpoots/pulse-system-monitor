@@ -45,11 +45,16 @@ pub fn timeouts() -> (Option<u32>, Option<u32>) {
 
 /// `/t 0` without `/f`: a program with unsaved work can still stop it. Any delay in the
 /// command itself would force programs to close.
-pub fn shut_down() {
+pub fn shut_down(restart: bool, force: bool) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
-    let _ = std::process::Command::new(format!(r"{root}\System32\shutdown.exe")).args(["/s", "/t", "0"]).creation_flags(CREATE_NO_WINDOW).status();
+    let mut command = std::process::Command::new(format!(r"{root}\System32\shutdown.exe"));
+    command.args([if restart { "/r" } else { "/s" }, "/t", "0"]);
+    if force {
+        command.arg("/f");
+    }
+    let _ = command.creation_flags(CREATE_NO_WINDOW).status();
 }
 
 pub fn suspend(hibernate: bool) {

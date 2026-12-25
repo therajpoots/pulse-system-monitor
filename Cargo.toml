@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.85"
 repository = "https://github.com/therajpoots/pulse-system-monitor"
 publish = false
-description = "System monitor for Windows: real GPU load, FPS, temperatures, network, battery, screen time, disk map and benchmarks in one small file"
+description = "System monitor for Windows and Linux: real GPU load, FPS, temperatures, network, battery, screen time, disk map and benchmarks in one small file"
 
 [dependencies]
 eframe = "=0.31.1"

@@ -21,7 +21,6 @@ env:
 jobs:
   windows:
     name: Windows
-    if: github.ref != 'refs/heads/linux'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -51,10 +50,18 @@ jobs:
         shell: pwsh
         run: ./.github/start-check.ps1 target/release/pulse.exe
 
+      - name: Installer
+        shell: pwsh
+        run: |
+          ./.github/build-installer.ps1 target/release/pulse.exe
+          ./.github/installer-check.ps1 Pulse-Setup.exe
+
       - uses: actions/upload-artifact@v7
         with:
           name: Pulse-windows
-          path: target/release/pulse.exe
+          path: |
+            target/release/pulse.exe
+            Pulse-Setup.exe
           retention-days: 14
 
   # built on an old system, so that it also starts on Linux of the last seven years (glibc 2.28)
@@ -136,6 +143,17 @@ jobs:
         with:
           name: Pulse-linux
 
+      # as somebody would install it
+      - name: Package for Debian and Ubuntu
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          .github/build-deb.sh pulse-linux-x86_64 "$version" pulse-linux-amd64.deb
+          sudo apt-get install -y -q --no-install-recommends ./pulse-linux-amd64.deb
+          desktop-file-validate /usr/share/applications/pulse-system-monitor.desktop || true
+          bash .github/start-check.sh /usr/bin/pulse-system-monitor installed overview
+          sudo apt-get remove -y -q pulse-system-monitor
+          test ! -e /usr/bin/pulse-system-monitor
+
       - name: Pictures of its pages
         run: |
           chmod +x pulse-linux-x86_64
@@ -145,5 +163,7 @@ jobs:
         if: always()
         with:
           name: Linux-pictures
-          path: pictures
+          path: |
+            pictures
+            pulse-linux-amd64.deb
           retention-days: 3

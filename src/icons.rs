@@ -59,7 +59,9 @@ pub enum Icon {
 pub fn for_title(title: &str) -> Icon {
     let t = title.to_ascii_uppercase();
     let has = |k: &str| t.contains(k);
-    if has("HEAVY") {
+    if has("SHUT DOWN") {
+        Icon::Power
+    } else if has("HEAVY") {
         Icon::Gauge
     } else if has("LIMITS") {
         Icon::Sliders

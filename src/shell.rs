@@ -14,6 +14,7 @@ const SETTINGS_WINDOW: &str = "pulse-settings";
 const NETWORK_WINDOW: &str = "pulse-network";
 const CLOSE_WINDOW: &str = "pulse-close";
 const FINISH_WINDOW: &str = "pulse-finish";
+const PLAN_WINDOW: &str = "pulse-plan";
 
 /// Readings while nothing of Pulse is on screen come no faster than this.
 const UNSEEN_INTERVAL_MS: u64 = 2000;
@@ -37,6 +38,7 @@ impl App {
             || side(self.show_network_window, NETWORK_WINDOW)
             || side(self.close_dialog, CLOSE_WINDOW)
             || side(self.finish_shown, FINISH_WINDOW)
+            || side(self.plan_shown, PLAN_WINDOW)
     }
 
     /// How much is read and how often the window is drawn. While something of Pulse is on
@@ -152,6 +154,12 @@ impl App {
                 UiCmd::KeepAwake(when) => self.tab_state.settings.keep_awake = when.to_owned(),
                 UiCmd::AfterFinish(action) => self.tab_state.settings.after_finish = action.to_owned(),
                 UiCmd::Disarm => self.tab_state.settings.after_finish = "none".to_owned(),
+                UiCmd::PlanIn(minutes) => {
+                    let set = &mut self.tab_state.settings;
+                    (set.off_action, set.off_when, set.off_minutes) = ("shutdown".to_owned(), "in".to_owned(), minutes);
+                    offtimer::make(set);
+                }
+                UiCmd::PlanOver => self.tab_state.settings.off_on = false,
                 UiCmd::Quit => {
                     self.quit(ctx);
                     return;
@@ -340,6 +348,7 @@ impl App {
             let run = training.main_run().filter(|r| !r.idle())?;
             Some(format!("{} is running, for {}", run.record.title, fmt_duration(run.record.seconds(when::now()))))
         });
+        let planned = engine::get().and_then(|s| off_card::short(s, &engine::settings(), s.utc_offset));
         let widget_only = self.widget_only;
         let mut always = self.close_remember;
         let mut answer = None;
@@ -348,6 +357,10 @@ impl App {
             ui.add_space(8.0);
             if let Some(running) = &running {
                 notice(ui, Icon::Brain, AMBER, &format!("{running}. If you quit, Pulse stops recording it and no longer keeps the PC awake. The job itself goes on."));
+                ui.add_space(8.0);
+            }
+            if let Some([planned, _]) = &planned {
+                notice(ui, Icon::Clock, AMBER, &format!("Planned: {planned}. It only happens while Pulse runs, so hide it instead of quitting."));
                 ui.add_space(8.0);
             }
             ui.spacing_mut().item_spacing.y = 6.0;
@@ -488,6 +501,61 @@ impl App {
             awake::act_now(&services.awake, &set, now);
         }
         ctx.request_repaint_after(Duration::from_millis(if cancel || act { 50 } else { 1000 }));
+    }
+
+    /// The last minute before a planned shutdown.
+    pub(super) fn plan_question(&mut self, ctx: &egui::Context) {
+        self.plan_shown = false;
+        let Some(services) = engine::get() else { return };
+        let set = engine::settings();
+        let now = when::now();
+        let (phase, chosen) = match services.off.lock() {
+            Ok(st) => (st.phase, offtimer::name(st.chosen(&set)).to_owned()),
+            Err(_) => return,
+        };
+        let (left, share, color, headline) = match phase {
+            offtimer::Phase::Countdown { until } => {
+                let left = (until - now).max(0.0);
+                (left, left / offtimer::WARNING_S, accent(), format!("{chosen} in {}", clock_left(left)))
+            }
+            offtimer::Phase::Acting { at, .. } if now - at < 10.0 => (0.0, 0.0, RED, "Going down now".to_owned()),
+            _ => return,
+        };
+        self.plan_shown = true;
+        let story = match set.off_when.as_str() {
+            "in" | "at" => "You planned it in Pulse.".to_owned(),
+            "program" => format!("{} has ended.", set.off_program),
+            "download" => "The download is done: the network is quiet.".to_owned(),
+            _ => "Nobody has touched this PC for a while. Move the mouse to stay on.".to_owned(),
+        };
+        let (mut cancel, mut later, mut act) = (false, false, false);
+        let closed = self.popup(ctx, PLAN_WINDOW, "Pulse: planned shutdown", 440.0, false, |ui| {
+            ui.horizontal(|ui| {
+                progress_ring(ui, 92.0, share as f32, color, &clock_left(left), "");
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(&headline).size(18.0).strong().color(TEXT()));
+                    ui.add_space(2.0);
+                    ui.add(egui::Label::new(RichText::new(&story).size(11.5).color(MUTED())).wrap());
+                });
+            });
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                cancel = action_button(ui, Some(Icon::Close), "Cancel, stay on", accent(), true).clicked();
+                later = ghost_button(ui, Some(Icon::Clock), "10 min later", BLUE).clicked();
+                act = ghost_button(ui, Some(Icon::Power), &format!("{chosen} now"), AMBER).clicked();
+            });
+        });
+        if cancel || closed {
+            offtimer::cancel(services, &set);
+        } else if later {
+            offtimer::later(services, &set, offtimer::LATER_S);
+        } else if act {
+            offtimer::at_once(services, &set);
+        }
+        ctx.request_repaint_after(Duration::from_millis(if cancel || later || act { 50 } else { 500 }));
     }
 
     // ---- windows of their own -----------------------------------------------------------

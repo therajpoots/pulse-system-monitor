@@ -38,6 +38,18 @@ pub fn wish(set: &UserSettings, info: &StaticInfo) -> Wish {
     }
 }
 
+/// Pulse is being removed: the battery charges as always and the fans are free again.
+pub fn leave() {
+    if KEEPER && keeper::send(Order::Leave) {
+        for _ in 0..80 {
+            std::thread::sleep(Duration::from_millis(100));
+            if keeper::state().is_none() {
+                break;
+            }
+        }
+    }
+}
+
 /// The start of the keeper, while Windows asks and afterwards.
 pub fn job() -> &'static Job {
     static JOB: OnceLock<Job> = OnceLock::new();

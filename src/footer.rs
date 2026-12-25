@@ -88,6 +88,13 @@ impl App {
                 self.tab_state.actions.open_tab = Some(Tab::Alerts);
             }
         }
+        if let Some(texts) = off_card::short(services, &self.tab_state.settings, services.utc_offset) {
+            let hint = "a shutdown is planned, click to change or cancel it";
+            let room = ui.available_width() - REFRESH_WIDTH;
+            if chip(ui, Icon::Clock, &texts, AMBER, TEXT(), hint, room).map(|r| r.clicked()).unwrap_or(false) {
+                self.tab_state.actions.open_tab = Some(Tab::Control);
+            }
+        }
         let now = when::now();
         let running = services.training.lock().ok().and_then(|t| t.main_run().map(|r| training_texts(r, now)));
         if let Some(texts) = running {

@@ -172,7 +172,7 @@ pub fn tick(hub: &Hub, runs: &training::Hub, ended: &[Record], snap: &Snapshot, 
             st.act_at = 0.0;
             hold(false);
             st.held = false;
-            act(&st.action, st.caps, persist);
+            act(&st.action, false, st.caps, persist);
         }
         // awake again (or the user stopped the shutdown)
         if st.act_at == 0.0 && now - st.checked > 30.0 {
@@ -234,18 +234,19 @@ pub fn action_name(action: &str) -> &'static str {
     }
 }
 
-/// Carries the action out on its own thread (sleeping blocks the caller until the PC wakes up).
-fn act(action: &str, caps: Caps, persist: bool) {
+/// Carries the action out on its own thread (sleeping blocks the caller until the PC wakes up). `force`
+/// also ends programs with unsaved work.
+pub(crate) fn act(action: &str, force: bool, caps: Caps, persist: bool) {
     let action = action.to_owned();
     let dry = !persist || std::env::var_os("PULSE_DRY_RUN").is_some();
     let _ = std::thread::Builder::new().name("after-finish".to_owned()).spawn(move || {
         if dry {
             let path = crate::settings::data_dir().join("dry-run.txt");
-            let _ = std::fs::write(path, format!("would now: {action}\n"));
+            let _ = std::fs::write(path, format!("would now: {action}{}\n", if force { ", with force" } else { "" }));
             return;
         }
         match action.as_str() {
-            "shutdown" => sleep::shut_down(),
+            "shutdown" | "restart" => sleep::shut_down(action == "restart", force),
             "hibernate" if caps.hibernate => sleep::suspend(true),
             "sleep" if caps.modern => crate::tray::screen_off(),
             "sleep" => sleep::suspend(false),

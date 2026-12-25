@@ -191,7 +191,8 @@ fn fresh_row(ui: &mut Ui, marks: &Marks, kind: Kind) {
         ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, words, FontId::proportional(10.5), GREEN);
         let mut chips: Vec<(Test, String)> = Vec::new();
         for test in &new {
-            for on in marks.devices(*test) {
+            // in the order in which they ran
+            for on in marks.devices(*test).into_iter().rev() {
                 if marks.age(*test, on) == Some(Age::New) {
                     chips.push((*test, on.to_owned()));
                 }

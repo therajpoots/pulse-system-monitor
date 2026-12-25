@@ -117,6 +117,7 @@ fn tab_of(rule: &str) -> Option<(Tab, &'static str)> {
         "ram" => (Tab::Memory, "Memory"),
         "drive_health" => (Tab::Storage, "Storage"),
         "disk_low" | "clean_done" => (Tab::Clean, "Clean"),
+        "plan" => (Tab::Control, "Control"),
         "net_down" => (Tab::Network, "Network"),
         "gpu_reset" | "hw_error" | "crash" | "health_report" => (Tab::Reliability, "Reliability"),
         _ => return None,

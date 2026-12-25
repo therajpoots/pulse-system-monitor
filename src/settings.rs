@@ -251,6 +251,29 @@ pub struct UserSettings {
     /// Limits of programs that are remembered, as `limits::text` writes them.
     pub program_limits: String,
 
+    /// Shutting down by plan (see `offtimer`): whether there is a plan, what is done
+    /// ("shutdown" | "restart" | "sleep" | "hibernate"), and when: "in" some minutes, "at" a minute of
+    /// the day, when a "program" ends, a "download" is through, or the PC is "idle".
+    pub off_on: bool,
+    pub off_action: String,
+    pub off_when: String,
+    pub off_minutes: u32,
+    pub off_at: u32,
+    /// Weekdays, Monday is the lowest bit; 0 = only once.
+    pub off_days: u8,
+    pub off_program: String,
+    /// The download is through below this many KB/s for `off_quiet` minutes.
+    pub off_speed: u32,
+    pub off_quiet: u32,
+    /// Minutes without mouse and keyboard.
+    pub off_idle: u32,
+    /// The plans that do not go by the clock: every time instead of once.
+    pub off_every: bool,
+    /// Also ends programs with unsaved work.
+    pub off_force: bool,
+    /// When the plan was made (unix time).
+    pub off_from: f64,
+
     /// Charge the battery up to `charge_limit` percent and not again until below `charge_resume`.
     pub charge_on: bool,
     pub charge_limit: u8,
@@ -400,6 +423,19 @@ impl Default for UserSettings {
             clean_in_training: false,
             clean_since: 0.0,
             program_limits: String::new(),
+            off_on: false,
+            off_action: "shutdown".to_owned(),
+            off_when: "in".to_owned(),
+            off_minutes: 60,
+            off_at: 23 * 60 + 30,
+            off_days: 0,
+            off_program: String::new(),
+            off_speed: 100,
+            off_quiet: 5,
+            off_idle: 60,
+            off_every: false,
+            off_force: false,
+            off_from: 0.0,
             charge_on: false,
             charge_limit: 50,
             charge_resume: 45,
@@ -448,6 +484,13 @@ pub fn is_portable() -> bool {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("Pulse-data") == dir)).unwrap_or(false)
 }
 
+/// Put in place by the installer: its uninstaller lies beside the program. The data then belongs to the
+/// user, not next to the program.
+pub fn installed() -> bool {
+    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("unins000.exe")));
+    cfg!(windows) && beside.is_some_and(|uninstaller| uninstaller.exists())
+}
+
 #[cfg(windows)]
 const DATA_FILES: [&str; 2] = ["settings.txt", "history.bin"];
 
@@ -473,7 +516,7 @@ fn resolve_data_dir() -> PathBuf {
         if dir.join("settings.txt").exists() {
             return dir.clone();
         }
-        if std::fs::create_dir_all(dir).is_ok() && writable(dir) {
+        if !installed() && std::fs::create_dir_all(dir).is_ok() && writable(dir) {
             // first start here: carry an earlier per-user install's settings and history over
             for name in DATA_FILES {
                 let old = appdata.join(name);
@@ -706,7 +749,7 @@ impl UserSettings {
             after_finish_wait: f("after_finish_wait", d.after_finish_wait as f32).clamp(1.0, 120.0) as u32,
             train_log_auto: b("train_log_auto", d.train_log_auto),
             train_log_path: text("train_log_path", &d.train_log_path),
-            alert_rules: list("alert_rules", &d.alert_rules),
+            alert_rules: crate::alerts::with_new_rules(list("alert_rules", &d.alert_rules), store.get("alert_rules_known")),
             alert_notify: b("alert_notify", d.alert_notify),
             alert_sound: text("alert_sound", &d.alert_sound),
             alert_volume: f("alert_volume", d.alert_volume).clamp(0.0, 1.0),
@@ -742,6 +785,19 @@ impl UserSettings {
             clean_in_training: b("clean_in_training", d.clean_in_training),
             clean_since: store.get("clean_since").and_then(|v| v.parse().ok()).unwrap_or(d.clean_since),
             program_limits: text("program_limits", &d.program_limits),
+            off_on: b("off_on", d.off_on),
+            off_action: text("off_action", &d.off_action),
+            off_when: text("off_when", &d.off_when),
+            off_minutes: f("off_minutes", d.off_minutes as f32).clamp(1.0, 1440.0) as u32,
+            off_at: f("off_at", d.off_at as f32).clamp(0.0, 1439.0) as u32,
+            off_days: f("off_days", d.off_days as f32).clamp(0.0, 127.0) as u8,
+            off_program: text("off_program", &d.off_program),
+            off_speed: f("off_speed", d.off_speed as f32).clamp(1.0, 100_000.0) as u32,
+            off_quiet: f("off_quiet", d.off_quiet as f32).clamp(1.0, 240.0) as u32,
+            off_idle: f("off_idle", d.off_idle as f32).clamp(5.0, 1440.0) as u32,
+            off_every: b("off_every", d.off_every),
+            off_force: b("off_force", d.off_force),
+            off_from: store.get("off_from").and_then(|v| v.parse().ok()).unwrap_or(d.off_from),
             charge_on: b("charge_on", d.charge_on),
             charge_limit: f("charge_limit", d.charge_limit as f32).clamp(20.0, 95.0) as u8,
             charge_resume: f("charge_resume", d.charge_resume as f32).clamp(15.0, 90.0) as u8,
@@ -859,6 +915,7 @@ impl UserSettings {
         store.set("train_log_auto", flag(self.train_log_auto));
         store.set("train_log_path", one_line(&self.train_log_path));
         store.set("alert_rules", self.alert_rules.join(","));
+        store.set("alert_rules_known", crate::alerts::default_rules().join(","));
         store.set("alert_notify", flag(self.alert_notify));
         store.set("alert_sound", self.alert_sound.clone());
         store.set("alert_volume", format!("{:.2}", self.alert_volume));
@@ -894,6 +951,19 @@ impl UserSettings {
         store.set("clean_in_training", flag(self.clean_in_training));
         store.set("clean_since", format!("{:.0}", self.clean_since));
         store.set("program_limits", self.program_limits.clone());
+        store.set("off_on", flag(self.off_on));
+        store.set("off_action", self.off_action.clone());
+        store.set("off_when", self.off_when.clone());
+        store.set("off_minutes", self.off_minutes.to_string());
+        store.set("off_at", self.off_at.to_string());
+        store.set("off_days", self.off_days.to_string());
+        store.set("off_program", one_line(&self.off_program));
+        store.set("off_speed", self.off_speed.to_string());
+        store.set("off_quiet", self.off_quiet.to_string());
+        store.set("off_idle", self.off_idle.to_string());
+        store.set("off_every", flag(self.off_every));
+        store.set("off_force", flag(self.off_force));
+        store.set("off_from", format!("{:.0}", self.off_from));
         store.set("charge_on", flag(self.charge_on));
         store.set("charge_limit", self.charge_limit.to_string());
         store.set("charge_resume", self.charge_resume.to_string());

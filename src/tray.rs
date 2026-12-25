@@ -269,6 +269,17 @@ pub fn raise_running() -> bool {
     }
 }
 
+/// Called by the installer (`--quit`): asks the running Pulse to save and quit. False when it is still
+/// there after ten seconds.
+pub fn quit_running() -> bool {
+    let Some((hwnd, _)) = running() else { return true };
+    unsafe { PostMessageW(hwnd, hand_over_message(), 0, 0) };
+    (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        running().is_none()
+    })
+}
+
 /// Called by a second start with administrator rights: asks a Pulse without them to quit.
 pub fn ask_to_hand_over() -> Option<u32> {
     let (hwnd, pid) = running()?;
@@ -299,7 +310,7 @@ unsafe fn run() {
     }
     shared.hwnd.store(hwnd, Ordering::Release);
     // let these through when Pulse runs as administrator and the sender does not
-    for id in [CALLBACK, raise_message(), taskbar_created()] {
+    for id in [CALLBACK, raise_message(), hand_over_message(), taskbar_created()] {
         ChangeWindowMessageFilterEx(hwnd, id, MSGFLT_ALLOW, std::ptr::null_mut());
     }
     dark_menus();
@@ -489,9 +500,12 @@ const UPDATE: usize = 6;
 const KEEP: usize = 10;
 const AFTER: usize = 20;
 const PROFILE: usize = 30;
+const PLAN: usize = 40;
 
 const KEEP_CHOICES: [(&str, &str); 3] = [("off", "Off"), ("training", "While a GPU job runs"), ("always", "Always")];
 const AFTER_CHOICES: [(&str, &str); 4] = [("none", "Do nothing"), ("sleep", "Sleep"), ("hibernate", "Hibernate"), ("shutdown", "Shut down")];
+/// Minutes from now.
+const PLAN_CHOICES: [(u32, &str); 5] = [(15, "in 15 minutes"), (30, "in 30 minutes"), (60, "in 1 hour"), (120, "in 2 hours"), (240, "in 4 hours")];
 const PROFILE_CHOICES: [(&str, &str); 4] = [("", "None"), ("training", "Heavy load"), ("gaming", "Gaming"), ("quiet", "Quiet")];
 
 pub(crate) unsafe fn item(menu: HMENU, flags: u32, id: usize, text: &str) {
@@ -519,6 +533,16 @@ unsafe fn open_menu(hwnd: HWND, x: i32, y: i32) {
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     choices(menu, "Keep the PC awake", KEEP, &KEEP_CHOICES, &set.keep_awake);
     choices(menu, "When the GPU job is over", AFTER, &AFTER_CHOICES, &set.after_finish);
+    match crate::off_card::short(services, &set, services.utc_offset) {
+        Some([planned, _]) => item(menu, 0, PLAN + 9, &format!("Cancel: {planned}")),
+        None => {
+            let sub = CreatePopupMenu();
+            for (i, (_, name)) in PLAN_CHOICES.iter().enumerate() {
+                item(sub, 0, PLAN + i, name);
+            }
+            item(menu, MF_POPUP, sub as usize, "Shut the PC down");
+        }
+    }
     choices(menu, "Profile", PROFILE, &PROFILE_CHOICES, crate::profiles::in_force(&set));
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     let widget = services.widget_shown.load(Ordering::Relaxed);
@@ -549,6 +573,8 @@ unsafe fn open_menu(hwnd: HWND, x: i32, y: i32) {
         KEEP..=12 => choice(KEEP, &KEEP_CHOICES).map(UiCmd::KeepAwake),
         AFTER..=23 => choice(AFTER, &AFTER_CHOICES).map(UiCmd::AfterFinish),
         PROFILE..=33 => choice(PROFILE, &PROFILE_CHOICES).map(|p| UiCmd::Profile(p.to_owned())),
+        PLAN..=44 => Some(UiCmd::PlanIn(PLAN_CHOICES[picked - PLAN].0)),
+        49 => Some(UiCmd::PlanOver),
         _ => None,
     };
     if let Some(command) = command {
