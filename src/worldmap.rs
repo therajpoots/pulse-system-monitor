@@ -665,8 +665,16 @@ fn draw(ui: &mut Ui, rect: Rect, model: &Model, eye: &mut Eye, small: bool) -> O
     };
     let time = ui.input(|i| i.time);
     let Some(home) = &model.home else {
-        let words = "Where is this PC? Choose \"I am here\" and click on the map.";
-        painter.text(rect.center(), Align2::CENTER_CENTER, words, FontId::proportional(12.0), TEXT());
+        // the servers are known all the same, only where their lines begin is not
+        for route in &model.routes {
+            if let Some(at) = route.at.map(on_screen).filter(|at| rect.contains(*at)) {
+                painter.circle_filled(at, 5.0, route.color().gamma_multiply(0.35));
+                painter.circle_filled(at, 2.6, route.color());
+            }
+        }
+        if small {
+            chip(&painter, rect.center(), "Click to say where this PC stands", accent());
+        }
         return clicked(&response, eye, rect, window, size, density, None);
     };
     let here = on_screen(home.at);
@@ -987,6 +995,8 @@ pub fn page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, eye: &mut Eye, area:
         // the line is gone
         eye.chosen = None;
     }
+    // the clock of this PC does not say where it stands: the first click on the map does
+    eye.sets_home |= model.home.is_none();
     const SIDE: f32 = 330.0;
     const GAP: f32 = 10.0;
     let beside = area.width() >= 760.0;
