@@ -189,3 +189,37 @@ impl Cards {
         Vec::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Needs the service manager of the user: `cargo test -- --ignored live_limit`
+    #[test]
+    #[ignore]
+    fn live_limit_holds_a_busy_program() {
+        let mut busy = std::process::Command::new("sh").args(["-c", "while :; do :; done"]).spawn().unwrap();
+        let grip = Grip::open(busy.id(), 0.0).unwrap();
+        let ticks = || stat_of(grip.pid).map_or(0.0, |(_, f)| f[11].parse::<f64>().unwrap() + f[12].parse::<f64>().unwrap());
+        // percent of one processor
+        let share = |seconds: f64| {
+            let (before, began) = (ticks(), Instant::now());
+            std::thread::sleep(Duration::from_secs_f64(seconds));
+            (ticks() - before) / unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64 / began.elapsed().as_secs_f64() * 100.0
+        };
+        let free = share(1.5);
+        let mut group = Group::new(true).unwrap();
+        let processors = std::thread::available_parallelism().unwrap().get() as f64;
+        let asked = 30.0;
+        let results = (group.set_cpu(Some(asked / processors)), group.set_memory(Some(200 << 20)), group.add(&grip));
+        std::thread::sleep(Duration::from_millis(500));
+        let (held, members, folder) = (share(3.0), group.pids(), group.folder());
+        let memory = folder.as_ref().and_then(|folder| read(format!("{folder}/memory.max")));
+        busy.kill().unwrap();
+        let _ = busy.wait();
+        println!("{results:?}, free {free:.0} %, held {held:.0} %, members {members:?}, {folder:?}, memory {memory:?}");
+        assert!(free > 70.0 && held < asked * 1.3 && held > asked * 0.5);
+        assert!(members.contains(&grip.pid) && memory.as_deref() == Some("209715200"));
+    }
+}

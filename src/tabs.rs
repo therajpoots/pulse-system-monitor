@@ -204,6 +204,10 @@ pub struct TabState {
     pub bench_live_seq: u64,
     /// The large view of the running test.
     pub bench_stage: crate::bench_stage::Stage,
+    /// All runs of a test so far.
+    pub bench_past: crate::bench_past::View,
+    /// All results as one picture.
+    pub bench_card: crate::bench_card::View,
     pub actions: Actions,
     /// Board / dashboard layout editing.
     pub board_edit: bool,
@@ -268,6 +272,8 @@ impl Default for TabState {
             bench_textures: std::collections::HashMap::new(),
             bench_live_seq: 0,
             bench_stage: Default::default(),
+            bench_past: Default::default(),
+            bench_card: Default::default(),
             actions: Actions::default(),
             board_edit: false,
             board_drag: None,
@@ -290,6 +296,12 @@ impl Default for TabState {
 }
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// What is left of the visible part of a page that scrolls, below what stands on it already. The
+/// place where a page may draw is a little higher than the part that is shown.
+pub(crate) fn left_in_view(ui: &Ui) -> f32 {
+    ui.clip_rect().height() - 2.0 * ui.visuals().clip_rect_margin - (ui.cursor().top() - ui.min_rect().top())
+}
 
 /// Eased value animation capped at ~25 fps (egui's built-in animation
 /// repaints at full refresh rate, which costs CPU for a monitor that is
@@ -409,7 +421,8 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     // captions drawn under the sparkline may use the whole chip width
     let wide_painter = painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.right() - 6.0, rect.bottom())).intersect(painter.clip_rect()));
     let wide_w = rect.width() - 16.0;
-    text_painter.text(pos2(rect.left() + 9.0, rect.top() + 9.0), Align2::LEFT_CENTER, &chip.title, FontId::proportional(9.5), MUTED());
+    let (title, title_font) = fit_text(&text_painter, &chip.title, 9.5, 8.5, text_area.width() - 9.0, MUTED());
+    text_painter.text(pos2(rect.left() + 9.0, rect.top() + 9.0), Align2::LEFT_CENTER, title, title_font, MUTED());
     // rows adapt to the tile height: a short dashboard row keeps the value and one
     // caption instead of cutting the last line in half (the rest stays in the tooltip)
     let h = rect.height();
@@ -1479,14 +1492,12 @@ fn gpu_card(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
         }
     });
     ui.label(
-        RichText::new(format!(
-            "LUID {}  ·  vendor 0x{:04X} device 0x{:04X}  ·  dedicated {}  ·  shared {}",
-            gpu.luid,
-            gpu.vendor_id,
-            gpu.device_id,
-            fmt_gib(gpu.dedicated_total),
-            fmt_gib(gpu.shared_total)
-        ))
+        RichText::new(together([
+            if cfg!(windows) { format!("LUID {}", gpu.luid) } else { String::new() },
+            format!("vendor 0x{:04X} device 0x{:04X}", gpu.vendor_id, gpu.device_id),
+            format!("dedicated {}", fmt_gib(gpu.dedicated_total)),
+            format!("shared {}", fmt_gib(gpu.shared_total)),
+        ]))
         .size(10.0)
         .color(DIM()),
     );
@@ -2124,10 +2135,12 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 let slot = if width >= 600.0 { format!("{} {}", m.locator, m.bank) } else { m.locator.clone() };
                 mono(ui, &slot);
                 mono(ui, &fmt_gib(m.size_bytes));
-                mono(ui, &format!("{} {}", m.type_name, m.form_factor));
-                mono(ui, &format!("{} MT/s", m.speed_mts));
+                let speed = |mts: u32| if mts > 0 { format!("{mts} MT/s") } else { dash() };
+                let kind = format!("{} {}", m.type_name, m.form_factor);
+                mono(ui, if kind.trim().is_empty() { "\u{2014}" } else { kind.trim() });
+                mono(ui, &speed(m.speed_mts));
                 if with_conf {
-                    mono(ui, &format!("{} MT/s{}", m.configured_mts, if m.configured_mv > 0 { format!(" · {:.2} V", m.configured_mv as f32 / 1000.0) } else { String::new() }));
+                    mono(ui, &format!("{}{}", speed(m.configured_mts), if m.configured_mv > 0 { format!(" · {:.2} V", m.configured_mv as f32 / 1000.0) } else { String::new() }));
                 }
                 if with_maker {
                     ui.label(RichText::new(&m.manufacturer).size(11.0));
@@ -2139,7 +2152,7 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             }
         });
         if !(with_part && with_maker) {
-            for m in modules {
+            for m in modules.iter().filter(|m| !m.manufacturer.is_empty() || !m.part_number.is_empty()) {
                 ui.label(RichText::new(format!("{}: {} {}", m.locator, m.manufacturer, m.part_number)).size(10.0).color(DIM()));
             }
         }
@@ -2159,7 +2172,11 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
             section(
                 ui,
                 &if is_total { "ALL PHYSICAL DISKS".to_owned() } else { format!("PHYSICAL DISK {}", d.name) },
-                Some(if is_total { "PhysicalDisk(_Total)" } else { "PhysicalDisk" }),
+                Some(match () {
+                    _ if !cfg!(windows) => "/proc/diskstats",
+                    _ if is_total => "PhysicalDisk(_Total)",
+                    _ => "PhysicalDisk",
+                }),
             );
             ui.horizontal(|ui| {
                 let busy = d.busy_pct.map(|b| b.min(100.0));
@@ -2183,7 +2200,9 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
             });
             if let Some(h) = &d.health {
                 ui.add_space(4.0);
-                section(ui, "DRIVE HEALTH", Some(&format!("{} · {} · fw {} · S/N {}", h.model, h.bus_type, h.firmware, h.serial)));
+                let named = |name: &str, value: &str| if value.trim().is_empty() { String::new() } else { format!("{name}{value}") };
+                let about = together([h.model.clone(), h.bus_type.clone(), named("fw ", &h.firmware), named("S/N ", &h.serial)]);
+                section(ui, "DRIVE HEALTH", Some(&about));
                 let mut items = vec![
                     ("Temperature".to_owned(), h.temperature_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash)),
                     ("Warning / critical".to_owned(), format!("{} / {}", h.warning_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash), h.critical_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash))),
@@ -2204,7 +2223,7 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
                         ("Time over warning / critical temp".to_owned(), format!("{} / {} min", n.warning_temp_minutes, n.critical_temp_minutes)),
                     ]);
                 } else {
-                    items.push(("NVMe SMART".to_owned(), "not available (SATA/USB drive or access denied)".to_owned()));
+                    items.push(("NVMe health log".to_owned(), "not available".to_owned()));
                 }
                 stat_grid(ui, &format!("smart_{}", d.name), 4, &items);
             }
@@ -2547,7 +2566,11 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx) {
             ui.horizontal_wrapped(|ui| {
                 tag(ui, if a.up { "UP" } else { "DOWN" }, if a.up { GREEN } else { DIM() });
                 ui.label(RichText::new(format!("{} ({})", a.name, a.kind)).size(11.0).color(if a.up { TEXT() } else { DIM() })).on_hover_text(&a.description);
-                ui.label(RichText::new(format!("{}  ·  {}  ·  gw {}  ·  dns {}  ·  {}", a.addresses.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" "), a.mac, a.gateways.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" "), a.dns_servers.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" "), if a.dhcp { "DHCP" } else { "static" })).size(10.0).color(MUTED()));
+                let list = |name: &str, ips: &[std::net::IpAddr]| if ips.is_empty() { String::new() } else { format!("{name}{}", ips.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" ")) };
+                // Linux does not say where an address came from
+                let way = if !cfg!(windows) || a.addresses.is_empty() { "" } else if a.dhcp { "DHCP" } else { "static" };
+                let words = together([list("", &a.addresses), a.mac.clone(), list("gw ", &a.gateways), list("dns ", &a.dns_servers), way.to_owned()]);
+                ui.label(RichText::new(words).size(10.0).color(MUTED()));
             });
         }
     });
@@ -2559,7 +2582,7 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx) {
     for n in &snap.nets {
         flow.card(|ui| {
             let bw = n.bandwidth_bps.unwrap_or(0.0);
-            section(ui, &n.name.to_uppercase(), Some(&if bw > 0.0 { format!("link {}", fmt_link(bw)) } else { "link down / unknown speed".to_owned() }));
+            section(ui, &n.name.to_uppercase(), Some(&link_words(n.bandwidth_bps)));
             let rx = n.rx_bps.unwrap_or(0.0);
             let tx = n.tx_bps.unwrap_or(0.0);
             hbar(ui, "Receive", &fmt_net_rate(rx), (bw > 0.0).then(|| (rx / bw) as f32), GREEN);
@@ -2607,62 +2630,74 @@ fn power_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             battery_bar(ui, pw, cx.snap.charge_limit(), vec2(ui.available_width(), 58.0));
             ui.add_space(4.0);
         }
-        ui.columns(4, |cols| {
-            let pct = pw.battery_pct.map(|p| p as f32);
-            cols[0].vertical_centered(|ui| {
-                let f = pct.map(|p| anim(ui, Id::new("pw_ring_pct"), p / 100.0));
-                ring_gauge(
-                    ui,
-                    74.0,
-                    f,
-                    pct.map(|p| if p < 20.0 { RED } else { GREEN }).unwrap_or(MUTED()),
-                    &pct.map(|p| format!("{p:.0}%")).unwrap_or_else(dash),
-                    "BATTERY",
-                    &pw.battery_life_s.map(|s| format!("{} left", fmt_duration(s as f64))).unwrap_or_else(|| if pw.battery_present { "no estimate".to_owned() } else { "no battery".to_owned() }),
-                );
+        let columns = match (pw.battery_present, pw.gpu_power_w) {
+            (true, _) => 4,
+            // a PC without a battery has nothing to show in the first three rings
+            (false, Some(_)) => 1,
+            (false, None) => 0,
+        };
+        let gpu_ring = |ui: &mut Ui| {
+            let gpu = pw.gpu_power_w;
+            let f = gpu.map(|g| anim(ui, Id::new("pw_ring_gpu"), g / 100.0));
+            ring_gauge(ui, 74.0, f, NV_GREEN, &gpu.map(|g| format!("{g:.1} W")).unwrap_or_else(dash), "GPU POWER", "NVML, all NVIDIA GPUs");
+        };
+        if columns == 1 {
+            ui.vertical_centered(gpu_ring);
+        }
+        if columns == 4 {
+            ui.columns(4, |cols| {
+                let pct = pw.battery_pct.map(|p| p as f32);
+                cols[0].vertical_centered(|ui| {
+                    let f = pct.map(|p| anim(ui, Id::new("pw_ring_pct"), p / 100.0));
+                    ring_gauge(
+                        ui,
+                        74.0,
+                        f,
+                        pct.map(|p| if p < 20.0 { RED } else { GREEN }).unwrap_or(MUTED()),
+                        &pct.map(|p| format!("{p:.0}%")).unwrap_or_else(dash),
+                        "BATTERY",
+                        &pw.battery_life_s.map(|s| format!("{} left", fmt_duration(s as f64))).unwrap_or_else(|| if pw.battery_present { "no estimate".to_owned() } else { "no battery".to_owned() }),
+                    );
+                });
+                let rate = pw.battery.as_ref().and_then(|b| b.rate_mw).map(|r| r as f32 / 1000.0);
+                let max_rate = bs.designed_mwh.map(|d| d as f32 / 1000.0 / 2.0).unwrap_or(60.0).max(10.0);
+                cols[1].vertical_centered(|ui| {
+                    let f = rate.map(|r| anim(ui, Id::new("pw_ring_rate"), r.abs() / max_rate));
+                    ring_gauge(
+                        ui,
+                        74.0,
+                        f,
+                        if rate.unwrap_or(0.0) > 0.0 { GREEN } else { ORANGE },
+                        &rate.map(|r| format!("{:.1} W", r.abs())).unwrap_or_else(dash),
+                        match rate {
+                            Some(r) if r > 0.05 => "CHARGE RATE",
+                            Some(r) if r < -0.05 => "SYSTEM DRAW",
+                            _ => "RATE",
+                        },
+                        "battery class driver",
+                    );
+                });
+                let health = match (bs.full_charged_mwh, bs.designed_mwh) {
+                    (Some(f), Some(d)) if d > 0 => Some(f as f32 / d as f32),
+                    _ => None,
+                };
+                cols[2].vertical_centered(|ui| {
+                    let f = health.map(|h| anim(ui, Id::new("pw_ring_health"), h));
+                    ring_gauge(
+                        ui,
+                        74.0,
+                        f,
+                        health.map(|h| if h < 0.6 { RED } else if h < 0.8 { AMBER } else { TEAL }).unwrap_or(MUTED()),
+                        &health.map(|h| format!("{:.0}%", h * 100.0)).unwrap_or_else(dash),
+                        "HEALTH",
+                        &format!("full {} / design {}", bs.full_charged_mwh.map(|v| format!("{:.1} Wh", v as f32 / 1000.0)).unwrap_or_else(dash), bs.designed_mwh.map(|v| format!("{:.1} Wh", v as f32 / 1000.0)).unwrap_or_else(dash)),
+                    );
+                });
+                cols[3].vertical_centered(gpu_ring);
             });
-            let rate = pw.battery.as_ref().and_then(|b| b.rate_mw).map(|r| r as f32 / 1000.0);
-            let max_rate = bs.designed_mwh.map(|d| d as f32 / 1000.0 / 2.0).unwrap_or(60.0).max(10.0);
-            cols[1].vertical_centered(|ui| {
-                let f = rate.map(|r| anim(ui, Id::new("pw_ring_rate"), r.abs() / max_rate));
-                ring_gauge(
-                    ui,
-                    74.0,
-                    f,
-                    if rate.unwrap_or(0.0) > 0.0 { GREEN } else { ORANGE },
-                    &rate.map(|r| format!("{:.1} W", r.abs())).unwrap_or_else(dash),
-                    match rate {
-                        Some(r) if r > 0.05 => "CHARGE RATE",
-                        Some(r) if r < -0.05 => "SYSTEM DRAW",
-                        _ => "RATE",
-                    },
-                    "battery class driver",
-                );
-            });
-            let health = match (bs.full_charged_mwh, bs.designed_mwh) {
-                (Some(f), Some(d)) if d > 0 => Some(f as f32 / d as f32),
-                _ => None,
-            };
-            cols[2].vertical_centered(|ui| {
-                let f = health.map(|h| anim(ui, Id::new("pw_ring_health"), h));
-                ring_gauge(
-                    ui,
-                    74.0,
-                    f,
-                    health.map(|h| if h < 0.6 { RED } else if h < 0.8 { AMBER } else { TEAL }).unwrap_or(MUTED()),
-                    &health.map(|h| format!("{:.0}%", h * 100.0)).unwrap_or_else(dash),
-                    "HEALTH",
-                    &format!("full {} / design {}", bs.full_charged_mwh.map(|v| format!("{:.1} Wh", v as f32 / 1000.0)).unwrap_or_else(dash), bs.designed_mwh.map(|v| format!("{:.1} Wh", v as f32 / 1000.0)).unwrap_or_else(dash)),
-                );
-            });
-            cols[3].vertical_centered(|ui| {
-                let gpu = pw.gpu_power_w;
-                let f = gpu.map(|g| anim(ui, Id::new("pw_ring_gpu"), g / 100.0));
-                ring_gauge(ui, 74.0, f, NV_GREEN, &gpu.map(|g| format!("{g:.1} W")).unwrap_or_else(dash), "GPU POWER", "NVML, all NVIDIA GPUs");
-            });
-        });
+        }
         let b = pw.battery.as_ref();
-        let items = vec![
+        let mut items = vec![
             ("Voltage".to_owned(), b.and_then(|b| b.voltage_mv).map(|v| format!("{:.3} V", v as f32 / 1000.0)).unwrap_or_else(dash)),
             ("Remaining capacity".to_owned(), b.and_then(|b| b.capacity_mwh).map(|c| format!("{:.2} Wh", c as f32 / 1000.0)).unwrap_or_else(dash)),
             ("Estimated time".to_owned(), b.and_then(|b| b.estimated_time_s).map(|s| fmt_duration(s as f64)).unwrap_or_else(dash)),
@@ -2676,6 +2711,10 @@ fn power_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ("Energy saver".to_owned(), if pw.energy_saver { "on".to_owned() } else { "off".to_owned() }),
             ("Power meter (EMI)".to_owned(), pw.power_meter_w.map(|w| format!("{w:.2} W")).unwrap_or_else(|| "not reporting".to_owned())),
         ];
+        if !pw.battery_present {
+            const OF_BATTERY: usize = 8;
+            items.drain(..OF_BATTERY);
+        }
         stat_grid(ui, "power_stats", 4, &items);
         ui.add_space(4.0);
         fill_history(
@@ -2788,7 +2827,7 @@ fn system_tab(ui: &mut Ui, cx: &TabCtx) {
         for gpu in &cx.snap.gpus {
             let mut rows = vec![
                 ("Adapter".to_owned(), format!("{} ({})", gpu.name, gpu.vendor)),
-                ("IDs".to_owned(), format!("vendor 0x{:04X} · device 0x{:04X} · LUID {}", gpu.vendor_id, gpu.device_id, gpu.luid)),
+                ("IDs".to_owned(), format!("vendor 0x{:04X} · device 0x{:04X}{}", gpu.vendor_id, gpu.device_id, if cfg!(windows) { format!(" · LUID {}", gpu.luid) } else { String::new() })),
                 ("Memory".to_owned(), format!("dedicated {} · shared {}", fmt_gib(gpu.dedicated_total), fmt_gib(gpu.shared_total))),
             ];
             if let Some(n) = &gpu.nvml {
@@ -2980,7 +3019,7 @@ fn flops_card(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
         }
     }
     let cpu = &cx.snap.cpu;
-    let cores = cx.info.smbios.cpu_cores.max(1) as f64;
+    let cores = if cx.info.smbios.cpu_cores > 0 { cx.info.smbios.cpu_cores } else { cx.info.specs.topology.physical_cores }.max(1) as f64;
     let threads = cx.info.logical_cpus.max(1) as f64;
     let freq = cpu.freq_mhz.unwrap_or(cpu.base_mhz.unwrap_or(0.0)) as f64 * 1e6;
     #[cfg(target_arch = "x86_64")]

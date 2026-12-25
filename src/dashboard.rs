@@ -640,8 +640,7 @@ fn io_dense(cols: &mut [Ui], snap: &Snapshot, total: Option<&DiskSample>, nets: 
     let fit = lines(height);
     let adapters = nets.len().min(fit / 2);
     for n in &nets[..adapters] {
-        let link = n.bandwidth_bps.filter(|b| *b > 0.0);
-        dense_line(ui, &format!("{}  ·  {}", n.name, link.map(fmt_link).unwrap_or_else(|| "link down".to_owned())), MUTED());
+        dense_line(ui, &format!("{}  ·  {}", n.name, link_words(n.bandwidth_bps)), MUTED());
         dense_pieces(
             ui,
             &[
@@ -661,7 +660,7 @@ pub(crate) fn io_panel(ui: &mut Ui, rect: Rect, snap: &Snapshot) {
     let physical: Vec<&DiskSample> = snap.disks.iter().filter(|d| d.name != "_Total").collect();
     let mut nets: Vec<&NetSample> = snap.nets.iter().collect();
     // busiest first; among idle interfaces the ones with a link come before "link down" ports
-    let rank = |n: &NetSample| (n.rx_bps.unwrap_or(0.0) + n.tx_bps.unwrap_or(0.0), n.bandwidth_bps.unwrap_or(0.0) > 0.0);
+    let rank = |n: &NetSample| (n.rx_bps.unwrap_or(0.0) + n.tx_bps.unwrap_or(0.0), n.bandwidth_bps != Some(0.0));
     nets.sort_by(|a, b| rank(b).partial_cmp(&rank(a)).unwrap_or(std::cmp::Ordering::Equal));
     let sys = &snap.system;
     let count = |v: Option<f32>| v.map(|v| format!("{v:.0}")).unwrap_or_else(dash);
@@ -704,7 +703,7 @@ pub(crate) fn io_panel(ui: &mut Ui, rect: Rect, snap: &Snapshot) {
             zoom::scroll(&mut cols[1], "io_network", h, |ui| {
                 for n in nets.iter() {
                     let bw = n.bandwidth_bps.unwrap_or(0.0);
-                    ui.label(RichText::new(format!("{}  ·  {}", n.name, if bw > 0.0 { fmt_link(bw) } else { "link down".to_owned() })).size(10.5).color(MUTED()));
+                    ui.label(RichText::new(format!("{}  ·  {}", n.name, link_words(n.bandwidth_bps))).size(10.5).color(MUTED()));
                     let rx = n.rx_bps.unwrap_or(0.0);
                     let tx = n.tx_bps.unwrap_or(0.0);
                     hbar(ui, "receive", &fmt_bits_rate(rx), (bw > 0.0).then(|| (rx / bw) as f32), GREEN);
@@ -726,7 +725,7 @@ pub(crate) fn network_panel(ui: &mut Ui, rect: Rect, cx: &TabCtx) {
         .iter()
         .max_by(|a, b| (a.rx_bps.unwrap_or(0.0) + a.tx_bps.unwrap_or(0.0)).partial_cmp(&(b.rx_bps.unwrap_or(0.0) + b.tx_bps.unwrap_or(0.0))).unwrap());
     let note = active
-        .map(|n| format!("{} · link {}", n.name, n.bandwidth_bps.filter(|b| *b > 0.0).map(fmt_link).unwrap_or_else(|| "down".to_owned())))
+        .map(|n| format!("{} · {}", n.name, link_words(n.bandwidth_bps)))
         .unwrap_or_default();
     panel(ui, rect, "NETWORK", Some(&note), |ui| {
         if !zoom::in_sheet() && title_button(ui, crate::icons::Icon::Globe, "Network window", "Graphs, programs, connections and adapters in a window of their own") {
@@ -933,27 +932,25 @@ pub(crate) fn thermal_power_panel(ui: &mut Ui, rect: Rect, cx: &TabCtx) {
             _ => String::new(),
         };
         ui.label(
-            RichText::new(format!(
-                "{}  ·  {}  ·  {}  ·  {} cycles",
+            RichText::new(together([
                 match pw.ac_online {
-                    Some(true) => "AC",
-                    Some(false) => "on battery",
-                    None => "power ?",
+                    Some(true) => "AC".to_owned(),
+                    Some(false) => "on battery".to_owned(),
+                    None => String::new(),
                 },
-                b.and_then(|b| b.voltage_mv).map(|v| format!("{:.2} V", v as f32 / 1000.0)).unwrap_or_else(dash),
+                b.and_then(|b| b.voltage_mv).map(|v| format!("{:.2} V", v as f32 / 1000.0)).unwrap_or_default(),
                 health,
-                bs.cycle_count.map(|c| c.to_string()).unwrap_or_else(dash)
-            ))
+                bs.cycle_count.map(|c| format!("{c} cycles")).unwrap_or_default(),
+            ]))
             .size(10.5),
         );
         ui.label(
-            RichText::new(format!(
-                "{}  ·  plan {}  ·  GPU {}  ·  {}",
-                if pw.overlay_mode.is_empty() { "power mode —".to_owned() } else { pw.overlay_mode.clone() },
-                if pw.plan_name.is_empty() { dash() } else { pw.plan_name.clone() },
-                pw.gpu_power_w.map(|g| format!("{g:.1} W")).unwrap_or_else(dash),
-                if pw.energy_saver { "energy saver on" } else { "energy saver off" }
-            ))
+            RichText::new(together([
+                pw.overlay_mode.clone(),
+                if pw.plan_name.is_empty() { String::new() } else { format!("plan {}", pw.plan_name) },
+                pw.gpu_power_w.map(|g| format!("GPU {g:.1} W")).unwrap_or_default(),
+                if pw.energy_saver { "energy saver on" } else { "energy saver off" }.to_owned(),
+            ]))
             .size(10.0)
             .color(DIM()),
         );

@@ -637,11 +637,12 @@ pub fn running_instance() -> Option<u32> {
     read(lock_file())?.parse().ok().filter(|pid| *pid != std::process::id() && alive(*pid))
 }
 
+/// Waits until the Pulse that ran before has saved and gone; one that hangs is told once more.
 pub fn take_over(pid: u32, patience: Duration) {
-    let _ = send_signal(pid, libc::SIGTERM);
-    let begun = Instant::now();
-    while alive(pid) && begun.elapsed() < patience {
-        std::thread::sleep(Duration::from_millis(50));
+    let gone = |patience: Duration| super::proc::ends_within(pid, patience);
+    if !gone(patience) {
+        let _ = send_signal(pid, libc::SIGTERM);
+        gone(Duration::from_secs(3));
     }
 }
 
@@ -724,6 +725,12 @@ pub fn pick_file(_owner: isize, title: &str, folder: &str, filters: &[(&str, &st
         told("kdialog", &["--title", title, "--getopenfilename", &folder])
     };
     chosen.filter(|path| !path.is_empty()).map(PathBuf::from)
+}
+
+/// The folder of the user for pictures, whatever it is called in his language.
+pub fn pictures_folder() -> PathBuf {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    told("xdg-user-dir", &["PICTURES"]).filter(|path| !path.is_empty()).map_or_else(|| home.join("Pictures"), PathBuf::from)
 }
 
 pub fn show_in_folder(path: &Path) {

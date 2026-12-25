@@ -655,7 +655,7 @@ pub fn processes_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     ui.add_space(10.0);
 
     let width = ui.available_width();
-    let height = if cx.fit { ui.available_height() } else { (ui.clip_rect().height() - ui.min_rect().height() - 4.0).max(420.0) };
+    let height = if cx.fit { ui.available_height() } else { crate::tabs::left_in_view(ui).max(420.0) };
     let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let beside = width >= SIDE_BY_SIDE;
     if beside && view.choice.is_none() {

@@ -38,6 +38,8 @@ const OTHERWISE: &[(&str, &str)] = &[
     ("Pulse.exe", "Pulse"),
     ("Windows'", "the system's"),
     ("Windows", "Linux"),
+    // the package manager keeps its own house
+    ("leftovers of updates, ", ""),
 ];
 
 /// The same words as they are said on Linux.
@@ -46,10 +48,11 @@ fn otherwise(text: &str) -> String {
     let mut out = text.to_owned();
     for (windows, linux) in OTHERWISE {
         while let Some(at) = out.find(windows) {
-            // a sentence begins with a capital letter
-            let first = at == 0 || out[..at].ends_with(". ") || out[..at].ends_with(".\n");
+            // a sentence begins with a capital letter; a piece of one that stood in lower case does not
+            let begins = at == 0 || out[..at].ends_with(". ") || out[..at].ends_with(".\n");
+            let first = begins && windows.starts_with(char::is_uppercase);
             let mut word = (*linux).to_owned();
-            if first {
+            if first && !word.is_empty() {
                 word[..1].make_ascii_uppercase();
             }
             out.replace_range(at..at + windows.len(), &word);

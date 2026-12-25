@@ -99,8 +99,8 @@ pub mod display {
         Vec::new()
     }
 
-    pub fn text(_displays: &[Display]) -> String {
-        String::new()
+    pub fn text(displays: &[Display]) -> String {
+        displays.iter().map(|d| format!("{}:{}", d.device, d.hz)).collect::<Vec<_>>().join(",")
     }
 
     pub fn fits(_wanted: &str, _displays: &[Display]) -> bool {

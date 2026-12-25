@@ -109,7 +109,7 @@ impl Dxgi {
         let adapters: Vec<DxgiAdapter> = cards()
             .iter()
             .map(|card| DxgiAdapter {
-                name: listed_name(card.vendor, card.device).unwrap_or_else(|| format!("{} graphics (0x{:04x})", vendor_name(card.vendor), card.device)),
+                name: listed_name(card.vendor, card.device).unwrap_or_else(|| format!("{} graphics", vendor_name(card.vendor))),
                 vendor_id: card.vendor,
                 device_id: card.device,
                 luid: card.luid.clone(),

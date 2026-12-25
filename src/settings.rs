@@ -246,6 +246,8 @@ pub struct UserSettings {
     pub clean_hour: u32,
     pub clean_kinds: Vec<String>,
     pub clean_in_training: bool,
+    /// When it was switched on, or changed last (unix time).
+    pub clean_since: f64,
     /// Limits of programs that are remembered, as `limits::text` writes them.
     pub program_limits: String,
 
@@ -396,6 +398,7 @@ impl Default for UserSettings {
             clean_hour: 3,
             clean_kinds: crate::cleaner::scheduled_default(),
             clean_in_training: false,
+            clean_since: 0.0,
             program_limits: String::new(),
             charge_on: false,
             charge_limit: 50,
@@ -737,6 +740,7 @@ impl UserSettings {
             clean_hour: f("clean_hour", d.clean_hour as f32).clamp(0.0, 23.0) as u32,
             clean_kinds: list("clean_kinds", &d.clean_kinds),
             clean_in_training: b("clean_in_training", d.clean_in_training),
+            clean_since: store.get("clean_since").and_then(|v| v.parse().ok()).unwrap_or(d.clean_since),
             program_limits: text("program_limits", &d.program_limits),
             charge_on: b("charge_on", d.charge_on),
             charge_limit: f("charge_limit", d.charge_limit as f32).clamp(20.0, 95.0) as u8,
@@ -888,6 +892,7 @@ impl UserSettings {
         store.set("clean_hour", self.clean_hour.to_string());
         store.set("clean_kinds", self.clean_kinds.join(","));
         store.set("clean_in_training", flag(self.clean_in_training));
+        store.set("clean_since", format!("{:.0}", self.clean_since));
         store.set("program_limits", self.program_limits.clone());
         store.set("charge_on", flag(self.charge_on));
         store.set("charge_limit", self.charge_limit.to_string());

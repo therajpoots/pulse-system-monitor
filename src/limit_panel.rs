@@ -1274,6 +1274,8 @@ mod tests {
         let (large, unit) = speed_units()[1];
         rule.down = Some(large as u64);
         let words: Vec<String> = in_words(&rule).into_iter().map(|(text, _)| text).collect();
-        assert_eq!(words, ["processor 12 %".to_owned(), format!("down 1 {unit}")]);
+        // without root Linux holds nobody back on the internet, so there it is not among the limits
+        let (cpu, down) = ("processor 12 %".to_owned(), format!("down 1 {unit}"));
+        assert_eq!(words, if What::ALL.contains(&What::Download) { vec![cpu, down] } else { vec![cpu] });
     }
 }

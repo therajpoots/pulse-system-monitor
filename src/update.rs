@@ -182,7 +182,7 @@ pub fn install(ctx: &egui::Context) {
     set(Stage::Loading(0.0), ctx);
     let ctx = ctx.clone();
     let _ = std::thread::Builder::new().name("update".to_owned()).spawn(move || {
-        let done = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| {
+        let done = own_file().and_then(|exe| {
             let new = beside(&exe, "new");
             let result = load(&release, &new, |share| set(Stage::Loading(share), &ctx)).and_then(|()| swap(&exe, &new));
             if result.is_err() {
@@ -255,9 +255,19 @@ fn swap(exe: &Path, new: &Path) -> Result<(), String> {
     })
 }
 
+/// This program file under the name it had at the start: Linux would name the place it was moved to.
+fn own_file() -> Result<PathBuf, String> {
+    static OWN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    if let Some(known) = OWN.get() {
+        return Ok(known.clone());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(OWN.get_or_init(|| exe).clone())
+}
+
 /// Removes what earlier versions left behind, at the start.
 pub fn tidy() {
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = own_file() {
         for ending in ["prev", "prev2", "prev3", "new"] {
             let _ = std::fs::remove_file(beside(&exe, ending));
         }
@@ -266,7 +276,7 @@ pub fn tidy() {
 
 /// Starts the new version; this one has to quit then.
 pub fn start_new(args: &[String]) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = own_file()?;
     std::process::Command::new(exe).args(args).args(["--takeover", &std::process::id().to_string()]).spawn().map(|_| ()).map_err(|e| format!("The new version did not start: {e}"))
 }
 

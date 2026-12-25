@@ -1541,6 +1541,23 @@ pub fn pick_file(owner: isize, title: &str, folder: &str, filters: &[(&str, &str
     (picked && length > 0).then(|| std::ffi::OsString::from_wide(&file[..length]).into())
 }
 
+/// The folder of the user for pictures, wherever it was moved to.
+pub fn pictures_folder() -> std::path::PathBuf {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Pictures, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    let known = unsafe {
+        SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None).ok().and_then(|path| {
+            let text = path.to_string().ok();
+            CoTaskMemFree(Some(path.as_ptr().cast_const().cast()));
+            text
+        })
+    };
+    match known {
+        Some(path) => path.into(),
+        None => std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Pictures"),
+    }
+}
+
 /// Opens the folder of a file with the file selected.
 pub fn show_in_folder(path: &std::path::Path) {
     use std::os::windows::process::CommandExt;

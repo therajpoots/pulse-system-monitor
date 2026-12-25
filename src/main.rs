@@ -55,8 +55,11 @@ macro_rules! here {
 
 mod alerts;
 mod appicon;
+mod autoclean;
 mod awake;
 mod bench;
+mod bench_card;
+mod bench_past;
 mod bench_pictures;
 mod bench_stage;
 mod benchmarks;
@@ -85,6 +88,7 @@ mod limits;
 mod longterm;
 mod netapps;
 mod netwindow;
+mod offscreen;
 mod overlay;
 mod owners;
 mod plot;
@@ -640,8 +644,11 @@ impl App {
         if let Some(list) = &opts.bench {
             use benchmarks::Kind;
             let kinds: Vec<Kind> = if list == "all" { Kind::ALL.to_vec() } else { list.split(',').filter_map(Kind::from_key).collect() };
-            if let Some(secs) = opts.pi_seconds {
-                tab_state.bench_hub.lock().unwrap().options.pi_seconds = secs.clamp(3, 120);
+            if let Ok(mut hub) = tab_state.bench_hub.lock() {
+                hub.options = benchmarks::Options::from_settings(&user);
+                if let Some(secs) = opts.pi_seconds {
+                    hub.options.pi_seconds = secs.clamp(3, 120);
+                }
             }
             if let Some(first) = kinds.first() {
                 tab_state.bench_section = first.index();
@@ -1429,6 +1436,7 @@ impl App {
             ),
             None => (0, false),
         };
+        let results = self.tab_state.bench_hub.lock().map(|hub| hub.marks.unseen()).unwrap_or(0);
         let shown = if full_screen { self.dash_tab } else { Some(self.tab) };
         let mut items = Vec::with_capacity(Tab::shown().len() + 1);
         if full_screen {
@@ -1438,6 +1446,7 @@ impl App {
                 hint: "Every reading at a glance, in your own layout. Esc comes back here.",
                 selected: shown.is_none(),
                 count: 0,
+                color: AMBER,
                 live: false,
                 group: false,
             });
@@ -1448,7 +1457,12 @@ impl App {
                 label: tab.label(),
                 hint: tab.hint(),
                 selected: shown == Some(*tab),
-                count: if *tab == Tab::Alerts { alerts } else { 0 },
+                count: match tab {
+                    Tab::Alerts => alerts,
+                    Tab::Bench => results,
+                    _ => 0,
+                },
+                color: if *tab == Tab::Bench { GREEN } else { AMBER },
                 live: *tab == Tab::Training && training,
                 group: full_screen && *tab == Tab::Overview || tab.starts_group(),
             });

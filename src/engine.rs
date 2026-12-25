@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::settings::UserSettings;
 use crate::snapshot::{Snapshot, StaticInfo};
 use crate::training::{self, Event};
-use crate::{alerts, awake, health, hold, profiles, reliability, screentime, tray};
+use crate::{alerts, autoclean, awake, health, hold, profiles, reliability, screentime, tray};
 
 /// Things only the window thread can do, asked for by the tray icon or a service.
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +127,7 @@ pub struct Worker {
     profiles: profiles::Watcher,
     hold: hold::Follower,
     screen: screentime::Keeper,
+    clean: autoclean::Keeper,
     /// First sample seen, and whether Windows' log is being watched.
     begun: f64,
     watching: bool,
@@ -153,6 +154,8 @@ impl Worker {
             self.profiles.tick(services, snap, &set);
             self.hold.tick(&set, info, snap.keeper.as_ref());
             self.screen.tick(snap.t_unix, &set, services.utc_offset);
+            let gpu_job = services.training.lock().is_ok_and(|training| training.active.iter().any(|run| !run.idle()));
+            self.clean.tick(services, &set, gpu_job);
             if self.begun == 0.0 {
                 self.begun = snap.t_unix;
             }

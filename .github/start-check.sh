@@ -17,14 +17,23 @@ for page in "${pages[@]}"; do
     picture="$folder/$page.png"
     rm -f "$picture"
     options=(--size 1600x900 --tab "$page")
+    wait=8
+    # what is behind a click, at the place of its button
+    unset PULSE_TEST_INPUT
     case $page in
+        commands) options=(--size 1600x900 --tab processes); export PULSE_TEST_INPUT="4 click 1387,584" ;;
+        end) options=(--size 1600x900 --tab processes); export PULSE_TEST_INPUT="4 click 1198,584" ;;
+        limits) options=(--size 1600x900 --tab processes); export PULSE_TEST_INPUT="4 click 1524,805" ;;
+        close) options=(--size 1600x900 --tab overview); export PULSE_TEST_INPUT="4 click 1579,24" ;;
+        bench-pc) options=(--size 1600x900 --bench cpu,ram --pi-seconds 3); wait=55 ;;
+        bench-net) options=(--size 1600x900 --bench storage,lan,web); wait=45 ;;
         dashboard) options=(--size 1600x900 --dashboard) ;;
         widget) options=(--board) ;;
         bar) options=(--bar) ;;
         network-window) options=(--size 1300x900 --network) ;;
         window) options=(--tab overview) ;;
     esac
-    timeout 90 xvfb-run -a -s "-screen 0 1920x1080x24" "$program" --screenshot "$picture" --delay 8 "${options[@]}"
+    timeout 120 xvfb-run -a -s "-screen 0 1920x1080x24" "$program" --screenshot "$picture" --delay $wait "${options[@]}"
     code=$?
     # an empty screen makes a very small file
     size=$(stat -c %s "$picture" 2>/dev/null || echo 0)

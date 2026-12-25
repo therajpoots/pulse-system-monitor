@@ -420,7 +420,7 @@ fn run(shared: Arc<Mutex<Shared>>, interval_ms: Arc<AtomicU64>, ctx: egui::Conte
     #[cfg(not(feature = "samples"))]
     let sample_traffic = false;
 
-    let smbios = win::smbios_info();
+    let smbios = win::smbios_info().without_fillers();
     let os = win::os();
     // what the counters, the cards, the battery and the board are read from
     let [from_counters, from_cards, from_battery, from_board] = if cfg!(windows) {
@@ -1020,7 +1020,7 @@ fn build_snapshot(
             name: r.description.clone(),
             rx_bps: prev.and_then(|p| rate(r.in_octets, p.in_octets)),
             tx_bps: prev.and_then(|p| rate(r.out_octets, p.out_octets)),
-            bandwidth_bps: Some(r.rx_speed_bps as f64 / 8.0),
+            bandwidth_bps: (r.rx_speed_bps > 0 || !r.up).then_some(r.rx_speed_bps as f64 / 8.0),
             packets_rx_ps: prev.and_then(|p| rate(r.in_packets, p.in_packets)).map(|v| v as f32),
             packets_tx_ps: prev.and_then(|p| rate(r.out_packets, p.out_packets)).map(|v| v as f32),
             errors_rx: Some(r.in_errors as f32),

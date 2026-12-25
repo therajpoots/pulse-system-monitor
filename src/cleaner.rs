@@ -42,7 +42,7 @@ pub enum Kind {
     Duplicates,
 }
 
-/// What the scheduled clean removes unless the user changes it: caches that
+/// What cleaning by itself (`autoclean`) removes unless the user changes it: caches that
 /// rebuild themselves. The Recycle Bin is left out, it is a safety net.
 pub fn scheduled_default() -> Vec<String> {
     [Kind::Temp, Kind::Browser, Kind::Apps, Kind::Shader].iter().map(|k| k.key().to_string()).collect()
@@ -67,6 +67,13 @@ impl Kind {
             Kind::Installers => "installers",
             Kind::Duplicates => "duplicates",
         }
+    }
+    pub fn from_key(key: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|kind| kind.key() == key)
+    }
+    /// May go without anybody looking: nothing that a person has to decide about.
+    pub fn may_go_by_itself(self) -> bool {
+        self.risk() == Risk::Safe
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -304,8 +311,18 @@ fn hash_file(path: &Path, limit: Option<u64>, cancel: &AtomicBool) -> Option<u64
     Some(hasher.finish())
 }
 
+/// Test hook: with `PULSE_CLEAN_ROOT` there is nothing but a folder of throwaway files.
+fn is_trial() -> bool {
+    std::env::var_os("PULSE_CLEAN_ROOT").is_some()
+}
+
 /// Starts a scan (ignored while one runs).
 pub fn start_scan(hub: &Hub, ctx: egui::Context) {
+    start_scan_of(hub, ctx, Kind::ALL.to_vec());
+}
+
+/// The same for some kinds of junk.
+pub fn start_scan_of(hub: &Hub, ctx: egui::Context, kinds: Vec<Kind>) {
     let cancel = {
         let mut s = hub.lock().unwrap();
         if s.scanning || s.cleaning {
@@ -337,8 +354,7 @@ pub fn start_scan(hub: &Hub, ctx: egui::Context) {
         };
         let mut files_seen = 0u64;
         let mut bytes_found = 0u64;
-        let kinds: Vec<Kind> = Kind::ALL.to_vec();
-        for (ki, kind) in kinds.iter().enumerate() {
+        for (ki, kind) in kinds.iter().enumerate().filter(|(_, kind)| !is_trial() || **kind == Kind::Temp) {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
@@ -513,8 +529,9 @@ pub fn selected_bytes(s: &State) -> u64 {
     total
 }
 
-/// Removes the ticked categories and files (ignored while a scan or clean runs).
-pub fn start_clean(hub: &Hub, ctx: egui::Context) {
+/// Removes the ticked categories and files (ignored while a scan or clean runs). `by_hand`: it is
+/// written into the list of cleanings here.
+pub fn start_clean(hub: &Hub, ctx: egui::Context, by_hand: bool) {
     let (cancel, plan) = {
         let mut s = hub.lock().unwrap();
         if s.scanning || s.cleaning {
@@ -522,7 +539,7 @@ pub fn start_clean(hub: &Hub, ctx: egui::Context) {
         }
         // (kind, files to delete for good, files to recycle, empty recycle bin)
         let mut plan: Vec<(Kind, Vec<Entry>, Vec<Entry>, bool)> = Vec::new();
-        for kind in Kind::ALL {
+        for kind in Kind::ALL.into_iter().filter(|kind| !is_trial() || *kind == Kind::Temp) {
             let Some(cat) = s.categories.get(&kind) else { continue };
             match kind {
                 Kind::RecycleBin => {
@@ -657,6 +674,9 @@ pub fn start_clean(hub: &Hub, ctx: egui::Context) {
             let _ = std::fs::remove_dir(&d);
         }
         result.seconds = started.elapsed().as_secs_f64();
+        if by_hand && result.removed > 0 {
+            crate::autoclean::note(&result, false);
+        }
         let mut s = hub.lock().unwrap();
         s.cleaning = false;
         s.progress.phase = "done".to_owned();

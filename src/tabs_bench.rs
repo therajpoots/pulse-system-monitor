@@ -4,7 +4,10 @@
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Id, Rect, RichText, Sense, Stroke, Ui};
 
-use crate::benchmarks::{self, Kind, Live};
+use std::sync::Arc;
+
+use crate::benchmarks::marks::{Age, Marks};
+use crate::benchmarks::{self, Kind, Live, Test};
 use crate::snapshot::GpuSample;
 use crate::tabs::{anim, flow_salted, TabCtx, TabState};
 use crate::theme::*;
@@ -12,17 +15,30 @@ use crate::widgets::*;
 
 // ---- animated primitives ------------------------------------------------------
 
-/// Horizontal result bar that grows into place; `prev` draws a thin marker for the last run.
-fn result_bar(ui: &mut Ui, id: &str, label: &str, value: f64, max: f64, text: &str, color: Color32, prev: Option<f64>) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+/// Horizontal result bar that grows into place; `prev` draws a thin marker for the last run. `from`
+/// says which test the number belongs to: a badge marks what is new, a click shows all its runs.
+#[allow(clippy::too_many_arguments)]
+fn result_bar(ui: &mut Ui, id: &str, label: &str, value: f64, max: f64, text: &str, color: Color32, prev: Option<f64>, from: Option<Origin>) {
+    let sense = if from.is_some() { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), sense);
     let value_font = FontId::monospace(11.5);
     let label_font = FontId::proportional(11.0);
+    let sign = from.as_ref().and_then(|from| from.sign.as_ref());
+    let old = matches!(sign, Some(Sign::Old(_)));
+    let (label_ink, value_ink, color) = if old { (DIM(), MUTED(), color.gamma_multiply(0.5)) } else { (MUTED(), TEXT(), color) };
     // the columns size to their text so nothing overlaps the bar
     let text_w = ui.fonts(|f| f.layout_no_wrap(text.to_owned(), value_font.clone(), TEXT()).size().x) + 10.0;
-    let label_w = (ui.fonts(|f| f.layout_no_wrap(label.to_owned(), label_font.clone(), MUTED()).size().x) + 10.0).clamp(90.0, (rect.width() * 0.42).max(90.0));
+    let sign_w = sign.map_or(0.0, |sign| badge_size(ui.painter(), sign.words()).x + 6.0);
+    let label_w = (ui.fonts(|f| f.layout_no_wrap(label.to_owned(), label_font.clone(), MUTED()).size().x) + 10.0 + sign_w).clamp(90.0, (rect.width() * 0.46).max(90.0));
     let painter = ui.painter();
-    let (label_shown, label_font) = fit_text(painter, label, 11.0, 9.5, label_w - 6.0, MUTED());
-    painter.text(pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER, label_shown, label_font, MUTED());
+    if from.is_some() && response.hovered() {
+        painter.rect_filled(rect.expand2(vec2(4.0, 0.0)), 6.0, HOVER());
+    }
+    let (label_shown, label_font) = fit_text(painter, label, 11.0, 9.5, label_w - 6.0 - sign_w, label_ink);
+    let end = painter.text(pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER, label_shown, label_font, label_ink).right();
+    if let Some(sign) = sign {
+        sign.draw(painter, pos2(end + 6.0, rect.center().y));
+    }
     let bar = Rect::from_min_max(pos2(rect.left() + label_w, rect.top() + 6.0), pos2((rect.right() - text_w).max(rect.left() + label_w + 20.0), rect.bottom() - 6.0));
     painter.rect_filled(bar, 4.0, TRACK());
     let frac = if max > 0.0 { (value / max).clamp(0.0, 1.0) as f32 } else { 0.0 };
@@ -32,13 +48,190 @@ fn result_bar(ui: &mut Ui, id: &str, label: &str, value: f64, max: f64, text: &s
         painter.rect_filled(fill, 4.0, color);
         painter.rect_filled(Rect::from_min_size(fill.min, vec2(fill.width(), fill.height() * 0.45)), 4.0, Color32::WHITE.gamma_multiply(0.12));
     }
-    if let Some(p) = prev {
+    // the same number was only carried over
+    if let Some(p) = prev.filter(|p| *p != value) {
         if max > 0.0 && p > 0.0 {
             let x = bar.left() + bar.width() * (p / max).clamp(0.0, 1.0) as f32;
             painter.line_segment([pos2(x, bar.top() - 3.0), pos2(x, bar.bottom() + 3.0)], Stroke::new(1.5_f32, TEXT().gamma_multiply(0.7)));
         }
     }
-    painter.text(pos2(rect.right(), rect.center().y), Align2::RIGHT_CENTER, text, value_font, TEXT());
+    painter.text(pos2(rect.right(), rect.center().y), Align2::RIGHT_CENTER, text, value_font, value_ink);
+    if let Some(from) = from {
+        let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.on_hover_text(&from.tip).clicked() {
+            crate::bench_past::ask(ui.ctx(), from.test, &from.on);
+        }
+    }
+}
+
+// ---- what is new -----------------------------------------------------------------
+
+/// The sign on a result: from the newest run, or how old it is beside newer ones.
+#[derive(Clone)]
+enum Sign {
+    /// With the glow of the first seconds.
+    New(f32),
+    Old(String),
+}
+
+impl Sign {
+    fn words(&self) -> &str {
+        match self {
+            Sign::New(_) => "NEW",
+            Sign::Old(age) => age,
+        }
+    }
+
+    fn draw(&self, painter: &egui::Painter, left_center: egui::Pos2) {
+        match self {
+            Sign::New(glow) => badge(painter, left_center, self.words(), GREEN, true, *glow),
+            Sign::Old(age) => badge(painter, left_center, age, DIM(), false, 0.0),
+        };
+    }
+}
+
+/// Where a number on the page comes from.
+#[derive(Clone)]
+struct Origin {
+    test: Test,
+    on: String,
+    sign: Option<Sign>,
+    tip: String,
+}
+
+/// Knows for a section, and in it for one volume or graphics card, which numbers are new.
+struct Ages<'a> {
+    marks: &'a Marks,
+    on: &'a str,
+    /// Not everything is from the same run, so the older numbers say how old they are.
+    mixed: bool,
+    now: f64,
+    utc_offset: i64,
+    glow: f32,
+}
+
+impl<'a> Ages<'a> {
+    fn new(ui: &Ui, cx: &TabCtx, marks: &'a Marks, kind: Kind) -> Self {
+        let now = benchmarks::now_unix();
+        // two rings of light in the first seconds after the end, then it is quiet
+        const LIT_S: f64 = 6.0;
+        let since = now - marks.newest(kind);
+        let glow = if (0.0..LIT_S).contains(&since) && animations() { ((since % 1.5) / 1.5) as f32 } else { 0.0 };
+        if glow > 0.0 {
+            repaint_in(ui.ctx(), std::time::Duration::from_millis(40));
+        }
+        Ages { marks, on: "", mixed: marks.mixed(kind), now, utc_offset: cx.utc_offset, glow }
+    }
+
+    /// The same for one volume or graphics card.
+    fn on<'b>(&self, on: &'b str) -> Ages<'b>
+    where
+        'a: 'b,
+    {
+        Ages { marks: self.marks, on, mixed: self.mixed, now: self.now, utc_offset: self.utc_offset, glow: self.glow }
+    }
+
+    fn sign(&self, test: Test) -> Option<Sign> {
+        match self.marks.age(test, self.on)? {
+            Age::New => Some(Sign::New(self.glow)),
+            Age::Old(when) => self.mixed.then(|| Sign::Old(short_age(self.now - when))),
+        }
+    }
+
+    fn of(&self, test: Test) -> Option<Origin> {
+        let age = self.marks.age(test, self.on)?;
+        let runs = self.marks.runs(test, self.on).count();
+        let when = match age {
+            Age::New => "Measured in the newest run.".to_owned(),
+            Age::Old(when) => format!("Measured {}.", when_words(when, self.now, self.utc_offset)),
+        };
+        let more = if runs > 1 { format!("Click to see all {runs} runs.") } else { "Click to see its history.".to_owned() };
+        Some(Origin { test, on: self.on.to_owned(), sign: self.sign(test), tip: format!("{when} {more}") })
+    }
+
+    /// The title of a card with these tests, and beside it whether they are new or how old they are.
+    fn title(&self, ui: &mut Ui, title: &str, tests: &[Test], note: Option<&str>) {
+        let ages: Vec<Age> = tests.iter().filter_map(|test| self.marks.age(*test, self.on)).collect();
+        let new = ages.iter().filter(|age| **age == Age::New).count();
+        let newest = ages.iter().filter_map(|age| if let Age::Old(when) = age { Some(*when) } else { None }).fold(0.0, f64::max);
+        let words = match note {
+            Some(note) => note.to_owned(),
+            None if new > 0 && new < ages.len() => format!("{new} of {} from the newest run", ages.len()),
+            None if new > 0 => "from the newest run".to_owned(),
+            None if newest > 0.0 => when_words(newest, self.now, self.utc_offset),
+            None => String::new(),
+        };
+        let sign = (new > 0).then_some(("NEW", GREEN, self.glow));
+        section_with(ui, crate::icons::for_title(title), title, sign, Some(&words));
+    }
+}
+
+/// "4 min", "3 h", "12 d": the age of a number in a few letters.
+fn short_age(seconds: f64) -> String {
+    match seconds.max(0.0) {
+        s if s < 3600.0 => format!("{} min", (s / 60.0).round().max(1.0)),
+        s if s < 86_400.0 => format!("{} h", (s / 3600.0).round()),
+        s if s < 60.0 * 86_400.0 => format!("{} d", (s / 86_400.0).round()),
+        s => format!("{} mo", (s / 30.4 / 86_400.0).round()),
+    }
+}
+
+/// The newest results of a section in a row, with what has changed; a click shows all runs of the test.
+fn fresh_row(ui: &mut Ui, marks: &Marks, kind: Kind) {
+    const MOST: usize = 8;
+    let new = marks.new_in(kind);
+    if new.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+        let words = if new.len() == 1 { "new result" } else { "new results" };
+        let (rect, _) = ui.allocate_exact_size(vec2(74.0, 22.0), Sense::hover());
+        ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, words, FontId::proportional(10.5), GREEN);
+        let mut chips: Vec<(Test, String)> = Vec::new();
+        for test in &new {
+            for on in marks.devices(*test) {
+                if marks.age(*test, on) == Some(Age::New) {
+                    chips.push((*test, on.to_owned()));
+                }
+            }
+        }
+        for (test, on) in chips.iter().take(MOST) {
+            fresh_chip(ui, marks, *test, on);
+        }
+        if chips.len() > MOST {
+            ui.label(RichText::new(format!("and {} more below", chips.len() - MOST)).size(10.5).color(DIM()));
+        }
+    });
+}
+
+fn fresh_chip(ui: &mut Ui, marks: &Marks, test: Test, on: &str) {
+    let Some((mark, before)) = marks.last_two(test, on) else { return };
+    let name = if test.kind() == Kind::Gpu && marks.devices(test).len() > 1 { format!("{} · {}", test.label(), crate::tabs::short_gpu_name(on)) } else { test.label().to_owned() };
+    let layout = |text: String, size: f32, ink: Color32| ui.painter().layout_no_wrap(text, FontId::proportional(size), ink);
+    let (name, value) = (layout(name, 10.5, MUTED()), layout(test.words(mark.value), 11.0, TEXT()));
+    let change = before.and_then(|before| crate::bench_past::change(test, mark.value, before.value)).map(|(words, color)| layout(words, 10.0, color));
+    let change_w = change.as_ref().map_or(0.0, |change| change.size().x + 6.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(name.size().x + value.size().x + change_w + 22.0, 22.0), Sense::click());
+    let hot = response.hovered();
+    ui.painter().rect_filled(rect, 7.0, GREEN.gamma_multiply(if hot { 0.2 } else { 0.1 }));
+    ui.painter().rect_stroke(rect, 7.0, Stroke::new(1.0_f32, GREEN.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+    let mut x = rect.left() + 8.0;
+    for (galley, gap) in [(Some(name), 6.0), (Some(value), 6.0), (change, 0.0)] {
+        if let Some(galley) = galley {
+            let at = pos2(x, rect.center().y - galley.size().y / 2.0);
+            x += galley.size().x + gap;
+            ui.painter().galley(at, galley, TEXT());
+        }
+    }
+    let tip = match before {
+        Some(before) => format!("Before: {}. Click to see all runs.", test.words(before.value)),
+        None => "The first run of this test. Click to see its history.".to_owned(),
+    };
+    if named(response, test.label()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
+        crate::bench_past::ask(ui.ctx(), test, on);
+    }
 }
 
 /// Speedometer with a damped needle; the readout sits in the gap at the bottom of the arc.
@@ -98,17 +291,15 @@ fn digits_ticker(ui: &mut Ui, text: &str, running: bool) {
     clip.text(pos2(rect.left() + 8.0, rect.top() + 32.0), Align2::LEFT_CENTER, format!("  {line2}{caret}"), font, accent());
 }
 
-fn when_text(when: f64, cx: &TabCtx) -> String {
-    if when <= 0.0 {
-        return String::new();
-    }
-    let ago = cx.snap.t_unix - when;
+/// "just now", "3 h ago", then the date.
+pub(crate) fn when_words(when: f64, now: f64, utc_offset: i64) -> String {
+    let ago = now - when;
     if ago < 90.0 {
         "just now".to_owned()
     } else if ago < 86_400.0 {
         format!("{} ago", fmt_duration(ago))
     } else {
-        crate::chart::clock(when, cx.utc_offset, false)
+        crate::when::friendly(when, now, utc_offset)
     }
 }
 
@@ -221,15 +412,19 @@ fn sweep_bar(ui: &mut Ui, color: Color32, fraction: f32) {
     crate::theme::repaint_in(ui.ctx(), std::time::Duration::from_millis(40));
 }
 
-/// Row of large numbers with captions; wraps into as many lines as needed.
-fn headline_row(ui: &mut Ui, items: &[(String, String, Color32)]) {
+/// Row of large numbers with captions; wraps into as many lines as needed. `signs` say which are new;
+/// one sign counts for all that follow.
+fn headline_row(ui: &mut Ui, items: &[(String, String, Color32)], signs: &[Option<Sign>]) {
     let max_w = ui.available_width();
     let item_w = 150.0f32.min(max_w);
     let per_row = ((max_w + 10.0) / (item_w + 10.0)).floor().max(1.0) as usize;
+    let mut signs = signs.iter();
+    let mut sign: &Option<Sign> = &None;
     for chunk in items.chunks(per_row) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             for (value, caption, color) in chunk {
+                sign = signs.next().unwrap_or(sign);
                 let (rect, _) = ui.allocate_exact_size(vec2(item_w, 46.0), Sense::hover());
                 let painter = ui.painter();
                 painter.rect_filled(rect, 6.0, color.gamma_multiply(0.08));
@@ -238,6 +433,10 @@ fn headline_row(ui: &mut Ui, items: &[(String, String, Color32)]) {
                 painter.text(pos2(rect.left() + 10.0, rect.top() + 17.0), Align2::LEFT_CENTER, text, FontId::monospace(font.size), TEXT());
                 let (cap, cap_font) = fit_text(painter, caption, 9.5, 8.0, rect.width() - 16.0, MUTED());
                 painter.text(pos2(rect.left() + 10.0, rect.top() + 35.0), Align2::LEFT_CENTER, cap, cap_font, MUTED());
+                // on the corner, where the number never reaches
+                if let Some(sign @ Sign::New(_)) = sign {
+                    sign.draw(painter, pos2(rect.right() - badge_size(painter, sign.words()).x + 3.0, rect.top()));
+                }
             }
         });
     }
@@ -310,9 +509,9 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             s.net_adapter = cx.snap.adapters.iter().find(|a| a.up && a.name == state.settings.bench_adapter).cloned();
         }
     }
-    let (running, live, results, previous, queue, volume, volumes, adapters) = {
+    let (running, live, results, previous, marks, queue, volume, volumes, adapters) = {
         let s = hub.lock().unwrap();
-        (s.running, s.live.clone(), s.results.clone(), s.previous.clone(), s.queue.clone(), s.volume.clone(), s.volumes.clone(), s.gpu_adapters.clone())
+        (s.running, s.live.clone(), s.results.clone(), s.previous.clone(), Arc::clone(&s.marks), s.queue.clone(), s.volume.clone(), s.volumes.clone(), s.gpu_adapters.clone())
     };
     if running {
         crate::theme::repaint_in(ui.ctx(), std::time::Duration::from_millis(80));
@@ -324,6 +523,8 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
 
     // ---- section strip ----
     card(ui, |ui| {
+        // the counters reach over the upper edge of the buttons
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             for (i, (k, label, _)) in SECTIONS.iter().enumerate() {
@@ -344,6 +545,12 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 painter.text(pos2(rect.left() + 38.0, rect.center().y), Align2::LEFT_CENTER, *label, FontId::proportional(11.5), if selected { TEXT() } else { MUTED() });
                 if busy {
                     painter.circle_filled(pos2(rect.right() - 9.0, rect.top() + 9.0), 3.0, col.gamma_multiply(0.5 + 0.5 * ((t * 4.0).sin() as f32)));
+                } else if marks.is_unseen(*k) {
+                    let new = marks.new_in(*k);
+                    let words = new.len().to_string();
+                    badge(painter, pos2(rect.right() - badge_size(painter, &words).x + 3.0, rect.top() + 2.0), &words, GREEN, true, 0.0);
+                    let names = new.iter().map(|test| test.label()).collect::<Vec<_>>().join(", ");
+                    resp.on_hover_text(format!("New: {names}"));
                 }
             }
         });
@@ -495,6 +702,12 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                         }
                         _ => {}
                     }
+                    if ghost_button(ui, Some(crate::icons::Icon::Chart), "History", color).on_hover_text("Every run so far of each test").clicked() {
+                        crate::bench_past::ask_section(ui.ctx(), kind);
+                    }
+                    if !running && ghost_button(ui, Some(crate::icons::Icon::Expand), "Picture", color).on_hover_text("All results in one picture, to keep or to share").clicked() {
+                        state.bench_card.open(ui, crate::bench_card::facts(cx.info, &results, &marks, cx.utc_offset));
+                    }
                     if ghost_button(ui, Some(crate::icons::Icon::Sliders), "Settings", color).on_hover_text("Threads, seconds, file size, internet streams").clicked() {
                         state.settings_view.open("Benchmarks");
                         state.actions.open_settings = true;
@@ -534,6 +747,9 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 });
             });
         });
+        if !(running && live.kind == Some(kind)) {
+            fresh_row(ui, &marks, kind);
+        }
         if running && live.kind.is_some() {
             ui.add_space(4.0);
             sweep_bar(ui, live.kind.map(section_color).unwrap_or(color), live.fraction);
@@ -543,14 +759,39 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     });
 
     match kind {
-        Kind::Cpu => cpu_section(ui, cx, state, &results, &previous, running && live.kind == Some(Kind::Cpu), &live),
-        Kind::Ram => ram_section(ui, cx, &results, &previous),
-        Kind::Storage => storage_section(ui, cx, &results, &previous, &volumes),
-        Kind::Gpu => gpu_section(ui, cx, state, &results, &previous, &adapters, &live, running && live.kind == Some(Kind::Gpu)),
-        Kind::Lan => lan_section(ui, cx, &results, &previous),
-        Kind::Web => web_section(ui, cx, &results, &previous),
+        Kind::Cpu => cpu_section(ui, cx, state, &results, &previous, &marks, running && live.kind == Some(Kind::Cpu), &live),
+        Kind::Ram => ram_section(ui, cx, &results, &previous, &marks),
+        Kind::Storage => storage_section(ui, cx, &results, &previous, &marks, &volumes),
+        Kind::Gpu => gpu_section(ui, cx, state, &results, &previous, &marks, &adapters, &live, running && live.kind == Some(Kind::Gpu)),
+        Kind::Lan => lan_section(ui, cx, &results, &previous, &marks),
+        Kind::Web => web_section(ui, cx, &results, &previous, &marks),
     }
+    look_at_new(ui, state, &marks, kind);
     crate::bench_stage::show(ui.ctx(), cx, state);
+    crate::bench_past::show(ui.ctx(), cx, state, &marks);
+    crate::bench_card::show(ui.ctx(), cx, state);
+}
+
+/// Somebody who has had a section before his eyes for some seconds has seen what is new in it.
+fn look_at_new(ui: &Ui, state: &TabState, marks: &Marks, kind: Kind) {
+    const LOOKED_AT_S: f64 = 3.0;
+    let place = Id::new("section of the benchmarks that is looked at");
+    let now = ui.input(|i| i.time);
+    let covered = state.bench_stage.is_open() || !ui.input(|i| i.focused);
+    let (section, since, last): (Kind, f64, f64) = ui.data(|d| d.get_temp(place)).unwrap_or((kind, now, now));
+    // another section, or the page was left in between
+    let since = if section != kind || now - last > 10.0 || covered || !marks.is_unseen(kind) { now } else { since };
+    ui.data_mut(|d| d.insert_temp(place, (kind, since, now)));
+    if !marks.is_unseen(kind) || covered {
+        return;
+    }
+    if now - since >= LOOKED_AT_S {
+        if let Ok(mut hub) = state.bench_hub.lock() {
+            Arc::make_mut(&mut hub.marks).seen(kind);
+        }
+    } else {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(LOOKED_AT_S - (now - since) + 0.05));
+    }
 }
 
 /// Short estimate text: "18 s", "1 min 20 s", "1 h 05 min".
@@ -616,15 +857,16 @@ fn volume_label(volumes: &[benchmarks::storage::Volume], letter: &str) -> String
 
 // ---- CPU -------------------------------------------------------------------------
 
-fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchmarks::Results, previous: &benchmarks::Results, running: bool, live: &Live) {
+fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchmarks::Results, previous: &benchmarks::Results, marks: &Marks, running: bool, live: &Live) {
+    let ages = Ages::new(ui, cx, marks, Kind::Cpu);
     let mut flow = flow_salted(ui, cx, 1);
     let r = results.cpu.as_ref();
     let p = previous.cpu.as_ref();
     let x = |key: &str| r.and_then(|r| benchmarks::extra(&r.extras, key));
     let px = |key: &str| p.and_then(|p| benchmarks::extra(&p.extras, key));
-    let threads = r.map(|r| r.threads).unwrap_or(cx.info.logical_cpus.max(1));
+    let threads = |test: Test| r.map_or(cx.info.logical_cpus.max(1), |r| r.threads_of(test));
     flow.card(|ui| {
-        section(ui, "π DIGITS IN THE TIME BUDGET", r.map(|r| when_text(r.when, cx)).as_deref());
+        ages.title(ui, "π DIGITS IN THE TIME BUDGET", &[Test::CpuPi], None);
         let text = if running { live.text.clone() } else { r.map(|r| r.hex_prefix.clone()).unwrap_or_default() };
         if !text.is_empty() || running {
             digits_ticker(ui, &text, running);
@@ -634,18 +876,18 @@ fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
             Some(r) => {
                 let scaling = if r.single_terms_per_s > 0.0 { r.multi_terms_per_s / r.single_terms_per_s } else { 0.0 };
                 headline_row(ui, &[
-                    (group_thousands(r.multi_digits), format!("hex digits · {} threads · {:.0} s", r.threads, r.seconds), CYAN),
+                    (group_thousands(r.multi_digits), format!("hex digits · {} threads · {:.0} s", r.threads_of(Test::CpuPi), r.seconds), CYAN),
                     (group_thousands(r.single_digits), format!("hex digits · 1 thread · {:.0} s", r.seconds), BLUE),
                     (format!("{:.1} M/s", r.multi_terms_per_s / 1e6), "series terms · all threads".to_owned(), CYAN),
-                    (format!("×{scaling:.1}"), "multi-thread scaling".to_owned(), if scaling > r.threads as f64 * 0.6 { GREEN } else { AMBER }),
-                ]);
+                    (format!("×{scaling:.1}"), "multi-thread scaling".to_owned(), if scaling > r.threads_of(Test::CpuPi) as f64 * 0.6 { GREEN } else { AMBER }),
+                ], &[ages.sign(Test::CpuPi)]);
                 ui.add_space(6.0);
                 let max = (r.multi_digits.max(r.single_digits) as f64).max(1.0);
-                result_bar(ui, "pi_single", "single thread", r.single_digits as f64, max, &format!("{} digits", group_thousands(r.single_digits)), BLUE, p.map(|p| p.single_digits as f64));
-                result_bar(ui, "pi_multi", &format!("{} threads", r.threads), r.multi_digits as f64, max, &format!("{} digits", group_thousands(r.multi_digits)), CYAN, p.map(|p| p.multi_digits as f64));
+                result_bar(ui, "pi_single", "single thread", r.single_digits as f64, max, &format!("{} digits", group_thousands(r.single_digits)), BLUE, p.map(|p| p.single_digits as f64), ages.of(Test::CpuPi));
+                result_bar(ui, "pi_multi", &format!("{} threads", r.threads_of(Test::CpuPi)), r.multi_digits as f64, max, &format!("{} digits", group_thousands(r.multi_digits)), CYAN, p.map(|p| p.multi_digits as f64), ages.of(Test::CpuPi));
                 let rate_max = r.multi_terms_per_s.max(r.single_terms_per_s).max(1.0);
-                result_bar(ui, "rate_single", "series terms · 1 thread", r.single_terms_per_s, rate_max, &format!("{:.1} M/s", r.single_terms_per_s / 1e6), BLUE, p.map(|p| p.single_terms_per_s));
-                result_bar(ui, "rate_multi", "series terms · all", r.multi_terms_per_s, rate_max, &format!("{:.1} M/s", r.multi_terms_per_s / 1e6), CYAN, p.map(|p| p.multi_terms_per_s));
+                result_bar(ui, "rate_single", "series terms · 1 thread", r.single_terms_per_s, rate_max, &format!("{:.1} M/s", r.single_terms_per_s / 1e6), BLUE, p.map(|p| p.single_terms_per_s), ages.of(Test::CpuPi));
+                result_bar(ui, "rate_multi", "series terms · all", r.multi_terms_per_s, rate_max, &format!("{:.1} M/s", r.multi_terms_per_s / 1e6), CYAN, p.map(|p| p.multi_terms_per_s), ages.of(Test::CpuPi));
                 let verified = if r.verified { "digits verified against the known expansion" } else { "digits not verified" };
                 let decimal = format!("≈ {} decimal digits (multi)", group_thousands((r.multi_digits as f64 * 1.2041) as u64));
                 tag_row(ui, &[(verified, if r.verified { GREEN } else { RED }), (decimal.as_str(), DIM()), ("BBP digit extraction", DIM())]);
@@ -659,17 +901,17 @@ fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
         }
     });
     flow.card(|ui| {
-        section(ui, "FP32 FMA THROUGHPUT", Some("8-wide AVX2 FMA loop, measured"));
+        ages.title(ui, "FP32 FMA THROUGHPUT", &[Test::CpuFma], Some("8-wide AVX2 FMA loop, measured"));
         match r {
             Some(r) => {
                 headline_row(ui, &[
-                    (format!("{:.2} TFLOPS", r.multi_gflops / 1000.0), format!("FP32 · all {} threads", r.threads), CYAN),
+                    (format!("{:.2} TFLOPS", r.multi_gflops / 1000.0), format!("FP32 · all {} threads", r.threads_of(Test::CpuFma)), CYAN),
                     (format!("{:.0} GFLOPS", r.single_gflops), "FP32 · one core".to_owned(), BLUE),
-                ]);
+                ], &[ages.sign(Test::CpuFma)]);
                 ui.add_space(6.0);
                 let max = r.multi_gflops.max(r.single_gflops).max(1.0);
-                result_bar(ui, "fl_single", "one core", r.single_gflops, max, &format!("{:.0} GFLOPS", r.single_gflops), BLUE, p.map(|p| p.single_gflops));
-                result_bar(ui, "fl_multi", "all cores", r.multi_gflops, max, &format!("{:.0} GFLOPS", r.multi_gflops), CYAN, p.map(|p| p.multi_gflops));
+                result_bar(ui, "fl_single", "one core", r.single_gflops, max, &format!("{:.0} GFLOPS", r.single_gflops), BLUE, p.map(|p| p.single_gflops), ages.of(Test::CpuFma));
+                result_bar(ui, "fl_multi", "all cores", r.multi_gflops, max, &format!("{:.0} GFLOPS", r.multi_gflops), CYAN, p.map(|p| p.multi_gflops), ages.of(Test::CpuFma));
             }
             None => {
                 ui.label(RichText::new("Runs with the π test.").size(10.5).color(DIM()));
@@ -677,30 +919,30 @@ fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
         }
     });
     // ---- what the CPU draws ----
-    let groups: Vec<(String, Vec<(String, String)>)> = r.map(|r| vec![("software renderers".to_owned(), r.previews.clone())]).unwrap_or_default();
-    flow.card(|ui| scene_card_for(ui, state, live, running, Kind::Cpu, "WHAT THE CPU IS DRAWING", &groups));
+    let previews = r.map(|r| r.previews.as_slice()).unwrap_or_default();
+    flow.card(|ui| scene_card_for(ui, state, live, running, Kind::Cpu, "WHAT THE CPU IS DRAWING", previews, &ages));
     // ---- rendering · 3D ----
     flow.card(|ui| {
-        section(ui, "RAY TRACING AND 3D", Some("by the processor alone, all threads"));
+        ages.title(ui, "RAY TRACING AND 3D", &[Test::CpuRender, Test::CpuRaster], Some("by the processor alone, all threads"));
         match (x("render_mrays"), x("raster_mtris")) {
             (Some(mrays), Some(mtris)) => {
                 headline_row(ui, &[
                     (format!("{mrays:.0} M rays/s"), format!("flower of mirrors, {:.0} fps", x("render_fps").unwrap_or(0.0)), PURPLE),
                     (format!("{mtris:.1} M tri/s"), format!("island, {:.0} fps", x("raster_fps").unwrap_or(0.0)), BLUE),
-                ]);
+                ], &[ages.sign(Test::CpuRender), ages.sign(Test::CpuRaster)]);
                 ui.add_space(6.0);
                 let m1 = mrays.max(px("render_mrays").unwrap_or(0.0)).max(1.0);
-                result_bar(ui, "cpu_rt", "ray tracing", mrays, m1, &format!("{mrays:.1} M rays/s"), PURPLE, px("render_mrays"));
+                result_bar(ui, "cpu_rt", "ray tracing", mrays, m1, &format!("{mrays:.1} M rays/s"), PURPLE, px("render_mrays"), ages.of(Test::CpuRender));
                 let m2 = mtris.max(px("raster_mtris").unwrap_or(0.0)).max(1.0);
-                result_bar(ui, "cpu_rs", "triangles", mtris, m2, &format!("{mtris:.1} M tri/s"), BLUE, px("raster_mtris"));
-                tag_row(ui, &[("shadows", DIM()), ("reflections", DIM()), ("smooth edges", DIM()), (&format!("{threads} threads"), DIM())]);
+                result_bar(ui, "cpu_rs", "triangles", mtris, m2, &format!("{mtris:.1} M tri/s"), BLUE, px("raster_mtris"), ages.of(Test::CpuRaster));
+                tag_row(ui, &[("shadows", DIM()), ("reflections", DIM()), ("smooth edges", DIM()), (&format!("{} threads", threads(Test::CpuRender)), DIM())]);
             }
             _ => idle_card(ui, Kind::Cpu, "", "A flower of 1,200 mirrors by ray tracing, and an island of 41,000 triangles drawn the way games do it. No graphics card is involved: this is what the processor manages by itself."),
         }
     });
     // ---- AI ----
     flow.card(|ui| {
-        section(ui, "AI WORKLOAD", Some("FP32 · SGEMM · convolution · MLP inference"));
+        ages.title(ui, "AI WORKLOAD", &[Test::CpuAi], Some("FP32 · SGEMM · convolution · MLP inference"));
         match (x("ai_gemm_gflops"), x("ai_conv_gflops"), x("ai_inferences")) {
             (Some(gemm), Some(conv), Some(inf)) => {
                 let peak = r.map(|r| r.multi_gflops).unwrap_or(0.0);
@@ -708,13 +950,13 @@ fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
                     (format!("{gemm:.0} GFLOPS"), "matrix multiply 512³".to_owned(), NV_GREEN),
                     (format!("{conv:.0} GFLOPS"), "3×3 convolution 32-32 ch".to_owned(), GREEN),
                     (format!("{}/s", group_thousands(inf as u64)), "MLP inferences 784-256-10".to_owned(), CYAN),
-                ]);
+                ], &[ages.sign(Test::CpuAi)]);
                 ui.add_space(6.0);
                 let max = gemm.max(conv).max(peak).max(1.0);
-                result_bar(ui, "cpu_gemm", "SGEMM", gemm, max, &format!("{gemm:.0} GFLOPS"), NV_GREEN, px("ai_gemm_gflops"));
-                result_bar(ui, "cpu_conv", "convolution", conv, max, &format!("{conv:.0} GFLOPS"), GREEN, px("ai_conv_gflops"));
+                result_bar(ui, "cpu_gemm", "SGEMM", gemm, max, &format!("{gemm:.0} GFLOPS"), NV_GREEN, px("ai_gemm_gflops"), ages.of(Test::CpuAi));
+                result_bar(ui, "cpu_conv", "convolution", conv, max, &format!("{conv:.0} GFLOPS"), GREEN, px("ai_conv_gflops"), ages.of(Test::CpuAi));
                 if peak > 0.0 {
-                    result_bar(ui, "cpu_aipeak", "FMA peak · all cores", peak, max, &format!("{peak:.0} GFLOPS"), DIM(), None);
+                    result_bar(ui, "cpu_aipeak", "FMA peak · all cores", peak, max, &format!("{peak:.0} GFLOPS"), DIM(), None, None);
                     ui.label(RichText::new(format!("the matrix multiply reaches {:.0} % of the FMA peak — the rest is memory traffic, the usual gap between a kernel and the peak", 100.0 * gemm / peak)).size(10.0).color(MUTED()));
                 }
             }
@@ -723,20 +965,20 @@ fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
     });
     // ---- mathematics · parallel compute ----
     flow.card(|ui| {
-        section(ui, "MATHEMATICS · PARALLEL COMPUTE", Some("prime sieve · sorting · scaling"));
+        ages.title(ui, "MATHEMATICS · PARALLEL COMPUTE", &[Test::CpuPrimes, Test::CpuSort], Some("prime sieve · sorting · scaling"));
         match (x("primes_mnums"), x("sort_single"), x("sort_multi")) {
             (Some(mnums), Some(s1), Some(sn)) => {
                 let scaling = sn / s1.max(1e-9);
                 let pi_scaling = r.map(|r| if r.single_terms_per_s > 0.0 { r.multi_terms_per_s / r.single_terms_per_s } else { 0.0 }).unwrap_or(0.0);
                 headline_row(ui, &[
                     (format!("{mnums:.0} M/s"), "integers sieved · 1 thread".to_owned(), AMBER),
-                    (format!("{sn:.0} M keys/s"), format!("parallel sort · {threads} threads"), CYAN),
+                    (format!("{sn:.0} M keys/s"), format!("parallel sort · {} threads", threads(Test::CpuSort)), CYAN),
                     (format!("×{scaling:.1}"), "sort scaling vs 1 thread".to_owned(), if scaling > 2.0 { GREEN } else { AMBER }),
-                ]);
+                ], &[ages.sign(Test::CpuPrimes), ages.sign(Test::CpuSort)]);
                 ui.add_space(6.0);
                 let max = sn.max(s1).max(1.0);
-                result_bar(ui, "cpu_sort1", "sort 16 M keys · one thread", s1, max, &format!("{s1:.0} M keys/s"), BLUE, px("sort_single"));
-                result_bar(ui, "cpu_sortn", "sort 16 M keys · all threads", sn, max, &format!("{sn:.0} M keys/s"), CYAN, px("sort_multi"));
+                result_bar(ui, "cpu_sort1", "sort 16 M keys · one thread", s1, max, &format!("{s1:.0} M keys/s"), BLUE, px("sort_single"), ages.of(Test::CpuSort));
+                result_bar(ui, "cpu_sortn", "sort 16 M keys · all threads", sn, max, &format!("{sn:.0} M keys/s"), CYAN, px("sort_multi"), ages.of(Test::CpuSort));
                 let primes_ok = x("primes_ok").map(|v| v > 0.5).unwrap_or(false);
                 let count = x("primes_count").map(|v| group_thousands(v as u64)).unwrap_or_default();
                 tag_row(ui, &[
@@ -750,20 +992,20 @@ fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
     });
     // ---- video · audio ----
     flow.card(|ui| {
-        section(ui, "VIDEO · AUDIO ENCODING (SOFTWARE)", Some("transform stages · not a hardware encoder"));
+        ages.title(ui, "VIDEO · AUDIO ENCODING (SOFTWARE)", &[Test::CpuVideo, Test::CpuAudio], Some("transform stages · not a hardware encoder"));
         match (x("video_fps"), x("audio_single_x"), x("audio_multi_x")) {
             (Some(vfps), Some(a1), Some(an)) => {
                 headline_row(ui, &[
                     (format!("{vfps:.0} fps"), format!("1080p intra transform · {:.0} Mpix/s", x("video_mpix").unwrap_or(0.0)), ORANGE),
                     (format!("×{an:.0}"), "audio coder · realtime · all threads".to_owned(), PINK),
                     (format!("×{a1:.0}"), "audio coder · realtime · 1 thread".to_owned(), PURPLE),
-                ]);
+                ], &[ages.sign(Test::CpuVideo), ages.sign(Test::CpuAudio)]);
                 ui.add_space(6.0);
                 let vmax = vfps.max(px("video_fps").unwrap_or(0.0)).max(1.0);
-                result_bar(ui, "cpu_video", "video · RGB-YUV 4:2:0 · 8×8 DCT · quantisation", vfps, vmax, &format!("{vfps:.0} frames/s"), ORANGE, px("video_fps"));
+                result_bar(ui, "cpu_video", "video · RGB-YUV 4:2:0 · 8×8 DCT · quantisation", vfps, vmax, &format!("{vfps:.0} frames/s"), ORANGE, px("video_fps"), ages.of(Test::CpuVideo));
                 let amax = an.max(a1).max(1.0);
-                result_bar(ui, "cpu_audio1", "audio · 2048-FFT band coder · 1 thread", a1, amax, &format!("×{a1:.0} realtime"), PURPLE, px("audio_single_x"));
-                result_bar(ui, "cpu_audion", "audio · all threads", an, amax, &format!("×{an:.0} realtime"), PINK, px("audio_multi_x"));
+                result_bar(ui, "cpu_audio1", "audio · 2048-FFT band coder · 1 thread", a1, amax, &format!("×{a1:.0} realtime"), PURPLE, px("audio_single_x"), ages.of(Test::CpuAudio));
+                result_bar(ui, "cpu_audion", "audio · all threads", an, amax, &format!("×{an:.0} realtime"), PINK, px("audio_multi_x"), ages.of(Test::CpuAudio));
                 ui.label(RichText::new("These are the compute-heavy stages of an encoder (colour conversion, DCT, quantisation / windowed FFT and bit allocation) written here in Rust — comparable between machines, not the speed of a specific codec.").size(10.0).color(DIM()));
             }
             _ => idle_card(ui, Kind::Cpu, "", "The transform stages of a video encoder on 1920×1080 frames and of a transform audio coder on 48 kHz stereo, written in plain Rust: how fast this CPU would encode in software."),
@@ -775,13 +1017,14 @@ fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
 
 // ---- memory ----------------------------------------------------------------------
 
-fn ram_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results) {
+fn ram_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results, marks: &Marks) {
+    let ages = Ages::new(ui, cx, marks, Kind::Ram);
     let mut flow = flow_salted(ui, cx, 2);
     let r = results.ram.as_ref();
     let p = previous.ram.as_ref();
     let theoretical = memory_theoretical_gbs(cx);
     flow.card(|ui| {
-        section(ui, "BANDWIDTH", r.map(|r| when_text(r.when, cx)).as_deref());
+        ages.title(ui, "BANDWIDTH", &[Test::RamBandwidth], None);
         match r {
             Some(r) => {
                 let dram = r.latency.last().map(|(_, v)| *v).unwrap_or(0.0);
@@ -790,16 +1033,16 @@ fn ram_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
                     (format!("{:.1} GB/s", r.write_gbs), "write · all threads".to_owned(), PINK),
                     (format!("{:.1} GB/s", r.copy_gbs), "copy · all threads".to_owned(), BLUE),
                     (if dram > 0.0 { format!("{dram:.0} ns") } else { dash() }, "DRAM latency".to_owned(), TEAL),
-                ]);
+                ], &[ages.sign(Test::RamBandwidth), ages.sign(Test::RamBandwidth), ages.sign(Test::RamBandwidth), ages.sign(Test::RamLatency)]);
                 ui.add_space(6.0);
                 let max = [r.read_gbs, r.write_gbs, r.copy_gbs, r.single_read_gbs, r.single_write_gbs, theoretical].iter().cloned().fold(1.0, f64::max);
-                result_bar(ui, "ram_read", &format!("read · {} threads", r.threads), r.read_gbs, max, &format!("{:.1} GB/s", r.read_gbs), PURPLE, p.map(|p| p.read_gbs));
-                result_bar(ui, "ram_write", "write · all", r.write_gbs, max, &format!("{:.1} GB/s", r.write_gbs), PINK, p.map(|p| p.write_gbs));
-                result_bar(ui, "ram_copy", "copy · all", r.copy_gbs, max, &format!("{:.1} GB/s", r.copy_gbs), BLUE, p.map(|p| p.copy_gbs));
-                result_bar(ui, "ram_sread", "read · one thread", r.single_read_gbs, max, &format!("{:.1} GB/s", r.single_read_gbs), PURPLE.gamma_multiply(0.6), p.map(|p| p.single_read_gbs));
-                result_bar(ui, "ram_swrite", "write · one thread", r.single_write_gbs, max, &format!("{:.1} GB/s", r.single_write_gbs), PINK.gamma_multiply(0.6), p.map(|p| p.single_write_gbs));
+                result_bar(ui, "ram_read", &format!("read · {} threads", r.threads), r.read_gbs, max, &format!("{:.1} GB/s", r.read_gbs), PURPLE, p.map(|p| p.read_gbs), ages.of(Test::RamBandwidth));
+                result_bar(ui, "ram_write", "write · all", r.write_gbs, max, &format!("{:.1} GB/s", r.write_gbs), PINK, p.map(|p| p.write_gbs), ages.of(Test::RamBandwidth));
+                result_bar(ui, "ram_copy", "copy · all", r.copy_gbs, max, &format!("{:.1} GB/s", r.copy_gbs), BLUE, p.map(|p| p.copy_gbs), ages.of(Test::RamBandwidth));
+                result_bar(ui, "ram_sread", "read · one thread", r.single_read_gbs, max, &format!("{:.1} GB/s", r.single_read_gbs), PURPLE.gamma_multiply(0.6), p.map(|p| p.single_read_gbs), ages.of(Test::RamBandwidth));
+                result_bar(ui, "ram_swrite", "write · one thread", r.single_write_gbs, max, &format!("{:.1} GB/s", r.single_write_gbs), PINK.gamma_multiply(0.6), p.map(|p| p.single_write_gbs), ages.of(Test::RamBandwidth));
                 if theoretical > 0.0 {
-                    result_bar(ui, "ram_theory", "bus ceiling (MT/s × 8 B × channels)", theoretical, max, &format!("{theoretical:.1} GB/s"), DIM(), None);
+                    result_bar(ui, "ram_theory", "bus ceiling (MT/s × 8 B × channels)", theoretical, max, &format!("{theoretical:.1} GB/s"), DIM(), None, None);
                     ui.label(RichText::new(format!("read reaches {:.0} % of the bus ceiling", 100.0 * r.read_gbs / theoretical)).size(10.5).color(MUTED()));
                 }
             }
@@ -809,14 +1052,14 @@ fn ram_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
         }
     });
     flow.card(|ui| {
-        section(ui, "LATENCY LADDER", Some("one dependent load after another"));
+        ages.title(ui, "LATENCY LADDER", &[Test::RamLatency], Some("one dependent load after another"));
         match r {
             Some(r) if !r.latency.is_empty() => {
                 let max = r.latency.iter().map(|(_, v)| *v).fold(1.0, f64::max);
                 for (i, (label, ns)) in r.latency.iter().enumerate() {
                     let color = [GREEN, TEAL, CYAN, BLUE, PURPLE][i.min(4)];
                     let prev = p.and_then(|p| p.latency.iter().find(|(k, _)| k == label).map(|(_, v)| *v));
-                    result_bar(ui, &format!("lat{i}"), label, *ns, max, &format!("{ns:.1} ns"), color, prev);
+                    result_bar(ui, &format!("lat{i}"), label, *ns, max, &format!("{ns:.1} ns"), color, prev, ages.of(Test::RamLatency));
                 }
                 ui.label(RichText::new("Working sets that fit a cache show that cache's latency; the 512 MiB chase is DRAM + TLB walks, what pointer-heavy code feels.").size(9.5).color(DIM()));
             }
@@ -838,7 +1081,8 @@ fn memory_theoretical_gbs(cx: &TabCtx) -> f64 {
 
 // ---- storage ---------------------------------------------------------------------
 
-fn storage_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results, volumes: &[benchmarks::storage::Volume]) {
+fn storage_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results, marks: &Marks, volumes: &[benchmarks::storage::Volume]) {
+    let all = Ages::new(ui, cx, marks, Kind::Storage);
     let mut flow = flow_salted(ui, cx, 3);
     if results.storage.is_empty() {
         flow.card(|ui| {
@@ -847,8 +1091,9 @@ fn storage_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, prev
     }
     for r in &results.storage {
         let p = previous.storage.iter().find(|x| x.volume == r.volume);
+        let ages = all.on(&r.volume);
         flow.card(|ui| {
-            section(ui, &format!("VOLUME {}", r.volume), Some(&when_text(r.when, cx)));
+            ages.title(ui, &format!("VOLUME {}", r.volume), &Kind::Storage.tests(), None);
             if !r.error.is_empty() {
                 ui.label(RichText::new(&r.error).size(10.5).color(RED));
             }
@@ -857,14 +1102,14 @@ fn storage_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, prev
                 (format!("{:.0} MB/s", r.seq_write_mbs), "sequential write".to_owned(), AMBER),
                 (format!("{:.0} IOPS", r.rand_read_iops), format!("4K random read · {:.0} µs", r.rand_read_us), GREEN),
                 (format!("{:.0} IOPS", r.rand_write_iops), format!("4K random write · {:.0} µs", r.rand_write_us), TEAL),
-            ]);
+            ], &[ages.sign(Test::StorageSeq), ages.sign(Test::StorageSeq), ages.sign(Test::StorageRandom)]);
             ui.add_space(6.0);
             let max = r.seq_read_mbs.max(r.seq_write_mbs).max(1.0);
-            result_bar(ui, &format!("sw{}", r.volume), "sequential write · 1 MiB", r.seq_write_mbs, max, &format!("{:.0} MB/s", r.seq_write_mbs), AMBER, p.map(|p| p.seq_write_mbs));
-            result_bar(ui, &format!("sr{}", r.volume), "sequential read · 1 MiB", r.seq_read_mbs, max, &format!("{:.0} MB/s", r.seq_read_mbs), ORANGE, p.map(|p| p.seq_read_mbs));
+            result_bar(ui, &format!("sw{}", r.volume), "sequential write · 1 MiB", r.seq_write_mbs, max, &format!("{:.0} MB/s", r.seq_write_mbs), AMBER, p.map(|p| p.seq_write_mbs), ages.of(Test::StorageSeq));
+            result_bar(ui, &format!("sr{}", r.volume), "sequential read · 1 MiB", r.seq_read_mbs, max, &format!("{:.0} MB/s", r.seq_read_mbs), ORANGE, p.map(|p| p.seq_read_mbs), ages.of(Test::StorageSeq));
             let imax = r.rand_read_iops.max(r.rand_write_iops).max(1.0);
-            result_bar(ui, &format!("rr{}", r.volume), "random 4K read · QD1", r.rand_read_iops, imax, &format!("{:.0} IOPS · {:.0} µs", r.rand_read_iops, r.rand_read_us), GREEN, p.map(|p| p.rand_read_iops));
-            result_bar(ui, &format!("rw{}", r.volume), "random 4K write · QD1", r.rand_write_iops, imax, &format!("{:.0} IOPS · {:.0} µs", r.rand_write_iops, r.rand_write_us), TEAL, p.map(|p| p.rand_write_iops));
+            result_bar(ui, &format!("rr{}", r.volume), "random 4K read · QD1", r.rand_read_iops, imax, &format!("{:.0} IOPS · {:.0} µs", r.rand_read_iops, r.rand_read_us), GREEN, p.map(|p| p.rand_read_iops), ages.of(Test::StorageRandom));
+            result_bar(ui, &format!("rw{}", r.volume), "random 4K write · QD1", r.rand_write_iops, imax, &format!("{:.0} IOPS · {:.0} µs", r.rand_write_iops, r.rand_write_us), TEAL, p.map(|p| p.rand_write_iops), ages.of(Test::StorageRandom));
             if let Some(v) = volumes.iter().find(|v| v.letter == r.volume) {
                 if let Some(idx) = v.disk_index {
                     if let Some(d) = cx.info.specs.disk(idx) {
@@ -915,16 +1160,18 @@ pub(crate) fn live_texture(ctx: &egui::Context, state: &mut TabState, live: &Liv
     state.bench_textures.get("live").cloned()
 }
 
-fn scene_card(ui: &mut Ui, state: &mut TabState, live: &Live, running: bool, results: &benchmarks::Results) {
+fn scene_card(ui: &mut Ui, state: &mut TabState, live: &Live, running: bool, results: &benchmarks::Results, all: &Ages) {
     // all cards draw the same: the pictures of one are enough
-    let groups: Vec<(String, Vec<(String, String)>)> = results.gpu.iter().filter(|r| !r.previews.is_empty()).take(1).map(|r| (r.name.clone(), r.previews.clone())).collect();
-    scene_card_for(ui, state, live, running, Kind::Gpu, "WHAT THE GPU IS DRAWING", &groups);
+    let first = results.gpu.iter().find(|r| !r.previews.is_empty());
+    let (on, previews) = first.map(|r| (r.name.as_str(), r.previews.as_slice())).unwrap_or_default();
+    scene_card_for(ui, state, live, running, Kind::Gpu, "WHAT THE GPU IS DRAWING", previews, &all.on(on));
 }
 
 /// What a benchmark is drawing: the picture of the moment while it runs, the kept ones afterwards.
 /// A click opens the large view.
-fn scene_card_for(ui: &mut Ui, state: &mut TabState, live: &Live, running: bool, kind: Kind, title: &str, groups: &[(String, Vec<(String, String)>)]) {
-    let note = if running { "as it is being drawn" } else { "from the last run; click one to see it large" };
+#[allow(clippy::too_many_arguments)]
+fn scene_card_for(ui: &mut Ui, state: &mut TabState, live: &Live, running: bool, kind: Kind, title: &str, previews: &[(String, String)], ages: &Ages) {
+    let note = if running { "as it is being drawn" } else { "click one to see it large" };
     crate::widgets::section_icon(ui, crate::icons::Icon::Fps, title, Some(note));
     let width = ui.available_width();
     if running {
@@ -944,54 +1191,54 @@ fn scene_card_for(ui: &mut Ui, state: &mut TabState, live: &Live, running: bool,
         }
         return;
     }
-    let mut any = false;
-    for (name, previews) in groups {
-        if previews.is_empty() {
-            continue;
-        }
-        any = true;
-        if groups.len() > 1 {
-            ui.label(RichText::new(name).size(11.0).strong());
-        }
-        let gap = 8.0;
-        let columns = ((width + gap) / (150.0 + gap)).floor().clamp(1.0, previews.len() as f32);
-        let thumb_w = ((width - gap * (columns - 1.0)) / columns).min(420.0);
-        for row in previews.chunks(columns as usize) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for (file, path) in row {
-                    let title = benchmarks::scene_title(file);
-                    let (rect, response) = ui.allocate_exact_size(vec2(thumb_w, thumb_w * 9.0 / 16.0 + 18.0), Sense::click());
-                    let response = named(response, title);
-                    let picture = Rect::from_min_size(rect.min, vec2(thumb_w, thumb_w * 9.0 / 16.0));
-                    match preview_texture(ui, state, path, path) {
-                        Some(texture) => {
-                            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                            ui.painter().add(egui::epaint::RectShape::filled(picture, 6.0, Color32::WHITE).with_texture(texture.id(), whole));
-                        }
-                        None => {
-                            ui.painter().rect_filled(picture, 6.0, TRACK());
-                        }
+    if previews.is_empty() {
+        ui.label(RichText::new("The scenes appear here while the test runs, and stay as pictures afterwards.").size(10.5).color(DIM()));
+        return;
+    }
+    let gap = 8.0;
+    let columns = ((width + gap) / (150.0 + gap)).floor().clamp(1.0, previews.len() as f32);
+    let thumb_w = ((width - gap * (columns - 1.0)) / columns).min(420.0);
+    for row in previews.chunks(columns as usize) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (file, path) in row {
+                let title = benchmarks::scene_title(file);
+                let (rect, response) = ui.allocate_exact_size(vec2(thumb_w, thumb_w * 9.0 / 16.0 + 18.0), Sense::click());
+                let response = named(response, title);
+                let picture = Rect::from_min_size(rect.min, vec2(thumb_w, thumb_w * 9.0 / 16.0));
+                match preview_texture(ui, state, path, path) {
+                    Some(texture) => {
+                        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                        ui.painter().add(egui::epaint::RectShape::filled(picture, 6.0, Color32::WHITE).with_texture(texture.id(), whole));
                     }
-                    let edge = if response.hovered() { section_color(kind) } else { CARD_BORDER() };
-                    ui.painter().rect_stroke(picture, 6.0, Stroke::new(1.0_f32, edge), egui::StrokeKind::Inside);
-                    let (words, font) = fit_text(ui.painter(), title, 10.5, 9.0, thumb_w, MUTED());
-                    ui.painter().text(pos2(rect.left() + 1.0, rect.bottom() - 7.0), Align2::LEFT_CENTER, words, font, MUTED());
-                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        state.bench_stage.look_at(ui.ctx(), kind, path);
+                    None => {
+                        ui.painter().rect_filled(picture, 6.0, TRACK());
                     }
                 }
-            });
-        }
-    }
-    if !any {
-        ui.label(RichText::new("The scenes appear here while the test runs, and stay as pictures afterwards.").size(10.5).color(DIM()));
+                let edge = if response.hovered() { section_color(kind) } else { CARD_BORDER() };
+                ui.painter().rect_stroke(picture, 6.0, Stroke::new(1.0_f32, edge), egui::StrokeKind::Inside);
+                let sign = Test::of_scene(file).and_then(|test| ages.sign(test));
+                if let Some(sign @ Sign::New(_)) = &sign {
+                    sign.draw(ui.painter(), picture.min + vec2(6.0, 13.0));
+                }
+                let (words, font) = fit_text(ui.painter(), title, 10.5, 9.0, thumb_w - 44.0, MUTED());
+                let end = ui.painter().text(pos2(rect.left() + 1.0, rect.bottom() - 7.0), Align2::LEFT_CENTER, words, font, MUTED()).right();
+                if let Some(sign @ Sign::Old(_)) = &sign {
+                    sign.draw(ui.painter(), pos2(end + 6.0, rect.bottom() - 7.0));
+                }
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    state.bench_stage.look_at(ui.ctx(), kind, path);
+                }
+            }
+        });
     }
 }
 
-fn gpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchmarks::Results, previous: &benchmarks::Results, adapters: &[String], live: &Live, running: bool) {
+#[allow(clippy::too_many_arguments)]
+fn gpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchmarks::Results, previous: &benchmarks::Results, marks: &Marks, adapters: &[String], live: &Live, running: bool) {
+    let all = Ages::new(ui, cx, marks, Kind::Gpu);
     let mut flow = flow_salted(ui, cx, 4);
-    flow.card(|ui| scene_card(ui, state, live, running, results));
+    flow.card(|ui| scene_card(ui, state, live, running, results, &all));
     if results.gpu.is_empty() {
         flow.card(|ui| {
             idle_card(ui, Kind::Gpu, "ADAPTERS", "A flight through a city at dusk, built like a game. A studio by ray tracing. A mountain lake. City lights for the fill rate. Two galaxies of 16,384 stars that fall into each other. Then the numbers for AI and memory: matrix multiplication, convolution, copying. Every graphics card of the PC takes its turn; only its own working time is counted.");
@@ -1002,9 +1249,10 @@ fn gpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
     }
     for r in &results.gpu {
         let p = previous.gpu.iter().find(|x| x.name == r.name);
+        let ages = all.on(&r.name);
         let live = cx.snap.gpus.iter().find(|g| g.name == r.name);
         flow.card(|ui| {
-            section(ui, &r.name.to_uppercase(), Some(&when_text(r.when, cx)));
+            ages.title(ui, &r.name.to_uppercase(), &[Test::GpuPeak, Test::GpuAi, Test::GpuGame, Test::GpuTrace, Test::GpuRender, Test::GpuVram, Test::GpuFill], None);
             if !r.error.is_empty() {
                 ui.label(RichText::new(&r.error).size(10.5).color(RED));
             }
@@ -1017,53 +1265,54 @@ fn gpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
                 (format!("{:.0} fps", r.game_fps), "city, like a game".to_owned(), BLUE),
                 (format!("{:.0} M paths/s", benchmarks::extra(&r.extras, "trace_mpaths").unwrap_or(0.0)), "studio, ray tracing".to_owned(), PURPLE),
                 (format!("{:.0} GB/s", r.vram_gbs), "VRAM copy".to_owned(), AMBER),
-            ]);
+            ], &[ages.sign(Test::GpuAi), ages.sign(Test::GpuGame), ages.sign(Test::GpuTrace), ages.sign(Test::GpuVram)]);
             ui.add_space(6.0);
             let max = r.fp32_tflops.max(r.fp16_tflops).max(peak).max(r.fma_tflops).max(0.1);
-            result_bar(ui, &format!("gfma{}", r.name), "FP32 FMA peak · shader cores", r.fma_tflops, max, &format!("{:.2} TFLOPS", r.fma_tflops), TEAL, p.map(|p| p.fma_tflops));
-            result_bar(ui, &format!("g32{}", r.name), "AI · FP32 matrix multiply", r.fp32_tflops, max, &format!("{:.2} TFLOPS", r.fp32_tflops), NV_GREEN, p.map(|p| p.fp32_tflops));
+            result_bar(ui, &format!("gfma{}", r.name), "FP32 FMA peak · shader cores", r.fma_tflops, max, &format!("{:.2} TFLOPS", r.fma_tflops), TEAL, p.map(|p| p.fma_tflops), ages.of(Test::GpuPeak));
+            result_bar(ui, &format!("g32{}", r.name), "AI · FP32 matrix multiply", r.fp32_tflops, max, &format!("{:.2} TFLOPS", r.fp32_tflops), NV_GREEN, p.map(|p| p.fp32_tflops), ages.of(Test::GpuAi));
             if r.fp16_tflops > 0.0 {
-                result_bar(ui, &format!("g16{}", r.name), "AI · FP16 matrix multiply", r.fp16_tflops, max, &format!("{:.2} TFLOPS", r.fp16_tflops), GREEN, p.map(|p| p.fp16_tflops));
+                result_bar(ui, &format!("g16{}", r.name), "AI · FP16 matrix multiply", r.fp16_tflops, max, &format!("{:.2} TFLOPS", r.fp16_tflops), GREEN, p.map(|p| p.fp16_tflops), ages.of(Test::GpuAi));
             }
             if peak > 0.0 {
-                result_bar(ui, &format!("gpk{}", r.name), "FP32 peak at boost clock", peak, max, &format!("{peak:.2} TFLOPS"), DIM(), None);
+                result_bar(ui, &format!("gpk{}", r.name), "FP32 peak at boost clock", peak, max, &format!("{peak:.2} TFLOPS"), DIM(), None, None);
             }
             ui.add_space(4.0);
             let traced = |r: &benchmarks::GpuResult| benchmarks::extra(&r.extras, "trace_fps").unwrap_or(0.0);
             let fmax = r.game_fps.max(r.render_fps).max(traced(r)).max(1.0);
-            result_bar(ui, &format!("gg{}", r.name), "city, 1920×1080", r.game_fps, fmax, &format!("{:.0} fps, {:.0} M tri/s", r.game_fps, r.game_mtris_s), BLUE, p.map(|p| p.game_fps));
-            result_bar(ui, &format!("gt{}", r.name), "studio, ray tracing, 1280×720", traced(r), fmax, &format!("{:.0} fps", traced(r)), PURPLE, p.map(traced));
-            result_bar(ui, &format!("gr{}", r.name), "mountain lake, 1280×720", r.render_fps, fmax, &format!("{:.0} fps", r.render_fps), CYAN, p.map(|p| p.render_fps));
+            result_bar(ui, &format!("gg{}", r.name), "city, 1920×1080", r.game_fps, fmax, &format!("{:.0} fps, {:.0} M tri/s", r.game_fps, r.game_mtris_s), BLUE, p.map(|p| p.game_fps), ages.of(Test::GpuGame));
+            result_bar(ui, &format!("gt{}", r.name), "studio, ray tracing, 1280×720", traced(r), fmax, &format!("{:.0} fps", traced(r)), PURPLE, p.map(traced), ages.of(Test::GpuTrace));
+            result_bar(ui, &format!("gr{}", r.name), "mountain lake, 1280×720", r.render_fps, fmax, &format!("{:.0} fps", r.render_fps), CYAN, p.map(|p| p.render_fps), ages.of(Test::GpuRender));
             ui.add_space(4.0);
             let bmax = r.vram_gbs.max(r.fill_gpix_s * 4.0).max(1.0);
-            result_bar(ui, &format!("gv{}", r.name), "VRAM copy bandwidth", r.vram_gbs, bmax, &format!("{:.0} GB/s", r.vram_gbs), AMBER, p.map(|p| p.vram_gbs));
-            result_bar(ui, &format!("gf{}", r.name), "fill rate · blended", r.fill_gpix_s * 4.0, bmax, &format!("{:.1} Gpix/s", r.fill_gpix_s), ORANGE, p.map(|p| p.fill_gpix_s * 4.0));
+            result_bar(ui, &format!("gv{}", r.name), "VRAM copy bandwidth", r.vram_gbs, bmax, &format!("{:.0} GB/s", r.vram_gbs), AMBER, p.map(|p| p.vram_gbs), ages.of(Test::GpuVram));
+            result_bar(ui, &format!("gf{}", r.name), "fill rate · blended", r.fill_gpix_s * 4.0, bmax, &format!("{:.1} Gpix/s", r.fill_gpix_s), ORANGE, p.map(|p| p.fill_gpix_s * 4.0), ages.of(Test::GpuFill));
         });
         let x = |key: &str| benchmarks::extra(&r.extras, key);
         let px = |key: &str| p.and_then(|p| benchmarks::extra(&p.extras, key));
         if !r.extras.is_empty() {
             flow.card(|ui| {
-                section(ui, &format!("{} · COMPUTE WORKLOADS", crate::tabs::short_gpu_name(&r.name).to_uppercase()), Some("mathematics · parallel compute · AI · video"));
+                let tests = [Test::GpuNbody, Test::GpuConv, Test::GpuFp64, Test::GpuDct, Test::GpuReduce];
+                ages.title(ui, &format!("{} · COMPUTE WORKLOADS", crate::tabs::short_gpu_name(&r.name).to_uppercase()), &tests, Some("mathematics · parallel compute · AI · video"));
                 let fp64 = x("fp64_gflops");
                 headline_row(ui, &[
                     (x("nbody_gflops").map(|v| format!("{v:.0} GFLOPS")).unwrap_or_else(dash), format!("N-body · {:.1} G interactions/s", x("nbody_ginter").unwrap_or(0.0)), NV_GREEN),
                     (x("conv_gflops").map(|v| format!("{v:.0} GFLOPS")).unwrap_or_else(dash), "AI · 3×3 convolution 64-64 ch".to_owned(), GREEN),
                     (fp64.map(|v| format!("{v:.0} GFLOPS")).unwrap_or_else(|| "n/a".to_owned()), if fp64.is_some() { "FP64 peak (mathematics)".to_owned() } else { "FP64 not supported by this driver".to_owned() }, TEAL),
                     (x("dct_fps").map(|v| format!("{} fps", group_thousands(v as u64))).unwrap_or_else(dash), "video · 1080p 8×8 DCT + quantisation".to_owned(), ORANGE),
-                ]);
+                ], &[ages.sign(Test::GpuNbody), ages.sign(Test::GpuConv), ages.sign(Test::GpuFp64), ages.sign(Test::GpuDct)]);
                 ui.add_space(6.0);
                 let fmax = [x("nbody_gflops"), x("conv_gflops"), fp64, Some(r.fma_tflops * 1000.0)].iter().flatten().cloned().fold(1.0, f64::max);
-                result_bar(ui, &format!("gnb{}", r.name), "parallel compute · N-body 16 384 bodies", x("nbody_gflops").unwrap_or(0.0), fmax, &format!("{:.0} GFLOPS", x("nbody_gflops").unwrap_or(0.0)), NV_GREEN, px("nbody_gflops"));
-                result_bar(ui, &format!("gcv{}", r.name), "AI · convolution layer", x("conv_gflops").unwrap_or(0.0), fmax, &format!("{:.0} GFLOPS", x("conv_gflops").unwrap_or(0.0)), GREEN, px("conv_gflops"));
+                result_bar(ui, &format!("gnb{}", r.name), "parallel compute · N-body 16 384 bodies", x("nbody_gflops").unwrap_or(0.0), fmax, &format!("{:.0} GFLOPS", x("nbody_gflops").unwrap_or(0.0)), NV_GREEN, px("nbody_gflops"), ages.of(Test::GpuNbody));
+                result_bar(ui, &format!("gcv{}", r.name), "AI · convolution layer", x("conv_gflops").unwrap_or(0.0), fmax, &format!("{:.0} GFLOPS", x("conv_gflops").unwrap_or(0.0)), GREEN, px("conv_gflops"), ages.of(Test::GpuConv));
                 if let Some(v) = fp64 {
-                    result_bar(ui, &format!("g64{}", r.name), "FP64 dependent chains", v, fmax, &format!("{v:.0} GFLOPS"), TEAL, px("fp64_gflops"));
+                    result_bar(ui, &format!("g64{}", r.name), "FP64 dependent chains", v, fmax, &format!("{v:.0} GFLOPS"), TEAL, px("fp64_gflops"), ages.of(Test::GpuFp64));
                 }
-                result_bar(ui, &format!("gpk2{}", r.name), "FP32 FMA peak (for scale)", r.fma_tflops * 1000.0, fmax, &format!("{:.0} GFLOPS", r.fma_tflops * 1000.0), DIM(), None);
+                result_bar(ui, &format!("gpk2{}", r.name), "FP32 FMA peak (for scale)", r.fma_tflops * 1000.0, fmax, &format!("{:.0} GFLOPS", r.fma_tflops * 1000.0), DIM(), None, None);
                 ui.add_space(4.0);
                 if let Some(gbs) = x("reduce_gbs") {
                     let m = gbs.max(r.vram_gbs).max(1.0);
-                    result_bar(ui, &format!("grd{}", r.name), &format!("parallel reduction · 16 M values · {:.1} G values/s", x("reduce_gelem").unwrap_or(0.0)), gbs, m, &format!("{gbs:.0} GB/s"), CYAN, px("reduce_gbs"));
-                    result_bar(ui, &format!("gvr{}", r.name), "VRAM copy (for scale)", r.vram_gbs, m, &format!("{:.0} GB/s", r.vram_gbs), DIM(), None);
+                    result_bar(ui, &format!("grd{}", r.name), &format!("parallel reduction · 16 M values · {:.1} G values/s", x("reduce_gelem").unwrap_or(0.0)), gbs, m, &format!("{gbs:.0} GB/s"), CYAN, px("reduce_gbs"), ages.of(Test::GpuReduce));
+                    result_bar(ui, &format!("gvr{}", r.name), "VRAM copy (for scale)", r.vram_gbs, m, &format!("{:.0} GB/s", r.vram_gbs), DIM(), None, None);
                 }
                 ui.label(RichText::new("Compute shaders through Direct3D 11, timed with GPU timestamp queries. The video number is the DCT/quantisation stage on the shader cores, not the NVENC/AMF/QuickSync hardware encoder.").size(10.0).color(DIM()));
             });
@@ -1074,12 +1323,13 @@ fn gpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
 
 // ---- networks --------------------------------------------------------------------
 
-fn lan_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results) {
+fn lan_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results, marks: &Marks) {
+    let ages = Ages::new(ui, cx, marks, Kind::Lan);
     let mut flow = flow_salted(ui, cx, 5);
     let r = results.lan.as_ref();
     let p = previous.lan.as_ref();
     flow.card(|ui| {
-        section(ui, "GATEWAY", r.map(|r| when_text(r.when, cx)).as_deref());
+        ages.title(ui, "GATEWAY", &[Test::LanPing], None);
         match r {
             Some(r) => {
                 if !r.error.is_empty() {
@@ -1110,7 +1360,7 @@ fn lan_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
         }
     });
     flow.card(|ui| {
-        section(ui, "TCP · DNS · LOOPBACK", Some("the local hops"));
+        ages.title(ui, "TCP · DNS · LOOPBACK", &Kind::Lan.tests(), Some("the local hops"));
         match r {
             Some(r) => {
                 headline_row(ui, &[
@@ -1118,15 +1368,15 @@ fn lan_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
                     (if r.dns_ms > 0.0 { format!("{:.1} ms", r.dns_ms) } else { dash() }, format!("DNS query · {}", r.dns_server), PURPLE),
                     (format!("{:.1} Gb/s", r.loopback_gbs), "TCP stack over loopback".to_owned(), CYAN),
                     (format!("{:.0} Mb/s", r.link_mbps), format!("{} link", r.adapter), GREEN),
-                ]);
+                ], &[ages.sign(Test::LanTcp), ages.sign(Test::LanDns), ages.sign(Test::LanLoopback), None]);
                 ui.add_space(6.0);
                 let lmax = r.ping_avg.max(r.tcp_connect_ms).max(r.dns_ms).max(p.map(|p| p.ping_avg).unwrap_or(0.0)).max(1.0);
-                result_bar(ui, "lan_ping_b", "gateway ping (ICMP)", r.ping_avg, lmax, &format!("{:.2} ms", r.ping_avg), TEAL, p.map(|p| p.ping_avg));
+                result_bar(ui, "lan_ping_b", "gateway ping (ICMP)", r.ping_avg, lmax, &format!("{:.2} ms", r.ping_avg), TEAL, p.map(|p| p.ping_avg), ages.of(Test::LanPing));
                 if r.tcp_port > 0 {
-                    result_bar(ui, "lan_tcp_b", "TCP connect to the gateway", r.tcp_connect_ms, lmax, &format!("{:.2} ms", r.tcp_connect_ms), BLUE, p.map(|p| p.tcp_connect_ms));
+                    result_bar(ui, "lan_tcp_b", "TCP connect to the gateway", r.tcp_connect_ms, lmax, &format!("{:.2} ms", r.tcp_connect_ms), BLUE, p.map(|p| p.tcp_connect_ms), ages.of(Test::LanTcp));
                 }
                 if r.dns_ms > 0.0 {
-                    result_bar(ui, "lan_dns_b", "DNS query to the resolver", r.dns_ms, lmax, &format!("{:.1} ms", r.dns_ms), PURPLE, p.map(|p| p.dns_ms));
+                    result_bar(ui, "lan_dns_b", "DNS query to the resolver", r.dns_ms, lmax, &format!("{:.1} ms", r.dns_ms), PURPLE, p.map(|p| p.dns_ms), ages.of(Test::LanDns));
                 }
                 let verdict = if r.ping_avg < 2.0 { ("wired-class latency to the router", GREEN) } else if r.ping_avg < 10.0 { ("normal Wi-Fi latency", TEAL) } else if r.ping_avg < 30.0 { ("slow Wi-Fi: interference or distance", AMBER) } else { ("very slow local hop", RED) };
                 tag_row(ui, &[verdict, (if r.received < r.sent { "packets lost on the local link" } else { "no local packet loss" }, if r.received < r.sent { RED } else { DIM() })]);
@@ -1158,19 +1408,20 @@ fn lan_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
     adapter_spec_card(&mut flow, cx);
 }
 
-fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results) {
+fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results, marks: &Marks) {
+    let ages = Ages::new(ui, cx, marks, Kind::Web);
     let mut flow = flow_salted(ui, cx, 6);
     let r = results.web.as_ref();
     let p = previous.web.as_ref();
     let snap = cx.snap;
     let rx: f64 = snap.nets.iter().filter_map(|n| n.rx_bps).sum();
     let tx: f64 = snap.nets.iter().filter_map(|n| n.tx_bps).sum();
-    let active = snap.nets.iter().filter(|n| n.bandwidth_bps.map(|l| l > 0.0 && l < 1e15).unwrap_or(false)).max_by(|a, b| {
+    let active = snap.nets.iter().filter(|n| n.bandwidth_bps.is_none_or(|l| l > 0.0 && l < 1e15)).max_by(|a, b| {
         (a.rx_bps.unwrap_or(0.0) + a.tx_bps.unwrap_or(0.0)).partial_cmp(&(b.rx_bps.unwrap_or(0.0) + b.tx_bps.unwrap_or(0.0))).unwrap()
     });
     // ---- speed ----
     flow.card(|ui| {
-        section(ui, "INTERNET SPEED", r.map(|r| when_text(r.when, cx)).as_deref());
+        ages.title(ui, "INTERNET SPEED", &[Test::WebDownload, Test::WebUpload], None);
         match r {
             Some(r) => {
                 if !r.error.is_empty() {
@@ -1192,8 +1443,8 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
                 });
                 ui.add_space(6.0);
                 let max = r.download_mbps.max(r.upload_mbps).max(p.map(|p| p.download_mbps.max(p.upload_mbps)).unwrap_or(0.0)).max(1.0);
-                result_bar(ui, "web_dl", &format!("download · {:.1} MB/s · {:.0} MB moved", r.download_mbps / 8.0, r.download_mb), r.download_mbps, max, &format!("{:.1} Mb/s", r.download_mbps), CYAN, p.map(|p| p.download_mbps));
-                result_bar(ui, "web_ul", &format!("upload · {:.1} MB/s · {:.0} MB moved", r.upload_mbps / 8.0, r.upload_mb), r.upload_mbps, max, &format!("{:.1} Mb/s", r.upload_mbps), BLUE, p.map(|p| p.upload_mbps));
+                result_bar(ui, "web_dl", &format!("download · {:.1} MB/s · {:.0} MB moved", r.download_mbps / 8.0, r.download_mb), r.download_mbps, max, &format!("{:.1} Mb/s", r.download_mbps), CYAN, p.map(|p| p.download_mbps), ages.of(Test::WebDownload));
+                result_bar(ui, "web_ul", &format!("upload · {:.1} MB/s · {:.0} MB moved", r.upload_mbps / 8.0, r.upload_mb), r.upload_mbps, max, &format!("{:.1} Mb/s", r.upload_mbps), BLUE, p.map(|p| p.upload_mbps), ages.of(Test::WebUpload));
                 if let Some(a) = active {
                     if let Some(link) = a.bandwidth_bps.map(|l| l * 8.0 / 1e6).filter(|l| *l > 0.0) {
                         let note = if link >= r.download_mbps {
@@ -1215,7 +1466,7 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
     });
     // ---- latency ----
     flow.card(|ui| {
-        section(ui, "LATENCY · DNS · FIRST BYTE", Some("what makes pages feel slow"));
+        ages.title(ui, "LATENCY · DNS · FIRST BYTE", &[Test::WebPing, Test::WebDns, Test::WebDownload], Some("what makes pages feel slow"));
         match r {
             Some(r) => {
                 headline_row(ui, &[
@@ -1223,14 +1474,14 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
                     (format!("{:.0} ms", r.dns_ms), "DNS lookup average".to_owned(), PURPLE),
                     (format!("{:.0} ms", r.ttfb_ms), if r.adapter.is_empty() { "HTTPS first byte".to_owned() } else { "HTTP first byte".to_owned() }, AMBER),
                     (format!("{:.0} %", r.loss_pct), "packet loss".to_owned(), if r.loss_pct >= 1.0 { RED } else { GREEN }),
-                ]);
+                ], &[ages.sign(Test::WebPing), ages.sign(Test::WebDns), ages.sign(Test::WebDownload), ages.sign(Test::WebPing)]);
                 ui.add_space(6.0);
                 let max = r.ttfb_ms.max(r.ping_avg).max(r.dns_ms).max(p.map(|p| p.ttfb_ms).unwrap_or(0.0)).max(1.0);
-                result_bar(ui, "web_ping_b", "ping to 1.1.1.1 (ICMP)", r.ping_avg, max, &format!("{:.1} ms", r.ping_avg), TEAL, p.map(|p| p.ping_avg));
+                result_bar(ui, "web_ping_b", "ping to 1.1.1.1 (ICMP)", r.ping_avg, max, &format!("{:.1} ms", r.ping_avg), TEAL, p.map(|p| p.ping_avg), ages.of(Test::WebPing));
                 let dns_label = if r.adapter.is_empty() { "DNS lookups (system resolver)".to_owned() } else { format!("DNS queries ({} resolver)", r.adapter) };
                 let ttfb_label = if r.adapter.is_empty() { "HTTPS first byte (TLS + request + response start)" } else { "HTTP first byte (request + response start)" };
-                result_bar(ui, "web_dns_b", &dns_label, r.dns_ms, max, &format!("{:.1} ms", r.dns_ms), PURPLE, p.map(|p| p.dns_ms));
-                result_bar(ui, "web_ttfb_b", ttfb_label, r.ttfb_ms, max, &format!("{:.0} ms", r.ttfb_ms), AMBER, p.map(|p| p.ttfb_ms));
+                result_bar(ui, "web_dns_b", &dns_label, r.dns_ms, max, &format!("{:.1} ms", r.dns_ms), PURPLE, p.map(|p| p.dns_ms), ages.of(Test::WebDns));
+                result_bar(ui, "web_ttfb_b", ttfb_label, r.ttfb_ms, max, &format!("{:.0} ms", r.ttfb_ms), AMBER, p.map(|p| p.ttfb_ms), ages.of(Test::WebDownload));
                 let verdict = if r.ping_avg < 20.0 && r.jitter < 5.0 { ("excellent for gaming and calls", GREEN) } else if r.ping_avg < 60.0 { ("fine for calls and most games", TEAL) } else if r.ping_avg < 150.0 { ("noticeable in games and video calls", AMBER) } else { ("high latency: distant or congested route", RED) };
                 tag_row(ui, &[verdict, (&format!("server {}", r.server), DIM())]);
             }
@@ -1251,7 +1502,7 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
         crate::tabs::metric_row(ui, "Download", &fmt_net_rate(rx), &rx_hist, max, GREEN);
         crate::tabs::metric_row(ui, "Upload", &fmt_net_rate(tx), &tx_hist, max, BLUE);
         if let Some(a) = active {
-            ui.label(RichText::new(format!("{} · link {}", a.name, a.bandwidth_bps.filter(|l| *l > 0.0).map(fmt_link).unwrap_or_else(dash))).size(10.0).color(MUTED()));
+            ui.label(RichText::new(format!("{} · {}", a.name, link_words(a.bandwidth_bps))).size(10.0).color(MUTED()));
         }
         if let Some(q) = snap.net_quality.first() {
             ui.label(RichText::new(format!("live ping {} · loss {:.0} % (background probe every second)", q.last_ms.map(|v| format!("{v:.0} ms")).unwrap_or_else(|| "lost".to_owned()), q.loss_pct)).size(10.0).color(MUTED()));
@@ -1448,7 +1699,7 @@ pub fn memory_spec_card(flow: &mut Flow, cx: &TabCtx) {
     flow.card(|ui| {
         section(ui, "MEMORY", Some("SMBIOS type 16 / 17"));
         let total: u64 = modules.iter().map(|m| m.size_bytes).sum();
-        let kind = modules.first().map(|m| m.type_name.clone()).unwrap_or_default();
+        let kind = modules.first().map(|m| m.type_name.clone()).filter(|kind| !kind.is_empty()).unwrap_or_else(|| "RAM".to_owned());
         let rated = modules.iter().map(|m| m.speed_mts).max().unwrap_or(0);
         let configured = modules.iter().map(|m| m.configured_mts).max().unwrap_or(0);
         let width = modules.iter().map(|m| m.data_width).max().unwrap_or(0);
@@ -1477,7 +1728,8 @@ pub fn memory_spec_card(flow: &mut Flow, cx: &TabCtx) {
         if !sm.mem_error_correction.is_empty() {
             rows.push(("Error correction".to_owned(), sm.mem_error_correction.clone()));
         }
-        rows.push(("Timings (CL-tRCD-tRP-tRAS)".to_owned(), "not readable without SPD access (needs a kernel driver)".to_owned()));
+        rows.push(("Timings".to_owned(), "not readable without SPD access (needs a kernel driver)".to_owned()));
+        rows.retain(|(_, value)| *value != dash());
         kv_list(ui, "spec_mem", &rows);
         ui.add_space(4.0);
         // one compact line per module (CPU-Z SPD style), wrapping inside the card instead of scrolling sideways
@@ -1495,25 +1747,25 @@ pub fn memory_spec_card(flow: &mut Flow, cx: &TabCtx) {
             ui.label(RichText::new(format!("{} {}", m.locator, m.bank).trim().to_owned()).size(11.0).strong());
             ui.add(
                 egui::Label::new(
-                    RichText::new(format!(
-                        "{} · {} {}{} · rated {} MT/s · configured {} MT/s · {}R · {} / {} bit{}",
+                    RichText::new(together([
                         fmt_gib(m.size_bytes),
-                        m.type_name,
-                        m.form_factor,
-                        if m.technology.is_empty() { String::new() } else { format!(" · {}", m.technology) },
-                        m.speed_mts,
-                        m.configured_mts,
-                        m.ranks,
-                        m.data_width,
-                        m.total_width,
-                        if voltage.is_empty() { String::new() } else { format!(" · {voltage}") }
-                    ))
+                        format!("{} {}", m.type_name, m.form_factor),
+                        m.technology.clone(),
+                        if m.speed_mts > 0 { format!("rated {} MT/s", m.speed_mts) } else { String::new() },
+                        if m.configured_mts > 0 { format!("configured {} MT/s", m.configured_mts) } else { String::new() },
+                        if m.ranks > 0 { format!("{}R", m.ranks) } else { String::new() },
+                        if m.data_width > 0 { format!("{} / {} bit", m.data_width, m.total_width) } else { String::new() },
+                        voltage,
+                    ]))
                     .size(10.5)
                     .color(MUTED()),
                 )
                 .wrap(),
             );
-            ui.add(egui::Label::new(RichText::new(format!("{} · {}{}", m.manufacturer, m.part_number, if m.serial.is_empty() { String::new() } else { format!(" · S/N {}", m.serial) })).size(10.5).color(DIM())).wrap());
+            let maker = together([m.manufacturer.clone(), m.part_number.clone(), if m.serial.is_empty() { String::new() } else { format!("S/N {}", m.serial) }]);
+            if !maker.is_empty() {
+                ui.add(egui::Label::new(RichText::new(maker).size(10.5).color(DIM())).wrap());
+            }
             ui.add_space(2.0);
         }
     });
@@ -1576,7 +1828,7 @@ pub fn storage_spec_card(flow: &mut Flow, cx: &TabCtx, volumes: &[benchmarks::st
 pub fn gpu_spec_card(flow: &mut Flow, cx: &TabCtx) {
     let specs = &cx.info.specs;
     flow.card(|ui| {
-        section(ui, "GRAPHICS", Some("DXGI · NVML · PCI link"));
+        section(ui, "GRAPHICS", Some(if cfg!(windows) { "DXGI · NVML · PCI link" } else { "DRM · NVML · PCI link" }));
         for gpu in &cx.snap.gpus {
             ui.label(RichText::new(&gpu.name).size(12.0).strong());
             let rows = gpu_spec_rows(gpu, specs);

@@ -151,7 +151,7 @@ pub fn history_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     }
 
     // everything in view at once: only the list scrolls
-    let room = if cx.fit { ui.available_height() } else { (ui.clip_rect().height() - (ui.cursor().top() - ui.min_rect().top())).max(480.0) };
+    let room = if cx.fit { ui.available_height() } else { crate::tabs::left_in_view(ui).max(480.0) };
     let (area, _) = ui.allocate_exact_size(vec2(width, room.floor()), Sense::hover());
     let (values_at, graphs_at, pattern_at) = if width >= 900.0 {
         let left = (width * 0.27).clamp(290.0, 420.0);

@@ -455,7 +455,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
                 (None, Some(a)) => a.name.clone(),
                 _ => "no adapter".to_owned(),
             },
-            link.map(|l| format!("link {}", fmt_link(l))).unwrap_or_default(),
+            active.map(|a| link_words(a.bandwidth_bps)).unwrap_or_default(),
         ],
         color: GREEN,
         frac: link.map(|l| ((rx + tx) / l) as f32),

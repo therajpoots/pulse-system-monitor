@@ -544,7 +544,7 @@ pub fn fps_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let height = if cx.fit {
         ui.available_height()
     } else {
-        (ui.clip_rect().height() - ui.min_rect().height() - 4.0).max(420.0)
+        crate::tabs::left_in_view(ui).max(420.0)
     };
     if running {
         live(ui, cx, state, &mut view, rows, height);

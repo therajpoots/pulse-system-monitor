@@ -162,7 +162,9 @@ pub fn run(reporter: &Reporter, o: &Options, old: Option<&CpuResult>) -> CpuResu
     // tests that are switched off keep the numbers of the earlier run
     let mut r = old.cloned().unwrap_or_default();
     r.when = now_unix();
-    r.threads = threads;
+    if old.is_none() || o.has(Test::CpuPi) {
+        r.threads = threads;
+    }
     let mut slots = Slots::new(&Kind::Cpu.tests(), o, o.tests);
     for test in Kind::Cpu.tests() {
         if !o.has(test) || reporter.cancelled() {
@@ -176,6 +178,8 @@ pub fn run(reporter: &Reporter, o: &Options, old: Option<&CpuResult>) -> CpuResu
         if reporter.cancelled() {
             break;
         }
+        // the next run may use another number of them and leave this test out
+        set_extra(&mut r.extras, &format!("threads_{}", test.key()), threads as f64);
         reporter.done(test, value);
     }
     r

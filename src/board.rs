@@ -748,16 +748,15 @@ fn battery_tile(ui: &mut Ui, rect: Rect, cx: &TabCtx) {
         (Some(f), Some(d)) if d > 0 => format!("health {:.0}%", f as f32 / d as f32 * 100.0),
         _ => String::new(),
     };
-    let note = format!(
-        "{}  ·  {}  ·  {} cycles",
+    let note = together([
         match pw.ac_online {
-            Some(true) => "AC",
-            Some(false) => "on battery",
-            None => "power ?",
+            Some(true) => "AC".to_owned(),
+            Some(false) => "on battery".to_owned(),
+            None => String::new(),
         },
         health,
-        bs.cycle_count.map(|c| c.to_string()).unwrap_or_else(dash)
-    );
+        bs.cycle_count.map(|c| format!("{c} cycles")).unwrap_or_default(),
+    ]);
     panel(ui, rect, "BATTERY", Some(&note), |ui| {
         if !pw.battery_present {
             ui.label(RichText::new("no battery in this system").size(10.5).color(DIM()));

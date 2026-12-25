@@ -397,6 +397,16 @@ pub fn run_lan(reporter: &Reporter, o: &Options, adapter: Option<&AdapterInfo>, 
 
 const SPEED_HOST: &str = "speed.cloudflare.com";
 
+/// Why the endpoint did not serve the test, and what helps.
+fn refused(status: u32) -> String {
+    match status {
+        429 => format!("{SPEED_HOST} asks for a break: too many tests from this address in a short time (HTTP 429). Try again in some minutes."),
+        403 => format!("{SPEED_HOST} refuses this connection (HTTP 403). It does so after many tests in a row and for some networks and VPNs. Try again later or without the VPN."),
+        500.. => format!("{SPEED_HOST} has a problem of its own (HTTP {status}). Try again later."),
+        _ => format!("HTTP {status} from {SPEED_HOST}"),
+    }
+}
+
 /// Downloads for up to `secs` on `streams` connections; returns (bytes, seconds, first-byte ms).
 /// With `via`, every stream is a plain-HTTP connection bound to that adapter's address;
 /// otherwise HTTPS on the route of the system.
@@ -443,7 +453,7 @@ fn download(reporter: &Reporter, via: Option<&Via>, streams: usize, secs: f64, f
                             }
                         };
                         if head.status != 200 {
-                            *error.lock().unwrap() = format!("HTTP {} from {SPEED_HOST}", head.status);
+                            *error.lock().unwrap() = refused(head.status.into());
                             return;
                         }
                         ttfb.fetch_min((t0.elapsed().as_secs_f64() * 1000.0) as u64, Ordering::Relaxed);
@@ -466,7 +476,7 @@ fn download(reporter: &Reporter, via: Option<&Via>, streams: usize, secs: f64, f
                     }
                     let status = req.status();
                     if status != 200 {
-                        *error.lock().unwrap() = format!("HTTP {status} from {SPEED_HOST}");
+                        *error.lock().unwrap() = refused(status);
                         return;
                     }
                     let first = (t0.elapsed().as_secs_f64() * 1000.0) as u64;
@@ -571,7 +581,7 @@ fn upload(reporter: &Reporter, via: Option<&Via>, streams: usize, secs: f64, fra
                         match c.head() {
                             Ok(h) => {
                                 if h.status != 200 {
-                                    *error.lock().unwrap() = format!("HTTP {} from {SPEED_HOST} (upload)", h.status);
+                                    *error.lock().unwrap() = refused(h.status.into());
                                     return;
                                 }
                                 c.body(h.length, &stop, |_| {});
@@ -607,7 +617,7 @@ fn upload(reporter: &Reporter, via: Option<&Via>, streams: usize, secs: f64, fra
                         let _ = req.receive();
                         let status = req.status();
                         if status != 200 {
-                            *error.lock().unwrap() = format!("HTTP {status} from {SPEED_HOST} (upload)");
+                            *error.lock().unwrap() = refused(status);
                             return;
                         }
                     }
