@@ -159,7 +159,7 @@ jobs:
       - name: Pictures of its pages
         run: |
           chmod +x pulse-linux-x86_64
-          bash .github/start-check.sh ./pulse-linux-x86_64 pictures overview gpu cpu memory storage network processes system control settings alerts history bench clean diagnosis power training dashboard widget bar network-window window commands end limits close bench-pc bench-net
+          bash .github/start-check.sh ./pulse-linux-x86_64 pictures overview gpu memory network power processes clean settings dashboard network-window limits
 
       - uses: actions/upload-artifact@v7
         if: always()

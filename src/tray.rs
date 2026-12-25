@@ -25,6 +25,7 @@ use crate::engine::{self, UiCmd};
 use crate::hold::Turn;
 use crate::settings::UserSettings;
 use crate::snapshot::Snapshot;
+use crate::sources::reg::{Key, Value, USER};
 use crate::sources::win::wide;
 use crate::tabs::{gpu_load, gpu_temp, gpu_vram};
 use crate::theme::fmt_temp;
@@ -618,21 +619,14 @@ unsafe fn take_keys(hwnd: HWND) {
 /// place on the taskbar, the way the switch in the settings of Windows does; whoever hides it again
 /// there is not asked twice.
 unsafe fn keep_in_sight(hwnd: HWND) {
-    use crate::sources::reg::{Key, Value, USER};
-    const ICONS: &str = r"Control Panel\NotifyIconSettings";
     let (Some(services), Ok(exe)) = (engine::get(), std::env::current_exe()) else { return };
     let exe = exe.display().to_string();
     if engine::settings().charge_icon_placed.eq_ignore_ascii_case(&exe) || !OWN.with(|own| own.battery_added.get()) {
         return;
     }
-    let entry = Key::read(USER, ICONS).and_then(|icons| {
-        icons.subkeys().into_iter().map(|name| format!(r"{ICONS}\{name}")).find(|path| {
-            Key::read(USER, path).is_some_and(|icon| icon.number("UID") == Some(BATTERY_ID) && icon.text("ExecutablePath").is_some_and(|file| same_file(&file, &exe)))
-        })
-    });
-    match entry {
+    match entry_of(&exe) {
         Some(path) => {
-            if Key::write(USER, &path).and_then(|icon| icon.set("IsPromoted", &Value::Number(1))).is_ok() {
+            if promote(&path) {
                 services.send(UiCmd::BatteryIconPlaced(exe));
             }
         }
@@ -644,6 +638,17 @@ unsafe fn keep_in_sight(hwnd: HWND) {
             }
         }),
     }
+}
+
+/// Where Windows keeps what it knows about the small battery of this program file.
+fn entry_of(exe: &str) -> Option<String> {
+    const ICONS: &str = r"Control Panel\NotifyIconSettings";
+    let ours = |path: &String| Key::read(USER, path).is_some_and(|icon| icon.number("UID") == Some(BATTERY_ID) && icon.text("ExecutablePath").is_some_and(|file| same_file(&file, exe)));
+    Key::read(USER, ICONS)?.subkeys().into_iter().map(|name| format!(r"{ICONS}\{name}")).find(ours)
+}
+
+fn promote(entry: &str) -> bool {
+    Key::write(USER, entry).and_then(|icon| icon.set("IsPromoted", &Value::Number(1))).is_ok()
 }
 
 /// Explorer writes some folders as an identifier: `{6D80...}\Pulse\Pulse.exe`.
@@ -1036,6 +1041,39 @@ unsafe fn icon_of(size: usize, pixels: &[u32]) -> HICON {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entries_of_explorer_are_recognised() {
+        let exe = r"C:\Program Files\Pulse\Pulse.exe";
+        assert!(same_file(r"c:\program files\pulse\pulse.exe", exe));
+        assert!(same_file(r"{6D809377-6AF0-444B-8957-A3773F02200E}\Pulse\Pulse.exe", exe));
+        assert!(!same_file(r"{6D809377-6AF0-444B-8957-A3773F02200E}\Other\Pulse.exe", exe));
+        assert!(!same_file(r"D:\Pulse\Pulse.exe", exe));
+    }
+
+    /// Shows only the small battery on the taskbar for `PULSE_TRAY_SECONDS`, in all its signs.
+    #[test]
+    #[ignore]
+    fn shows_the_battery_for_a_moment() {
+        let seconds: u64 = std::env::var("PULSE_TRAY_SECONDS").ok().and_then(|text| text.parse().ok()).unwrap_or(8);
+        start(Arc::new(AtomicBool::new(false)));
+        std::thread::sleep(Duration::from_millis(500));
+        let signs = [Sign::Resting, Sign::UpToLimit, Sign::ToFull, Sign::Unplugged { limited: true, percent: 62 }, Sign::Asks];
+        let show = |sign: Sign| set_battery(Battery { sign: Some(sign), tip: "Pulse battery test".to_owned(), keys: false });
+        show(signs[0]);
+        let exe = std::env::current_exe().unwrap().display().to_string();
+        let entry = (0..20).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(300));
+            entry_of(&exe)
+        });
+        println!("entry {entry:?}, promoted {}", entry.as_deref().is_some_and(promote));
+        for sign in signs {
+            show(sign);
+            println!("{sign:?}");
+            std::thread::sleep(Duration::from_millis(seconds * 1000 / signs.len() as u64));
+        }
+        remove();
+    }
 
     #[test]
     fn a_tile_has_round_corners_and_readable_digits() {

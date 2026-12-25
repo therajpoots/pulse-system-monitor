@@ -198,7 +198,7 @@ pub fn glance(set: &UserSettings, info: &StaticInfo, now: &PowerStatus, state: O
     }
     if !set.charge_on || once {
         let title = if percent >= 100 { "The battery is full".to_owned() } else { "Charging to 100 %".to_owned() };
-        let rest = if once { format!("only this once, then {limit} % again") } else { format!("no limit, {limit} % is switched off") };
+        let rest = if once { format!("only this once, then up to {limit} % again") } else { format!("the limit of {limit} % is switched off") };
         return say(Sign::ToFull, title, format!("{percent} % now; {rest}"));
     }
     match held {
@@ -315,7 +315,7 @@ impl Follower {
             return;
         };
         if !self.greeted {
-            self.greeted = keeper::send(Order::Pulse(true));
+            self.greeted = keeper::send(Order::Pulse { there: true, keys: set.charge_keys });
         }
         self.told.retain(|(_, at)| at.elapsed() < AGAIN);
         for order in orders(wish(set, info), state) {
@@ -376,6 +376,42 @@ mod tests {
         assert!(orders(wish(&set, &info), &State { fans: Some(fans), ..State::default() }).is_empty());
         set.profile_restore.clear();
         assert_eq!(orders(wish(&set, &info), &State { fans: Some(fans), ..State::default() }), [Order::Fans(0)]);
+    }
+
+    #[test]
+    fn the_small_battery_says_what_happens() {
+        let info = laptop();
+        let on = UserSettings { charge_on: true, ..UserSettings::default() };
+        let off = UserSettings::default();
+        let at = |mains: bool, percent: u8| PowerStatus { ac_online: Some(mains), battery_present: true, percent: Some(percent), ..PowerStatus::default() };
+        let told = |set: &UserSettings, now: PowerStatus, state: Option<State>| glance(set, &info, &now, state.as_ref()).map(|glance| (glance.sign, glance.title));
+        let doing = |doing: Doing, full: bool, error: u32| {
+            let mut state = held(50, 45, error);
+            state.charge = state.charge.map(|charge| charge::State { doing, full, ..charge });
+            Some(state)
+        };
+        let is = |sign: Sign, title: &str| Some((sign, title.to_owned()));
+        assert_eq!(told(&on, at(true, 62), doing(Doing::Resting, false, 0)), is(Sign::Resting, "Charging is off"));
+        assert_eq!(told(&on, at(true, 41), doing(Doing::Charging, false, 0)), is(Sign::UpToLimit, "Charging up to 50 %"));
+        assert_eq!(told(&on, at(true, 62), doing(Doing::Full, true, 0)), is(Sign::ToFull, "Charging to 100 %"));
+        assert_eq!(told(&off, at(true, 62), None), is(Sign::ToFull, "Charging to 100 %"));
+        assert_eq!(told(&off, at(true, 100), None), is(Sign::ToFull, "The battery is full"));
+        assert_eq!(told(&on, at(false, 62), doing(Doing::OnBattery, false, 0)), is(Sign::Unplugged { limited: true, percent: 62 }, "On the battery, 62 %"));
+        assert_eq!(told(&off, at(false, 62), None), is(Sign::Unplugged { limited: false, percent: 62 }, "On the battery, 62 %"));
+        assert_eq!(told(&on, at(true, 70), doing(Doing::Trouble, false, charge::HOLDS_HIGHER)), is(Sign::Asks, "The laptop charges above 50 %"));
+        // nobody holds the limit yet; one that has just been told is given a moment
+        assert_eq!(told(&on, at(true, 62), None).map(|told| told.0), Some(Sign::Asks));
+        assert_eq!(told(&on, at(true, 62), Some(State::default())).map(|told| told.0), Some(Sign::Resting));
+        // no charge limit, no battery icon
+        assert_eq!(glance(&on, &StaticInfo::default(), &at(true, 62), None), None);
+    }
+
+    #[test]
+    fn a_switch_is_shown_before_it_is_done() {
+        let plan = Plan { limit: 50, resume: 45 };
+        let at = |mains: bool, percent: u8| PowerStatus { ac_online: Some(mains), percent: Some(percent), ..PowerStatus::default() };
+        let doing = |full: bool, now: PowerStatus| foreseen(plan, full, now).doing;
+        assert_eq!([doing(false, at(true, 62)), doing(false, at(true, 41)), doing(true, at(true, 62)), doing(false, at(false, 62))], [Doing::Resting, Doing::Charging, Doing::Full, Doing::OnBattery]);
     }
 
     #[test]

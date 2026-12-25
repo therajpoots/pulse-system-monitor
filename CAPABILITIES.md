@@ -53,7 +53,7 @@ Speed, ping, jitter and loss to the internet and to the router, the programs tha
 
 The battery like the one of an electric car, charge rate, voltage, capacity, wear, cycles, power plan and mode, energy saver, draw of the graphics cards, fan speeds and thermal zones.
 
-**Charge limit:** the battery charges up to the level you choose and rests there, the laptop runs from the charger, and it charges again below a second level. *Charge to 100 % once* is for the next trip. A small keeper goes on when Pulse is closed. The card is only there on laptops whose firmware lets programs do this. Tried on HP; Lenovo, ASUS, Acer, MSI, Huawei, LG, Gigabyte, Framework and Dell follow what open-source drivers do.
+**Charge limit:** the battery charges up to the level you choose and rests there, the laptop runs from the charger, and it charges again below a second level. *Charge to 100 % once* is for the next trip. A small keeper goes on when Pulse is closed. On Windows a battery icon next to the clock shows the mode (blue: limit, green: to 100 %; pause sign, bolt, level or exclamation mark: what happens now); a click on it or `Ctrl+Win+B` switches the limit, a right click offers the levels, and a short message on the screen says how it stands. The card is only there on laptops whose firmware lets programs do this. Tried on HP; Lenovo, ASUS, Acer, MSI, Huawei, LG, Gigabyte, Framework and Dell follow what open-source drivers do.
 
 ### FPS
 
@@ -131,7 +131,7 @@ Everything about the hardware, like CPU-Z: processor with caches and instruction
 - **Widget:** a window of its own, 26 kinds of tiles on a grid, any shape, with its own colour, opacity and pace. The tiles fill the window at every size. It can stay alone when the main window is closed, and Pulse then reads much less
 - **Overlay** for games: nine places or dragged anywhere, size, opacity, and nine lines to choose from. `Ctrl+Shift+O`
 - **Network window:** traffic of up to 24 hours, all programs with a pattern (*uploads nonstop*, *regular signal* with its rhythm, *bursts*, *active*), where each one sends to with name, owner of the address and service, all open connections, the adapters, and what is blocked
-- **Icon next to the clock** with the load of the graphics card, the processor or a temperature
+- **Icon next to the clock** with the load of the graphics card, the processor or a temperature, and on laptops with a charge limit a battery icon beside it
 
 ## Where the numbers come from
 

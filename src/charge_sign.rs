@@ -133,16 +133,16 @@ mod tests {
     use super::*;
 
     const ALL: [Sign; 6] =
-        [Sign::Resting, Sign::UpToLimit, Sign::ToFull, Sign::Unplugged { limited: true, percent: 62 }, Sign::Unplugged { limited: false, percent: 5 }, Sign::Asks];
+        [Sign::Resting, Sign::UpToLimit, Sign::ToFull, Sign::Unplugged { limited: true, percent: 62 }, Sign::Unplugged { limited: false, percent: 20 }, Sign::Asks];
 
     #[test]
     fn every_sign_can_be_told_apart() {
         for size in [16, 20, 24, 32, 40, 48] {
             let pictures: Vec<_> = ALL.iter().map(|sign| sign.pixels(size)).collect();
             for (i, picture) in pictures.iter().enumerate() {
-                let white = picture.iter().filter(|pixel| pixel[..3] == [255; 3] && pixel[3] == 255).count();
+                let white = picture.iter().filter(|pixel| pixel[..3].iter().all(|part| *part > 160) && pixel[3] == 255).count();
                 let solid = picture.iter().filter(|pixel| pixel[3] == 255).count();
-                assert!(white * 40 > solid && white * 2 < solid, "{:?} at {size}: {white} of {solid}", ALL[i]);
+                assert!(white * 25 > solid && white * 2 < solid, "{:?} at {size}: {white} of {solid}", ALL[i]);
                 assert_eq!((picture[0][3], picture[size * size / 2 + size / 2][3]), (0, 255));
                 assert!(pictures[i + 1..].iter().all(|other| other != picture));
             }

@@ -84,8 +84,8 @@ pub enum Order {
     Full(bool),
     /// The least speed in percent; 0 = left to the firmware.
     Fans(u8),
-    /// Pulse is there, or about to go.
-    Pulse(bool),
+    /// Pulse is there, or about to go; then the keeper hears the keys of the limit, if they are wanted.
+    Pulse { there: bool, keys: bool },
     /// Read how fast the laptop's own fans turn.
     Turns,
 }
@@ -98,7 +98,7 @@ impl Order {
             Order::NoLimit => (3, 0, 0),
             Order::Full(on) => (4, on as u8, 0),
             Order::Fans(least) => (5, least, 0),
-            Order::Pulse(there) => (6, there as u8, 0),
+            Order::Pulse { there, keys } => (6, there as u8, !keys as u8),
             Order::Turns => (7, 0, 0),
         };
         kind | (first as usize) << 8 | (second as usize) << 16
@@ -112,7 +112,7 @@ impl Order {
             3 => Some(Order::NoLimit),
             4 => Some(Order::Full(byte(1) != 0)),
             5 => Some(Order::Fans(byte(1))),
-            6 => Some(Order::Pulse(byte(1) != 0)),
+            6 => Some(Order::Pulse { there: byte(1) != 0, keys: byte(2) == 0 }),
             7 => Some(Order::Turns),
             _ => None,
         }
@@ -237,6 +237,8 @@ struct Keeper {
     turns: Option<[u16; 2]>,
     /// Told to end.
     over: bool,
+    /// The user does not want the keys.
+    no_keys: bool,
 }
 
 impl Keeper {
@@ -319,7 +321,10 @@ impl Keeper {
                 self.fans.get_or_insert_with(|| fans::Watch::new(least)).set(least);
                 self.look_at_fans();
             }
-            Order::Pulse(there) => self.pulse_is(there),
+            Order::Pulse { there, keys } => {
+                self.no_keys = !keys;
+                self.pulse_is(there);
+            }
             Order::Turns => self.turns = fans::Own::open().and_then(|mut own| own.speeds()).ok(),
         }
     }
@@ -336,10 +341,12 @@ thread_local! {
     /// The icon and what it was drawn from.
     static ICON: Cell<(isize, Option<Sign>)> = const { Cell::new((0, None)) };
     static KEYS: Cell<bool> = const { Cell::new(false) };
+    static KEY_TRIES: Cell<u32> = const { Cell::new(0) };
 }
 
 const CHARGE_TIMER: usize = 1;
 const FANS_TIMER: usize = 2;
+const KEYS_TIMER: usize = 3;
 const FANS_RHYTHM: u32 = 4_000;
 const CALLBACK: u32 = WM_APP + 1;
 
@@ -392,13 +399,13 @@ unsafe fn act(hwnd: HWND, what: impl FnOnce(&mut Keeper)) {
 }
 
 unsafe fn settle(hwnd: HWND) {
-    let (state, idle, alone, charge_rhythm) = KEEPER.with(|keeper| {
+    let (state, idle, alone, keys, charge_rhythm) = KEEPER.with(|keeper| {
         let mut keeper = keeper.borrow_mut();
         // it may have ended without a word
         if keeper.pulse && FindWindowW(wide(tray::CLASS).as_ptr(), null()) == 0 {
             keeper.pulse_is(false);
         }
-        (keeper.state(), keeper.idle(), !keeper.pulse, keeper.charge.as_ref().and_then(|charge| charge.rhythm()))
+        (keeper.state(), keeper.idle(), !keeper.pulse, !keeper.no_keys, keeper.charge.as_ref().and_then(|charge| charge.rhythm()))
     });
     SetWindowTextW(hwnd, wide(&state.title()).as_ptr());
     if idle {
@@ -406,7 +413,9 @@ unsafe fn settle(hwnd: HWND) {
         DestroyWindow(hwnd);
         return;
     }
-    let wanted = [charge_rhythm.unwrap_or(0), if state.fans.is_some_and(|fans| fans.error != NOT_SUPPORTED) { FANS_RHYTHM } else { 0 }];
+    // with nothing to hold it looks now and then whether Pulse is still there
+    let waits = state.charge.is_none() && state.fans.is_none();
+    let wanted = [if waits { 60_000 } else { charge_rhythm.unwrap_or(0) }, if state.fans.is_some_and(|fans| fans.error != NOT_SUPPORTED) { FANS_RHYTHM } else { 0 }];
     let old = RHYTHM.replace(wanted);
     for (timer, (new, old)) in [CHARGE_TIMER, FANS_TIMER].into_iter().zip(wanted.into_iter().zip(old)) {
         match new {
@@ -420,7 +429,7 @@ unsafe fn settle(hwnd: HWND) {
         }
     }
     let charge = state.charge.filter(|_| alone);
-    take_keys(hwnd, charge.is_some());
+    take_keys(hwnd, keys && charge.is_some());
     show_icon(hwnd, charge.as_ref());
 }
 
@@ -439,10 +448,18 @@ fn sign(charge: &charge::State) -> Sign {
 /// Ctrl+Win+B, while Pulse is not there to hear it.
 unsafe fn take_keys(hwnd: HWND, wanted: bool) {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_WIN};
-    if !wanted && KEYS.replace(false) {
-        UnregisterHotKey(hwnd, tray::BATTERY_KEYS);
-    } else if wanted && !KEYS.get() {
-        KEYS.set(RegisterHotKey(hwnd, tray::BATTERY_KEYS, MOD_CONTROL | MOD_WIN | MOD_NOREPEAT, b'B' as u32) != 0);
+    if !wanted {
+        KEY_TRIES.set(0);
+        if KEYS.replace(false) {
+            UnregisterHotKey(hwnd, tray::BATTERY_KEYS);
+        }
+    } else if !KEYS.get() {
+        let ours = RegisterHotKey(hwnd, tray::BATTERY_KEYS, MOD_CONTROL | MOD_WIN | MOD_NOREPEAT, b'B' as u32) != 0;
+        KEYS.set(ours);
+        // a Pulse on its way out has them for a moment longer
+        if !ours && KEY_TRIES.replace(KEY_TRIES.get() + 1) < 8 {
+            SetTimer(hwnd, KEYS_TIMER, 1000, None);
+        }
     }
 }
 
@@ -467,7 +484,8 @@ unsafe fn show_icon(hwnd: HWND, charge: Option<&charge::State>) {
     data.uCallbackMessage = CALLBACK;
     data.hIcon = ICON.get().0;
     let click = if charge.full { format!("stop at {} %", charge.plan.limit) } else { "charge to 100 % once".to_owned() };
-    tray::put(&mut data.szTip, &format!("Pulse: {}\nClick or Ctrl+Win+B: {click}", charge::sentence(charge)));
+    let way = if KEYS.get() { "Click or Ctrl+Win+B" } else { "Click" };
+    tray::put(&mut data.szTip, &format!("Pulse: {}\n{way}: {click}", charge::sentence(charge)));
     if !there || Shell_NotifyIconW(NIM_MODIFY, &data) == 0 {
         Shell_NotifyIconW(NIM_ADD, &data);
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
@@ -481,6 +499,10 @@ unsafe fn show_icon(hwnd: HWND, charge: Option<&charge::State>) {
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_TIMER if wparam == FANS_TIMER => act(hwnd, Keeper::look_at_fans),
+        WM_TIMER if wparam == KEYS_TIMER => {
+            KillTimer(hwnd, KEYS_TIMER);
+            act(hwnd, |_| {});
+        }
         WM_TIMER => act(hwnd, |keeper| keeper.look(false)),
         WM_POWERBROADCAST => {
             match wparam as u32 {
@@ -562,7 +584,8 @@ mod tests {
             Order::Full(false),
             Order::Fans(100),
             Order::Fans(0),
-            Order::Pulse(true),
+            Order::Pulse { there: true, keys: true },
+            Order::Pulse { there: false, keys: false },
             Order::Turns,
         ];
         for order in orders {

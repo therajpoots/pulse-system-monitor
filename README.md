@@ -125,7 +125,11 @@ FPS, GPU, processor, memory, network and ping on top of the game. Choose the cor
 
 A laptop that is always plugged in wears its battery out. Pull the limit to the level you like: the battery charges up to it and rests, and the laptop runs from the charger. *Charge to 100 % once* fills it before a trip. The card only appears on laptops whose firmware lets programs do this.
 
+On Windows a small battery next to the clock shows what the charging does: blue while the limit is on, green when it charges to 100 %. A click on it or `Ctrl`+`Win`+`B` switches between the two, from any program.
+
 ![The charge limit is pulled from 80 to 50 percent](docs/charge-limit.gif)
+
+![Messages after Ctrl+Win+B: charging is off at 62 %, and charging to 100 %](docs/charge-keys.png)
 
 ### Limits for a program: processor, memory, GPU, internet speed
 

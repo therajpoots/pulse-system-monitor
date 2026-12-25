@@ -38,6 +38,10 @@ pub struct Battery {
 
 pub fn set_battery(_battery: Battery) {}
 
+pub fn keys_taken() -> bool {
+    false
+}
+
 /// The question for the password comes to the front by itself.
 pub fn come_to_front() -> Option<(isize, isize)> {
     None

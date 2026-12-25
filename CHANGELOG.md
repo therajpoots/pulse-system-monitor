@@ -2,12 +2,13 @@
 
 ## 0.6.0 - 2026-12-25
 
-Pulse runs on Linux, switches the PC off by plan, and its benchmarks remember.
+Pulse runs on Linux, switches the PC off by plan, shows the charging next to the clock, and its benchmarks remember.
 
 ### New
 
 - **Linux:** the same program for x86-64 Linux, one file without an installer. What is missing there is in the README
 - **Shut down by plan:** shut down, restart, sleep or hibernate in a while, at a time, when a program or a download is done, or when nobody is there. A minute before, a window asks
+- **A battery next to the clock:** a small icon shows what the charging does. A click on it or `Ctrl`+`Win`+`B` switches between your charge limit and 100 %, from any program and also while Pulse is closed, and a short message says how it stands. For laptops with a charge limit, on Windows
 - **Installers:** `Pulse-Setup.exe` for Windows and a `.deb` package for Debian, Ubuntu and Mint, beside the portable files
 - **NEW badges on benchmark results:** run only some of the tests, and what they measured is marked, on the page and on the buttons of the sections. Older results say how old they are
 - **Benchmark history:** every run of every test is kept. Click a result to see its curve, the best and the average number and all runs

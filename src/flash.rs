@@ -67,7 +67,7 @@ mod tests {
             for (name, sign, title, words) in [
                 ("resting", Sign::Resting, "Charging is off", "62 %, limit 50 %; the laptop runs from the charger"),
                 ("limit", Sign::UpToLimit, "Charging up to 50 %", "41 % now, then it runs from the charger"),
-                ("full", Sign::ToFull, "Charging to 100 %", "62 % now; no limit, 50 % is switched off"),
+                ("full", Sign::ToFull, "Charging to 100 %", "62 % now; the limit of 50 % is switched off"),
                 ("away", Sign::Unplugged { limited: true, percent: 62 }, "On the battery, 62 %", "On the charger it stays as it is: the limit is 50 %"),
                 ("asks", Sign::Asks, "The charge limit waits for your yes", "Windows asks once after each start of the PC"),
             ] {

@@ -1618,7 +1618,7 @@ impl eframe::App for App {
         profiles::put_back(&self.tab_state.settings, true);
         if engine::get().is_some_and(|s| s.persist) {
             // it goes on alone and shows an icon of its own
-            sources::keeper::send(sources::keeper::Order::Pulse(false));
+            sources::keeper::send(sources::keeper::Order::Pulse { there: false, keys: self.tab_state.settings.charge_keys });
         }
         sources::etw::stop_stale_session();
         tray::remove();

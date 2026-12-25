@@ -23,7 +23,7 @@ pub enum Order {
     NoLimit,
     Full(bool),
     Fans(u8),
-    Pulse(bool),
+    Pulse { there: bool, keys: bool },
     Turns,
 }
 
