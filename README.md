@@ -33,7 +33,8 @@ Pulse is a performance monitor for Windows and Linux in the place of five separa
 | FPS, 1 % lows, stutters of games and programs | no | yes, for several programs at once, with an overlay |
 | History | 60 seconds | 24 hours in detail, the main values for up to a year |
 | Limit a program's processor, memory, GPU or internet speed | no | yes |
-| Which program sends data, how often and where to | no | yes |
+| Which program sends data, how often and where to | no | yes, with a world map |
+| How a game ran yesterday or last week | no | yes, every session with its curve |
 | Stop charging at 50 % (or any level) and run from the charger | no | yes, where the laptop's firmware allows it |
 | Shut down when a download, a render or the night is over | no | yes |
 | Time spent in every program and on every website | no | yes, and it stays on your PC |
@@ -145,6 +146,12 @@ FPS, average, 1 % and 0.1 % low, the time of every frame and every stutter, for 
 
 ![Frame rates of several programs side by side](docs/fps.gif)
 
+### History of every game session
+
+While the frame rate is measured, Pulse keeps every session of a game: average, 1 % and 0.1 % lows, stutters, temperatures, load and the curve from the first minute to the last. One graph shows how the game changes over the days, so you see at once what a driver, a patch or other settings did. Click two sessions to compare them, and write a note to each.
+
+![Sessions of a game over the weeks, and two of them compared](docs/fps-history.gif)
+
 ### Overlay for games
 
 FPS, GPU, processor, memory, network and ping on top of the game. Choose the corner, the size, the colours and the lines, with a preview in real size. `Ctrl+Shift+O` shows and hides it.
@@ -184,6 +191,12 @@ What `kill`, `nice`, `renice`, `ionice` and `taskset` do on Linux: 49 commands w
 Speed, ping, jitter and packet loss, and every program with what it sends and receives. Pulse recognises patterns: a program that uploads without a pause, or one that calls home every 41 seconds. One click shows the addresses behind it, another one blocks the program or limits its speed.
 
 ![Programs on the network and their patterns](docs/network.gif)
+
+### World map of your internet traffic
+
+A line from your PC to every place in the world it talks to. Green light is data that comes in, blue light is data that goes out. Click a line and see which programs are behind it, which servers, how fast, how far away and how quickly they answer. The map knows places from public lists inside the program: your addresses are not sent to any service.
+
+![Lines from the PC to servers all over the world](docs/world-map.gif)
 
 ### Disk map: where the space went
 
@@ -323,7 +336,7 @@ You can check it yourself: every release is built by GitHub from this source, in
 
 ### Does Pulse send anything about me?
 
-No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page, the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Screen time, history and settings stay on your PC. [Every case in detail](PRIVACY.md).
+No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page (and of the servers on the world map while it is open), the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Screen time, history and settings stay on your PC. [Every case in detail](PRIVACY.md).
 
 ### Does cleaning log me out of websites or programs?
 
@@ -372,5 +385,7 @@ The program is then `target/release/pulse.exe`. `cargo test` runs the tests. Eve
 Something is wrong or missing? [Open an issue](https://github.com/therajpoots/pulse-system-monitor/issues) and tell the version (*Settings > General*), the graphics card and what you expected. If Pulse is useful to you, a star helps other people find it.
 
 ---
+
+<sub>The world map is made from [Natural Earth](https://www.naturalearthdata.com), and from what network operators, cloud providers, the registries of the internet and [OurAirports](https://ourairports.com) publish about their addresses and places.</sub>
 
 <sub>The pictures were made with Pulse itself. Program names, addresses, frame rates, the battery, the drive and the times in them are made up, so that nothing private is shown. Windows, Linux, NVIDIA, CUDA and other names belong to their owners. Pulse is not connected with them.</sub>

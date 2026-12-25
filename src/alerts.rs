@@ -63,6 +63,7 @@ pub const RULES: &[Rule] = &[
     Rule { key: "disk_low", group: "System", title: "Disk nearly full", what: "Less free space than your limit on one of the drives: checkpoints and updates start to fail." },
     Rule { key: "net_down", group: "System", title: "Internet connection lost", what: "No answer from the ping target for longer than your limit, and once more when it is back." },
     Rule { key: "plan", group: "System", title: "Planned shutdown", what: "One minute before the PC shuts down, restarts or sleeps by plan, and when a plan was missed." },
+    Rule { key: "fps_done", group: "System", title: "Game session over", what: "After ten minutes of play or more: how long, how many frames per second, and how evenly. For the programs in the history of the FPS page." },
     Rule { key: "clean_done", group: "System", title: "Scheduled cleaning finished", what: "The planned cleaning ran; the message says how much space it freed." },
     Rule { key: "health_report", group: "System", title: "Weekly health report is ready", what: "The report about battery, SSD and temperatures was written." },
 ];
@@ -206,6 +207,20 @@ fn read_line(line: &str) -> Option<Entry> {
         title: parts.next()?.to_owned(),
         text: parts.next()?.to_owned(),
     })
+}
+
+/// A game was played for a while and is closed now.
+pub fn session_over(hub: &Hub, set: &UserSettings, persist: bool, session: &crate::fpsruns::Session) {
+    if session.played_s < 600.0 {
+        return;
+    }
+    let rate = |fps: Option<f32>| fps.map_or("?".to_owned(), |fps| format!("{fps:.0}"));
+    let mut text = format!("{} fps on average, 1 % low {}, 0.1 % low {}.", rate(session.average()), rate(session.low_1pct()), rate(session.low_01pct()));
+    if session.max_temp > 0.0 {
+        text += &format!(" The graphics card reached {}.", fmt_temp(session.max_temp, 0));
+    }
+    let title = format!("{}: {}", crate::tabs_fps::plain_name(&session.program), fmt_duration(session.played_s));
+    push(hub, set, persist, Entry { t: session.ended, rule: "fps_done".to_owned(), level: Level::Info, title, text, told: true });
 }
 
 /// Lists an event and, when its rule is on, tells the user.

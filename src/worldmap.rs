@@ -5,10 +5,11 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use egui::emath::GuiRounding as _;
 use egui::{pos2, vec2, Align2, Color32, FontId, Id, Pos2, Rect, RichText, Sense, Shape, Ui, Vec2};
 
 use crate::geo::{self, kilometres, Book, How, Place};
@@ -86,8 +87,9 @@ struct Route {
     bytes: NetBytes,
     down: f64,
     up: f64,
-    /// The quickest answer, in milliseconds.
+    /// The quickest answer, in milliseconds; or nobody answered.
     ping: Option<f32>,
+    silent: bool,
 }
 
 impl Route {
@@ -124,11 +126,16 @@ impl Route {
 
     fn color(&self) -> Color32 {
         match () {
-            _ if !self.busy() => lerp_color(DIM(), BLUE, 0.35),
+            _ if !self.busy() => quiet_color(),
             _ if self.up > self.down => BLUE,
             _ => GREEN,
         }
     }
+}
+
+/// A line on which nothing moves.
+fn quiet_color() -> Color32 {
+    lerp_color(MUTED(), BLUE, 0.45)
 }
 
 struct Home {
@@ -145,15 +152,27 @@ pub struct Model {
     names: HashMap<u32, String>,
     routes: Vec<Route>,
     tracks: HashMap<Key, VecDeque<(f32, f32)>>,
+    /// The speeds of all lines together.
+    whole: VecDeque<(f32, f32)>,
     home: Option<Home>,
     /// The setting the home was made from.
     home_set: Option<String>,
     pings: Pings,
 }
 
+/// When a map was on the screen last, in seconds of `flows::clock`.
+static SHOWN: AtomicU64 = AtomicU64::new(0);
+
+/// Whether somebody looks at a map: then the open connections are read also while only the widget is there.
+pub fn on_screen() -> bool {
+    let at = SHOWN.load(Relaxed);
+    at > 0 && (flows::clock() as u64).abs_diff(at) < 5
+}
+
 impl Model {
     /// Brings the lines up to date while a map is on the screen.
     fn follow(&mut self, snap: &Snapshot, set: &UserSettings) {
+        SHOWN.store((flows::clock() as u64).max(1), Relaxed);
         let span = snap.t_unix - self.built;
         if span.abs() < EVERY_S && self.home_set.as_ref() == Some(&set.map_home) {
             return;
@@ -264,7 +283,9 @@ impl Model {
                 down: 0.0,
                 up: 0.0,
                 ping: None,
+                silent: false,
             });
+            route.silent |= self.pings.silent(&end.ip);
             route.down += seen.down;
             route.up += seen.up;
             route.bytes.sent += seen.bytes.sent;
@@ -277,13 +298,11 @@ impl Model {
             route.peers.push(Peer { end: *end, pid: *pid, program, host, owner, bytes: seen.bytes, down: seen.down, up: seen.up, open: seen.open });
         }
         let mut routes: Vec<Route> = routes.into_values().collect();
+        let whole = routes.iter().fold((0.0, 0.0), |(down, up), route| (down + route.down, up + route.up));
+        note(&mut self.whole, whole);
         for route in &mut routes {
             route.peers.sort_by(|a, b| (b.down + b.up).total_cmp(&(a.down + a.up)).then(b.bytes.total().cmp(&a.bytes.total())).then(a.end.ip.cmp(&b.end.ip)));
-            let track = self.tracks.entry(route.key.clone()).or_default();
-            if track.len() == TRACK {
-                track.pop_front();
-            }
-            track.push_back((route.down as f32, route.up as f32));
+            note(self.tracks.entry(route.key.clone()).or_default(), (route.down, route.up));
         }
         routes.sort_by(|a, b| (b.down + b.up).total_cmp(&(a.down + a.up)).then(b.bytes.total().cmp(&a.bytes.total())).then(a.title.cmp(&b.title)));
         let there: HashSet<&Key> = routes.iter().map(|route| &route.key).collect();
@@ -317,12 +336,20 @@ impl Model {
     }
 }
 
+/// Adds the newest speeds, down and up, to those of the last minutes.
+fn note(track: &mut VecDeque<(f32, f32)>, (down, up): (f64, f64)) {
+    if track.len() == TRACK {
+        track.pop_front();
+    }
+    track.push_back((down as f32, up as f32));
+}
+
 /// Forgets everything when no map has been on the screen for a while: the lists of places need some
 /// memory, and the servers need not be asked.
 pub fn rest(state: &mut TabState, now: f64) {
     if state.world.book.is_some() && (now - state.world.built).abs() > 20.0 {
         state.world = Model::default();
-        state.world_eye = Eye::default();
+        state.world_eyes.clear();
         state.network.forget_map();
     }
 }
@@ -349,6 +376,12 @@ impl Pings {
     fn of(&self, ip: &IpAddr) -> Option<f32> {
         let IpAddr::V4(ip) = ip else { return None };
         self.answers.lock().ok()?.get(ip)?.ms
+    }
+
+    /// Whether it was asked and did not answer.
+    fn silent(&self, ip: &IpAddr) -> bool {
+        let IpAddr::V4(ip) = ip else { return false };
+        self.answers.lock().is_ok_and(|answers| answers.get(ip).is_some_and(|echo| echo.ms.is_none() && echo.silent > 0))
     }
 
     fn want(&mut self, ip: Ipv4Addr) {
@@ -388,15 +421,16 @@ impl Pings {
 
 // ---- the picture under the lines --------------------------------------------------------------------
 
-/// A painted part of the world.
-struct Painted {
-    window: Window,
+/// A painted part of the world, in pixels.
+struct Painted<Picture> {
+    /// From one end of the world to the other.
+    width: f32,
+    /// The first pixel, counted from the north-western corner of the world.
+    from: [f32; 2],
     size: [usize; 2],
     dark: bool,
-    texture: egui::TextureHandle,
+    picture: Picture,
 }
-
-type Fresh = (Window, [usize; 2], bool, egui::ColorImage);
 
 /// How somebody looks at the map: where, how close, and at which line.
 pub struct Eye {
@@ -407,18 +441,20 @@ pub struct Eye {
     /// too narrow for all of it shows the part with the lines.
     balance: f32,
     goal: f32,
-    painted: Option<Painted>,
-    job: Option<mpsc::Receiver<Fresh>>,
+    painted: Option<Painted<egui::TextureHandle>>,
+    job: Option<mpsc::Receiver<Painted<egui::ColorImage>>>,
     pub chosen: Option<Key>,
     /// The next click says where this PC stands.
     sets_home: bool,
     /// Where the names of the lines stood in the last picture: they can be clicked as well.
     names: Vec<(Key, Rect)>,
+    /// The line that is under the pointer in the list beside the map.
+    pointed: Option<Key>,
 }
 
 impl Default for Eye {
     fn default() -> Self {
-        Eye { middle: None, zoom: 1.0, balance: 0.5, goal: 0.5, painted: None, job: None, chosen: None, sets_home: false, names: Vec::new() }
+        Eye { middle: None, zoom: 1.0, balance: 0.5, goal: 0.5, painted: None, job: None, chosen: None, sets_home: false, names: Vec::new(), pointed: None }
     }
 }
 
@@ -438,7 +474,9 @@ impl Eye {
         let half = [size[0] / width / 2.0, size[1] / width / 2.0];
         let [x, y] = self.middle.unwrap_or([self.balance, (top + bottom) / 2.0]);
         let within = |value: f32, low: f32, high: f32| if low < high { value.clamp(low, high) } else { (low + high) / 2.0 };
-        Window { middle: [within(x, half[0], 1.0 - half[0]), within(y, top + half[1], bottom - half[1])], width }
+        // whole pixels keep the picture sharp
+        let whole = |middle: f32, side: f32| ((middle * width - side / 2.0).round() + side / 2.0) / width;
+        Window { middle: [whole(within(x, half[0], 1.0 - half[0]), size[0]), whole(within(y, top + half[1], bottom - half[1]), size[1])], width }
     }
 
     /// Finds the part of the world with the most of the `ends` of the lines, and with `home`, when the frame
@@ -477,29 +515,49 @@ impl Eye {
         }
     }
 
-    /// Fetches what is painted, and has the present part painted when it is another one.
-    fn paint(&mut self, ctx: &egui::Context, window: Window, size: [usize; 2]) {
+    /// Fetches what was painted, and has the present part painted when it is not all there. A map that can
+    /// move gets some of what lies around its frame, too, so that it is there when it moves.
+    fn paint(&mut self, ctx: &egui::Context, window: Window, size: [f32; 2]) {
         if let Some(job) = &self.job {
             match job.try_recv() {
-                Ok((window, size, dark, picture)) => {
-                    let texture = ctx.load_texture("world map", picture, egui::TextureOptions::LINEAR);
-                    self.painted = Some(Painted { window, size, dark, texture });
+                Ok(Painted { width, from, size, dark, picture }) => {
+                    let picture = ctx.load_texture("world map", picture, egui::TextureOptions::LINEAR);
+                    self.painted = Some(Painted { width, from, size, dark, picture });
                     self.job = None;
                 }
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(mpsc::TryRecvError::Disconnected) => self.job = None,
             }
         }
-        let dark = dark();
-        if self.painted.as_ref().is_some_and(|painted| painted.window == window && painted.size == size && painted.dark == dark) {
+        let (dark, width, corner) = (dark(), window.width, window.corner(size));
+        let ends = [[0.0, width], [edge(89.0) * width, edge(-89.0) * width]];
+        let most = ctx.input(|i| i.max_texture_side) as f32;
+        let moves = self.middle.is_some() || self.balance != self.goal;
+        // from where to where it has to be painted, with a share of the frame around it, in the world only
+        let part = |i: usize, around: f32| {
+            let around = if moves && size[i] * 1.5 < most { around * size[i] } else { 0.0 };
+            let (first, last) = (corner[i], corner[i] + size[i]);
+            ((first - around).max(ends[i][0].min(first)).floor(), (last + around).min(ends[i][1].max(last)).ceil())
+        };
+        let there = |painted: &Painted<egui::TextureHandle>| {
+            let covers = |i: usize| {
+                let (from, to) = part(i, 0.06);
+                painted.from[i] <= from && painted.from[i] + painted.size[i] as f32 >= to
+            };
+            painted.width == width && painted.dark == dark && covers(0) && covers(1)
+        };
+        if self.painted.as_ref().is_some_and(there) {
             return;
         }
+        let [(left, right), (top, bottom)] = [part(0, 0.22), part(1, 0.22)];
+        let size = [(right - left) as usize, (bottom - top) as usize];
+        let window = Window { middle: [(left + right) / 2.0 / width, (top + bottom) / 2.0 / width], width };
         let (done, job) = mpsc::channel();
         let ctx = ctx.clone();
         let started = std::thread::Builder::new().name("world map".to_owned()).spawn(move || {
             let picture = mapart::paint(&mapart::world(), &window, size, dark);
-            let _ = done.send((window, size, dark, picture));
-            ctx.request_repaint();
+            let _ = done.send(Painted { width, from: [left, top], size, dark, picture });
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
         });
         self.job = started.is_ok().then_some(job);
     }
@@ -571,6 +629,7 @@ enum Click {
 /// Draws the map with its lines. `small`: a picture in a card, which neither moves nor scrolls.
 fn draw(ui: &mut Ui, rect: Rect, model: &Model, eye: &mut Eye, small: bool) -> Option<Click> {
     let density = ui.ctx().pixels_per_point();
+    let rect = rect.round_to_pixels(density);
     let size = [rect.width() * density, rect.height() * density];
     let response = named(ui.interact(rect, ui.id().with(("world map", small)), if small { Sense::click() } else { Sense::click_and_drag() }), "World map");
     let pointer = zoom::pointer(ui).filter(|at| rect.contains(*at) && response.hovered());
@@ -584,20 +643,21 @@ fn draw(ui: &mut Ui, rect: Rect, model: &Model, eye: &mut Eye, small: bool) -> O
         eye.balance = ui.ctx().animate_value_with_time(ui.id().with(("map balance", small)), eye.goal, time);
     }
     let window = eye.window(size);
-    eye.paint(ui.ctx(), window, [size[0].round() as usize, size[1].round() as usize]);
+    eye.paint(ui.ctx(), window, size);
 
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let round = 8.0;
     painter.rect_filled(rect, round, if dark() { Color32::from_rgb(9, 15, 28) } else { Color32::from_rgb(205, 219, 235) });
     if let Some(painted) = &eye.painted {
         // while a new part is being painted the old one is moved and stretched to fit
-        let whole = painted.size.map(|side| side as f32);
-        let share = |corner: [f32; 2]| {
-            let [x, y] = painted.window.pixel(window.point(corner, size), whole);
-            pos2(x / whole[0], y / whole[1])
-        };
-        let part = Rect::from_min_max(share([0.0, 0.0]), share(size));
-        painter.add(egui::epaint::RectShape::filled(rect, round, Color32::WHITE).with_texture(painted.texture.id(), part));
+        let (stretch, corner) = (window.width / painted.width, window.corner(size));
+        let [x, y] = [0, 1].map(|i| painted.from[i] * stretch - corner[i]);
+        let [wide, high] = painted.size.map(|side| side as f32 * stretch);
+        let picture = Rect::from_min_size(rect.min + vec2(x, y) / density, vec2(wide, high) / density);
+        let share = |at: Pos2| pos2((at.x - picture.left()) / picture.width(), (at.y - picture.top()) / picture.height());
+        let (shown, round) = if picture.expand(0.3 / density).contains_rect(rect) { (rect, round) } else { (picture, 0.0) };
+        let part = Rect::from_min_max(share(shown.min), share(shown.max));
+        painter.add(egui::epaint::RectShape::filled(shown, round, Color32::WHITE).with_texture(painted.picture.id(), part));
     }
     let on_screen = |(lat, lon): (f32, f32)| {
         let [x, y] = window.pixel(mapart::place(lat, lon), size);
@@ -643,7 +703,8 @@ fn draw(ui: &mut Ui, rect: Rect, model: &Model, eye: &mut Eye, small: bool) -> O
         let near = |line: &&Drawn| (line.arc.to - at).length().min(away(&line.points, at) + 3.0);
         named.or_else(|| lines.iter().min_by(|a, b| near(a).total_cmp(&near(b))).filter(|line| near(line) < 11.0))
     });
-    let lit = |line: &Drawn| hovered.is_some_and(|hovered| hovered.route.key == line.route.key) || eye.chosen.as_ref() == Some(&line.route.key);
+    let pointed = eye.pointed.take();
+    let lit = |line: &Drawn| hovered.is_some_and(|hovered| hovered.route.key == line.route.key) || [&eye.chosen, &pointed].iter().any(|key| key.as_ref() == Some(&line.route.key));
     // the quiet ones first, so that the busy ones lie on top
     for line in lines.iter().rev() {
         draw_line(&painter, line, lit(line), eye.chosen.is_some() && !lit(line), time, small);
@@ -727,7 +788,7 @@ fn draw_line(painter: &egui::Painter, line: &Drawn, lit: bool, faded: bool, time
         painter.add(path(wide + 6.0, 0.08 + if lit { 0.06 } else { 0.0 }));
         painter.add(path(wide + 2.6, 0.18));
     }
-    painter.add(path(wide, if route.busy() || lit { 0.95 } else { 0.45 }));
+    painter.add(path(wide, if route.busy() || lit { 0.95 } else { 0.62 }));
 
     // light that runs with the data, in both directions when both are used
     let length = line.arc.points().windows(2).map(|pair| (pair[1] - pair[0]).length()).sum::<f32>().max(1.0);
@@ -853,21 +914,35 @@ fn tip(ui: &mut Ui, route: &Route) {
 
 /// The map in a card. A click opens the network window with it.
 pub fn card(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
-    let mut model = std::mem::take(&mut state.world);
-    let mut eye = std::mem::take(&mut state.world_eye);
-    model.follow(cx.snap, cx.settings);
-    section_icon(ui, Icon::Globe, "WORLD MAP", Some(&model.sentence()));
-    let wide = ui.available_width();
+    state.world.follow(cx.snap, cx.settings);
+    section_icon(ui, Icon::Globe, "WORLD MAP", Some(&state.world.sentence()));
     // the shape of the world, or whatever a card on a full screen has left for it
-    let high = fill_height(ui, (wide * shape()).max(150.0), 1200.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(wide, high.floor()), Sense::hover());
-    match draw(ui, rect, &model, &mut eye, true) {
+    let high = fill_height(ui, (ui.available_width() * shape()).max(150.0), 1200.0);
+    picture(ui, state, "card", high);
+}
+
+/// The map in a tile of the dashboard or the widget.
+pub fn tile(ui: &mut Ui, rect: Rect, cx: &TabCtx, state: &mut TabState) {
+    state.world.follow(cx.snap, cx.settings);
+    let words = state.world.sentence();
+    crate::dashboard::panel(ui, rect, "WORLD MAP", Some(&words), |ui| {
+        let left = ui.available_height();
+        let high = if left.is_finite() && left < 1.0e5 { left } else { ui.available_width() * shape() };
+        picture(ui, state, "tile", high);
+    });
+}
+
+/// The small picture of the map, with an eye of its own for every place where it is.
+fn picture(ui: &mut Ui, state: &mut TabState, name: &str, high: f32) {
+    let place = Id::new(("world map", ui.ctx().viewport_id(), name));
+    let mut eye = state.world_eyes.remove(&place).unwrap_or_default();
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), high.max(50.0).floor()), Sense::hover());
+    match draw(ui, rect, &state.world, &mut eye, true) {
         Some(Click::Line(key)) => open_large(ui, Some(key)),
         Some(_) => open_large(ui, None),
         None => {}
     }
-    state.world = model;
-    state.world_eye = eye;
+    state.world_eyes.insert(place, eye);
 }
 
 /// Height of the world for a width of 1.
@@ -983,7 +1058,7 @@ fn tools(ui: &mut Ui, area: Rect, eye: &mut Eye, model: &Model) {
     // what the colours mean
     let mut x = area.left() + 14.0;
     let y = area.bottom() - 15.0;
-    for (color, words) in [(GREEN, "download"), (BLUE, "upload"), (lerp_color(DIM(), BLUE, 0.35), "open, quiet")] {
+    for (color, words) in [(GREEN, "download"), (BLUE, "upload"), (quiet_color(), "open, quiet")] {
         painter.circle_filled(pos2(x, y), 3.4, color);
         let ink = if dark() { Color32::from_rgb(206, 214, 228) } else { Color32::from_rgb(50, 60, 80) };
         x = painter.text(pos2(x + 8.0, y), Align2::LEFT_CENTER, words, FontId::proportional(10.5), ink).right() + 16.0;
@@ -1002,19 +1077,28 @@ fn explain(ui: &mut Ui, area: Rect, cx: &TabCtx, state: &mut TabState, measure: 
     if !cfg!(windows) || cx.elevated && cx.want_fps.load(Relaxed) && cx.snap.fps.error.is_none() {
         return;
     }
-    let rect = Rect::from_min_max(pos2(area.right() - 318.0_f32.min(area.width() - 60.0), area.top() + 10.0), pos2(area.right() - 10.0, area.top() + 92.0));
-    ui.painter().rect_filled(rect, 9.0, CARD().gamma_multiply(0.94));
-    ui.painter().rect_stroke(rect, 9.0, stroke(1.0, CARD_BORDER()), egui::StrokeKind::Inside);
-    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(10.0)));
-    ui.spacing_mut().item_spacing.y = 6.0;
-    ui.label(RichText::new(here!("These are the open connections. How much goes through each of them Windows tells only to an administrator.")).size(10.5).color(MUTED()));
-    measure(&mut ui, state);
+    let rect = Rect::from_min_max(pos2(area.right() - 318.0_f32.min(area.width() - 60.0), area.top() + 10.0), pos2(area.right() - 10.0, area.top() + 110.0));
+    // the box ends where its words end
+    let (back, edge) = (ui.painter().add(Shape::Noop), ui.painter().add(Shape::Noop));
+    let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(10.0)));
+    inside.spacing_mut().item_spacing.y = 6.0;
+    inside.label(RichText::new(here!("These are the open connections. How much goes through each of them Windows tells only to an administrator.")).size(10.5).color(MUTED()));
+    measure(&mut inside, state);
+    let rect = rect.with_max_y(inside.min_rect().bottom() + 10.0);
+    ui.painter().set(back, egui::epaint::RectShape::filled(rect, 9.0, CARD().gamma_multiply(0.94)));
+    ui.painter().set(edge, egui::epaint::RectShape::stroke(rect, 9.0, stroke(1.0, CARD_BORDER()), egui::StrokeKind::Inside));
 }
 
 const PLACES: [Column; 3] = [
     words("Place", 0.0, 0, "Where the server stands, as far as it can be known without asking anybody."),
     numbers("Down", 74.0, 0, "What comes from there now."),
     numbers("Up", 74.0, 0, "What goes there now."),
+];
+
+/// The same while only the open connections are known.
+const PLACES_OPEN: [Column; 2] = [
+    words("Place", 0.0, 0, "Where the server stands, as far as it can be known without asking anybody."),
+    numbers("Connections", 84.0, 0, "How many connections lead there."),
 ];
 
 /// All places, the busiest first.
@@ -1024,8 +1108,14 @@ fn places(ui: &mut Ui, cx: &TabCtx, model: &Model, eye: &mut Eye) {
         return;
     }
     let measured = cx.snap.net_ends_available;
-    let height = ui.available_height();
-    let table = Table { clicks: Clicks::Choose, row: 36.0, rest: 120.0, least: 300.0, ..Table::new("map_places", if measured { &PLACES } else { &PLACES[..1] }, height) };
+    const HIGH: f32 = 36.0;
+    const GRAPHS: f32 = 96.0;
+    // when the list leaves room below it, the speeds of all lines stand there
+    let room = ui.available_height();
+    let list = 26.0 + model.routes.len() as f32 * HIGH;
+    let graphs = measured && room.is_finite() && room - list >= GRAPHS;
+    let height = if graphs { list } else { room };
+    let table = Table { clicks: Clicks::Choose, row: HIGH, rest: 120.0, least: 300.0, ..Table::new("map_places", if measured { &PLACES } else { &PLACES_OPEN }, height) };
     let answer = table.show(ui, model.routes.len(), &mut |line, pen| {
         let route = &model.routes[line];
         pen.about(&route.key, false);
@@ -1036,10 +1126,20 @@ fn places(ui: &mut Ui, cx: &TabCtx, model: &Model, eye: &mut Eye) {
         if measured {
             pen.colored_number(&unless_zero(route.down.floor(), || fmt_net_rate(route.down)), GREEN);
             pen.colored_number(&unless_zero(route.up.floor(), || fmt_net_rate(route.up)), BLUE);
+        } else {
+            pen.number(&route.peers.len().to_string());
+        }
+        if pen.near {
+            eye.pointed = Some(route.key.clone());
         }
     });
     if let Some(line) = answer.clicked {
         eye.chosen = model.routes.get(line).map(|route| route.key.clone());
+    }
+    if graphs {
+        ui.add_space(4.0);
+        section_icon(ui, Icon::Chart, "ALL LINES", Some("2 minutes"));
+        speeds(ui, (ui.available_height() - 2.0).clamp(50.0, 220.0), &model.whole);
     }
 }
 
@@ -1071,8 +1171,13 @@ fn details(ui: &mut Ui, cx: &TabCtx, model: &Model, route: &Route, eye: &mut Eye
         ui.label(RichText::new(format!("In the network of {}", owners.iter().take(5).copied().collect::<Vec<_>>().join(", "))).size(11.0).color(MUTED()));
     }
     let far = route.at.zip(model.home.as_ref()).map(|(at, home)| kilometres(at, home.at));
+    let (ping, caption) = match route.ping {
+        Some(ms) => (format!("{ms:.0} ms"), "answers in"),
+        None if route.silent => ("silent".to_owned(), "to a ping"),
+        None => (crate::table::NOTHING.to_owned(), "answers in"),
+    };
     let tiles = vec![
-        (route.ping.map_or(crate::table::NOTHING.to_owned(), |ms| format!("{ms:.0} ms")), "answers in", TEXT(), "How long a question takes to there and back. Many servers do not answer such questions.".to_owned()),
+        (ping, caption, TEXT(), "How long a question takes to there and back. Many servers do not answer such questions.".to_owned()),
         (
             far.map_or("near".to_owned(), |km| if km < 50.0 { "near".to_owned() } else { format!("{:.0} km", (km / 10.0).round() * 10.0) }),
             "away",
@@ -1084,13 +1189,14 @@ fn details(ui: &mut Ui, cx: &TabCtx, model: &Model, route: &Route, eye: &mut Eye
     ];
     number_tiles(ui, 68.0, if measured { &tiles } else { &tiles[..2] });
     small(ui, route.how.words());
-    if measured {
-        if let Some(track) = model.tracks.get(&route.key) {
-            speeds(ui, route, track);
-        }
+    let programs = route.programs();
+    if let Some(track) = model.tracks.get(&route.key).filter(|_| measured) {
+        // the graphs take the height that the lists below them do not need
+        let lists = programs.len().min(6) as f32 * 30.0 + Table::natural(route.peers.len(), 12, false) + 76.0;
+        let room = ui.available_height();
+        speeds(ui, if room.is_finite() { (room - lists).clamp(58.0, 190.0) } else { 58.0 }, track);
     }
 
-    let programs = route.programs();
     section(ui, "PROGRAMS", Some(&programs.len().to_string()));
     for (pid, name, down, up, _) in programs.iter().take(6) {
         let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
@@ -1144,11 +1250,12 @@ fn details(ui: &mut Ui, cx: &TabCtx, model: &Model, route: &Route, eye: &mut Eye
 }
 
 /// Download and upload of the last two minutes, side by side.
-fn speeds(ui: &mut Ui, route: &Route, track: &VecDeque<(f32, f32)>) {
+fn speeds(ui: &mut Ui, high: f32, track: &VecDeque<(f32, f32)>) {
     const GAP: f32 = 6.0;
-    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
     let wide = (area.width() - GAP) / 2.0;
-    for (i, (name, bps, color)) in [("Down", route.down, GREEN), ("Up", route.up, BLUE)].into_iter().enumerate() {
+    let (down, up) = track.back().copied().unwrap_or_default();
+    for (i, (name, bps, color)) in [("Down", f64::from(down), GREEN), ("Up", f64::from(up), BLUE)].into_iter().enumerate() {
         let rect = Rect::from_min_size(area.min + vec2(i as f32 * (wide + GAP), 0.0), vec2(wide, area.height()));
         let painter = ui.painter();
         painter.rect_filled(rect, 7.0, faint(5));

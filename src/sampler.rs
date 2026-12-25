@@ -573,7 +573,7 @@ fn run(shared: Arc<Mutex<Shared>>, interval_ms: Arc<AtomicU64>, ctx: egui::Conte
             }
         }
         // connection table every 2 s (no administrator needed)
-        if !lean && connections_at.map(|t| t.elapsed() >= Duration::from_millis(1900)).unwrap_or(true) {
+        if (!lean || crate::worldmap::on_screen()) && connections_at.map(|t| t.elapsed() >= Duration::from_millis(1900)).unwrap_or(true) {
             connections_cache = crate::sources::net::connections();
             connections_at = Some(Instant::now());
         }

@@ -217,7 +217,7 @@ pub struct TabState {
     pub network: crate::netwindow::View,
     /// What goes where in the world, and the map of it on the Network tab.
     pub world: crate::worldmap::Model,
-    pub world_eye: crate::worldmap::Eye,
+    pub world_eyes: std::collections::HashMap<Id, crate::worldmap::Eye>,
     /// Programs that may not use the internet.
     pub blocker: crate::blocklist::Blocker,
     pub sys_report: Option<String>,
@@ -283,7 +283,7 @@ impl Default for TabState {
             settings_view: crate::tabs_settings::View::default(),
             network: Default::default(),
             world: Default::default(),
-            world_eye: Default::default(),
+            world_eyes: Default::default(),
             blocker: Default::default(),
             sys_report: None,
             training: Default::default(),

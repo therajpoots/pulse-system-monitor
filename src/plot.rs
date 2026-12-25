@@ -28,11 +28,13 @@ pub struct Line {
     /// Draws the line against this value of its own instead of the shared axis.
     pub own_top: Option<f64>,
     pub area: bool,
+    /// Every point is marked: they stand for themselves, the line only leads from one to the next.
+    pub dots: bool,
 }
 
 impl Line {
     pub fn new(name: impl Into<String>, color: Color32, points: Vec<(f64, f64)>, unit: &'static str) -> Self {
-        Self { name: name.into(), color, points, unit, decimals: None, own_top: None, area: false }
+        Self { name: name.into(), color, points, unit, decimals: None, own_top: None, area: false, dots: false }
     }
     pub fn decimals(mut self, digits: usize) -> Self {
         self.decimals = Some(digits);
@@ -44,6 +46,10 @@ impl Line {
     }
     pub fn area(mut self) -> Self {
         self.area = true;
+        self
+    }
+    pub fn dots(mut self) -> Self {
+        self.dots = true;
         self
     }
     fn text(&self, value: f64) -> String {
@@ -324,6 +330,9 @@ impl Plot {
                 }
             }
             flush(&mut segment);
+            for (x, v) in line.points.iter().filter(|p| line.dots && p.1.is_finite() && p.0 >= x0 && p.0 <= x1) {
+                painter.circle_filled(pos2(x_of(*x), y_of(line, *v)), 2.6, line.color);
+            }
             if let Some((x, v)) = line.points.iter().rev().find(|p| p.1.is_finite() && p.0 <= x1 && p.0 >= x0) {
                 painter.circle_filled(pos2(x_of(*x), y_of(line, *v)), 2.3, line.color);
             }

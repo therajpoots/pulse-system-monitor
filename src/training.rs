@@ -94,7 +94,7 @@ pub struct Mean {
 }
 
 impl Mean {
-    fn add(&mut self, value: Option<f32>, dt: f64) {
+    pub fn add(&mut self, value: Option<f32>, dt: f64) {
         if let Some(v) = value.filter(|v| v.is_finite()) {
             self.sum += v as f64 * dt;
             self.weight += dt;
@@ -103,10 +103,10 @@ impl Mean {
     pub fn get(&self) -> Option<f32> {
         (self.weight > 0.0).then(|| (self.sum / self.weight) as f32)
     }
-    fn save(&self) -> String {
+    pub fn save(&self) -> String {
         format!("{:.3}/{:.1}", self.sum, self.weight)
     }
-    fn load(text: &str) -> Mean {
+    pub fn load(text: &str) -> Mean {
         let mut parts = text.split('/').map(|p| p.parse::<f64>().unwrap_or(0.0));
         Mean { sum: parts.next().unwrap_or(0.0), weight: parts.next().unwrap_or(0.0) }
     }

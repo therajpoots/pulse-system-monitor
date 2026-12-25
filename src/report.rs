@@ -105,6 +105,14 @@ pub fn network_csv(snap: &Snapshot, utc_offset: i64) -> std::io::Result<PathBuf>
     Ok(path)
 }
 
+/// Any table, as "<name>-<time>.csv" in the folder of the reports. Returns the file path.
+pub fn save_table(name: &str, table: &str, utc_offset: i64) -> std::io::Result<PathBuf> {
+    let path = reports_dir().join(format!("{name}-{}.csv", stamp(crate::when::now(), utc_offset)));
+    // the mark at the beginning tells Excel how the letters are written
+    std::fs::write(&path, format!("\u{feff}{table}"))?;
+    Ok(path)
+}
+
 /// Human-readable system report: hardware, adapters, current readings.
 pub fn system_text(snap: &Snapshot, info: &StaticInfo, utc_offset: i64) -> std::io::Result<PathBuf> {
     let mut o = String::new();

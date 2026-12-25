@@ -462,6 +462,9 @@ fn readings(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
         tabs::fps_controls(ui, cx, state);
         crate::tabs_fps::watched_pills(ui, state);
         small(ui, "One switch for both: the frames of every game and how much each program sends and receives.");
+        let st = &mut state.settings;
+        switch_row(ui, &mut st.fps_log, "Keep a history of your games", "Every session with its frame rate, lows, temperatures and curve. It stands on the FPS page, under History");
+        left_out(ui, "Not written down; a click brings it back", &mut st.fps_not);
     });
     more_readings(flow, state);
 }
@@ -470,7 +473,7 @@ fn more_readings(flow: &mut Flow, state: &mut TabState) {
     let st = &mut state.settings;
     flow.card(|ui| {
         section(ui, "INTERNET CHECK", None);
-        switch_row(ui, &mut st.ping_enabled, "Measure the connection", "One tiny packet per second to the internet and to your router: ping, jitter, lost packets");
+        switch_row(ui, &mut st.ping_enabled, "Measure the connection", "One tiny packet per second to the internet and to your router: ping, jitter, lost packets. While the world map is open, now and then one to the servers on it");
         if st.ping_enabled {
             field_row(ui, "Asks", |ui| {
                 ui.add(egui::TextEdit::singleline(&mut st.ping_target).desired_width(150.0).hint_text(hint("1.1.1.1 or a name")));

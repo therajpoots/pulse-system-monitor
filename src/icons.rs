@@ -66,10 +66,22 @@ pub fn for_title(title: &str) -> Icon {
     let has = |k: &str| t.contains(k);
     if has("SHUT DOWN") {
         Icon::Power
-    } else if t == "PLACES" {
+    } else if t == "PLACES" || t == "WORLD MAP" {
         Icon::Globe
+    } else if t == "SERVERS" {
+        Icon::Database
     } else if t == "THIS LINE" {
         Icon::Target
+    } else if t == "GAMES" {
+        Icon::Fps
+    } else if t == "OVER TIME" {
+        Icon::Chart
+    } else if t == "SESSIONS" {
+        Icon::List
+    } else if t == "SESSION" {
+        Icon::Clock
+    } else if t == "TWO SESSIONS" {
+        Icon::Gauge
     } else if has("HEAVY") {
         Icon::Gauge
     } else if has("LIMITS") {

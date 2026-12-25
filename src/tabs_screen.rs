@@ -714,21 +714,7 @@ fn counting(ui: &mut Ui, set: &mut UserSettings, view: &mut View) {
     if let Some(key) = choice_field(ui, "Nobody is here after", "Without a touch of mouse or keyboard. Films, calls and games count on.", &set.screen_idle_min.to_string(), &idle) {
         set.screen_idle_min = key.parse().unwrap_or(3);
     }
-    if !set.screen_not.is_empty() {
-        ui.label(RichText::new("Not counted; a click counts it again").size(11.0).color(MUTED()));
-        let mut back = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
-            for (i, name) in set.screen_not.iter().enumerate() {
-                if ghost_button(ui, Some(Icon::Close), name, MUTED()).clicked() {
-                    back = Some(i);
-                }
-            }
-        });
-        if let Some(i) = back {
-            set.screen_not.remove(i);
-        }
-    }
+    left_out(ui, "Not counted; a click counts it again", &mut set.screen_not);
     ui.add_space(2.0);
     if sure_button(ui, Icon::Trash, "Delete everything counted", "Really delete all days?") {
         screentime::delete_all();

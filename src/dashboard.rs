@@ -738,16 +738,18 @@ pub(crate) fn network_panel(ui: &mut Ui, rect: Rect, cx: &TabCtx) {
         let tx_hist = recent("net.tx");
         let max = rx_hist.iter().chain(tx_hist.iter()).copied().filter(|v| v.is_finite()).fold(0.0f32, f32::max).max(1.0) * 1.1;
         let wide = ui.available_width() >= 430.0;
+        // what the two numbers and the gaps between them leave
+        let trace = vec2(((ui.available_width() - 270.0) / 2.0).clamp(24.0, 110.0), 30.0);
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(118.0, 34.0), Sense::hover());
             ui.painter().text(pos2(r.left(), r.top() + 10.0), Align2::LEFT_CENTER, fmt_net_rate(rx), FontId::monospace(16.0), GREEN);
             ui.painter().text(pos2(r.left(), r.top() + 26.0), Align2::LEFT_CENTER, "DOWNLOAD", FontId::proportional(9.0), DIM());
-            sparkline(ui, &rx_hist, max, GREEN, vec2(if wide { 110.0 } else { 70.0 }, 30.0), 90);
+            sparkline(ui, &rx_hist, max, GREEN, trace, 90);
             ui.add_space(8.0);
             let (r, _) = ui.allocate_exact_size(vec2(118.0, 34.0), Sense::hover());
             ui.painter().text(pos2(r.left(), r.top() + 10.0), Align2::LEFT_CENTER, fmt_net_rate(tx), FontId::monospace(16.0), BLUE);
             ui.painter().text(pos2(r.left(), r.top() + 26.0), Align2::LEFT_CENTER, "UPLOAD", FontId::proportional(9.0), DIM());
-            sparkline(ui, &tx_hist, max, BLUE, vec2(if wide { 110.0 } else { 70.0 }, 30.0), 90);
+            sparkline(ui, &tx_hist, max, BLUE, trace, 90);
         });
         crate::tabs::link_quality(ui, cx, !wide);
         ui.add_space(2.0);

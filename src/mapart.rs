@@ -92,6 +92,11 @@ impl Window {
         [(at[0] - self.middle[0]) * self.width + size[0] / 2.0, (at[1] - self.middle[1]) * self.width + size[1] / 2.0]
     }
 
+    /// The first pixel of a picture of this size, counted from the north-western corner of the world.
+    pub fn corner(&self, size: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|i| (self.middle[i] * self.width - size[i] / 2.0).round())
+    }
+
     pub fn point(&self, pixel: [f32; 2], size: [f32; 2]) -> [f32; 2] {
         [(pixel[0] - size[0] / 2.0) / self.width + self.middle[0], (pixel[1] - size[1] / 2.0) / self.width + self.middle[1]]
     }

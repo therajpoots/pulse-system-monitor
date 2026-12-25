@@ -80,6 +80,8 @@ mod engine;
 mod flash;
 mod footer;
 mod fpshold;
+mod fps_past;
+mod fpsruns;
 mod framestats;
 mod geo;
 mod health;
@@ -661,6 +663,7 @@ impl App {
             tab_state.reliability.show(section);
             tab_state.disk.show(section);
             tab_state.network.open_page(section);
+            tab_state.fps.open(section);
         }
         let mut tab = tab;
         let mut dash_tab = None;

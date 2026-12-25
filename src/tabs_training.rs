@@ -1018,8 +1018,6 @@ fn comparison(ui: &mut Ui, cx: &TabCtx, a: &Record, b: &Record, view: &mut View)
 
     let num = |v: Option<f32>| v.map(|v| v as f64);
     let positive = |v: f64| (v > 0.0).then_some(v);
-    // name, A, B, how to write it, and whether less is better (None = neither)
-    type Row = (&'static str, Option<f64>, Option<f64>, fn(f64) -> String, Option<bool>);
     let rows: [Row; 11] = [
         ("Running time", Some(a.seconds(a.ended)), Some(b.seconds(b.ended)), |v| fmt_duration(v), Some(true)),
         ("Average GPU load", num(a.load.get()), num(b.load.get()), |v| format!("{v:.0} %"), Some(false)),
@@ -1033,10 +1031,30 @@ fn comparison(ui: &mut Ui, cx: &TabCtx, a: &Record, b: &Record, view: &mut View)
         ("Lowest loss", a.best_loss, b.best_loss, short, Some(true)),
         ("Last loss", a.loss, b.loss, short, Some(true)),
     ];
+    compare_rows(ui, &rows);
+    ui.add_space(4.0);
+    let height = (fill_height(ui, 200.0, 2000.0) - 40.0).clamp(100.0, 480.0);
+    if a.losses.len() >= 2 && b.losses.len() >= 2 {
+        loss_plot(ui, Id::new("compare_loss"), &[("loss of A", accent(), a.losses.as_slice()), ("loss of B", ORANGE, b.losses.as_slice())], height);
+    } else {
+        let points = |r: &Record| -> Vec<(f64, f64)> { r.curve.iter().enumerate().map(|(i, p)| ((i as f64 + 0.5) * r.curve_step as f64, p[0] as f64)).collect() };
+        let lines = [Line::new("GPU load of A", accent(), points(a), "%").decimals(0), Line::new("GPU load of B", ORANGE, points(b), "%").decimals(0)];
+        Plot { height, range: Some((0.0, 100.0)), ..Plot::default() }.show(ui, Id::new("compare_load"), &lines);
+    }
+    if ghost_button(ui, Some(Icon::Close), "Back to one run", accent()).clicked() {
+        view.against = None;
+    }
+}
+
+/// A line of a comparison: name, A, B, how to write it, and whether less is better (None = neither).
+pub(crate) type Row = (&'static str, Option<f64>, Option<f64>, fn(f64) -> String, Option<bool>);
+
+/// Two things side by side, with the change from the first to the second.
+pub(crate) fn compare_rows(ui: &mut Ui, rows: &[Row]) {
     let width = ui.available_width();
     let at = [0.0, 0.40, 0.62, 0.84].map(|share| share * width);
     let mut line = 0;
-    for (name, va, vb, write, less) in rows {
+    for &(name, va, vb, write, less) in rows {
         if va.is_none() && vb.is_none() {
             continue;
         }
@@ -1051,21 +1069,16 @@ fn comparison(ui: &mut Ui, cx: &TabCtx, a: &Record, b: &Record, view: &mut View)
         painter.text(pos2(rect.left() + 6.0, y), Align2::LEFT_CENTER, name, FontId::proportional(11.0), MUTED());
         painter.text(pos2(rect.left() + at[1], y), Align2::LEFT_CENTER, text(va), FontId::monospace(11.0), TEXT());
         painter.text(pos2(rect.left() + at[2], y), Align2::LEFT_CENTER, text(vb), FontId::monospace(11.0), TEXT());
-        if let Some((change, color)) = change(va, vb, less) {
+        // percent of a temperature say nothing
+        let degrees = write(0.0).contains('\u{b0}');
+        let warmer = |a: f64, b: f64| format!("{:+.0}\u{b0}", (b - a) * if fahrenheit() { 1.8 } else { 1.0 });
+        let changed = change(va, vb, less).map(|(text, color)| match (va, vb) {
+            (Some(a), Some(b)) if degrees && text != "same" => (warmer(a, b), color),
+            _ => (text, color),
+        });
+        if let Some((change, color)) = changed {
             painter.text(pos2(rect.left() + at[3], y), Align2::LEFT_CENTER, change, FontId::monospace(11.0), color);
         }
-    }
-    ui.add_space(4.0);
-    let height = (fill_height(ui, 200.0, 2000.0) - 40.0).clamp(100.0, 480.0);
-    if a.losses.len() >= 2 && b.losses.len() >= 2 {
-        loss_plot(ui, Id::new("compare_loss"), &[("loss of A", accent(), a.losses.as_slice()), ("loss of B", ORANGE, b.losses.as_slice())], height);
-    } else {
-        let points = |r: &Record| -> Vec<(f64, f64)> { r.curve.iter().enumerate().map(|(i, p)| ((i as f64 + 0.5) * r.curve_step as f64, p[0] as f64)).collect() };
-        let lines = [Line::new("GPU load of A", accent(), points(a), "%").decimals(0), Line::new("GPU load of B", ORANGE, points(b), "%").decimals(0)];
-        Plot { height, range: Some((0.0, 100.0)), ..Plot::default() }.show(ui, Id::new("compare_load"), &lines);
-    }
-    if ghost_button(ui, Some(Icon::Close), "Back to one run", accent()).clicked() {
-        view.against = None;
     }
 }
 

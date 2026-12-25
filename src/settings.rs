@@ -299,6 +299,10 @@ pub struct UserSettings {
     pub screen_goal_min: u32,
     pub screen_break_min: u32,
 
+    /// Keep a record of every game session, and the programs that are left out.
+    pub fps_log: bool,
+    pub fps_not: Vec<String>,
+
     /// Where this PC stands on the world map, "52.52,13.40"; empty = going by its time zone.
     pub map_home: String,
 
@@ -460,6 +464,8 @@ impl Default for UserSettings {
             screen_not: Vec::new(),
             screen_goal_min: 0,
             screen_break_min: 0,
+            fps_log: true,
+            fps_not: Vec::new(),
             map_home: String::new(),
             update_check: true,
             update_skip: String::new(),
@@ -826,6 +832,8 @@ impl UserSettings {
             screen_not: store.get("screen_not").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             screen_goal_min: f("screen_goal_min", 0.0).clamp(0.0, 1440.0) as u32,
             screen_break_min: f("screen_break_min", 0.0).clamp(0.0, 600.0) as u32,
+            fps_log: b("fps_log", d.fps_log),
+            fps_not: store.get("fps_not").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             map_home: text("map_home", &d.map_home),
             update_check: b("update_check", d.update_check),
             update_skip: text("update_skip", &d.update_skip),
@@ -996,6 +1004,8 @@ impl UserSettings {
         store.set("screen_not", self.screen_not.join("|"));
         store.set("screen_goal_min", self.screen_goal_min.to_string());
         store.set("screen_break_min", self.screen_break_min.to_string());
+        store.set("fps_log", flag(self.fps_log));
+        store.set("fps_not", one_line(&self.fps_not.join("|")));
         store.set("map_home", one_line(&self.map_home));
         store.set("update_check", flag(self.update_check));
         store.set("update_skip", self.update_skip.clone());

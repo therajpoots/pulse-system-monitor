@@ -1,10 +1,10 @@
 # Everything Pulse can do
 
-The complete list for version 0.6. For a first look see the [README](README.md).
+The complete list for version 0.7. For a first look see the [README](README.md).
 
 Every number is read live from the system, the drivers or the hardware. Nothing is estimated or made up: what a PC does not report is shown as "not reported".
 
-**In short:** one file of about 11 MB, no installer, 0.1 to 0.7 % of the processor and 60 to 110 MB of memory, written in Rust (egui, OpenGL). Without a graphics driver, in a virtual machine or over Remote Desktop the processor draws, with fewer pictures per second.
+**In short:** one file of about 12 MB, no installer, 0.1 to 0.7 % of the processor and 60 to 110 MB of memory, written in Rust (egui, OpenGL). Without a graphics driver, in a virtual machine or over Remote Desktop the processor draws, with fewer pictures per second.
 
 - [Pages](#pages)
 - [Windows of Pulse](#windows-of-pulse)
@@ -47,7 +47,7 @@ Every drive with load, speed, operations, answer time and queue, health data (we
 
 ### Network
 
-Speed, ping, jitter and loss to the internet and to the router, the programs that use the line, adapters with addresses, Wi-Fi signal and link speed, TCP connections and packets that had to be sent twice. The network window goes further, see below.
+Speed, ping, jitter and loss to the internet and to the router, the programs that use the line, adapters with addresses, Wi-Fi signal and link speed, TCP connections and packets that had to be sent twice. A world map shows where the data goes. The network window goes further, see below.
 
 ### Power
 
@@ -58,6 +58,8 @@ The battery like the one of an electric car, charge rate, voltage, capacity, wea
 ### FPS
 
 All programs that draw, at the same time: FPS, average, 1 % and 0.1 % low, time of every frame, stutters with their reason, how evenly the frames come, and whether the graphics card or the processor holds the program back. Programs can be ticked to follow several at once. When a program is minimised its last values stay. DirectX 9 to 12, Vulkan and OpenGL. Nothing is put into a game. Needs administrator rights.
+
+**History:** every session of a game that lasts more than a minute, with average, 1 % and 0.1 % low, longest frame, stutters, load, temperature, power and memory of the graphics card, processor, screen, driver, and the curve of frame rate, lows, load and temperature. All sessions of a game in one graph, two sessions compared, a note to each, a table for Excel. The last 400 sessions are kept. Browsers, video players and chat programs are left out unless they are watched; the time a game is minimised or behind other windows does not count.
 
 ### Load monitoring
 
@@ -128,9 +130,10 @@ Everything about the hardware, like CPU-Z: processor with caches and instruction
 - **Window** with all pages, cards arrange themselves in one to four columns
 - **Full screen** (`F11`): a dashboard in your own arrangement, nothing scrolls but the cards that hold more than they show
 - **Bar:** a slim strip or a small block
-- **Widget:** a window of its own, 26 kinds of tiles on a grid, any shape, with its own colour, opacity and pace. The tiles fill the window at every size. It can stay alone when the main window is closed, and Pulse then reads much less
+- **Widget:** a window of its own, 27 kinds of tiles on a grid, any shape, with its own colour, opacity and pace. The tiles fill the window at every size. It can stay alone when the main window is closed, and Pulse then reads much less
 - **Overlay** for games: nine places or dragged anywhere, size, opacity, and nine lines to choose from. `Ctrl+Shift+O`
 - **Network window:** traffic of up to 24 hours, all programs with a pattern (*uploads nonstop*, *regular signal* with its rhythm, *bursts*, *active*), where each one sends to with name, owner of the address and service, all open connections, the adapters, and what is blocked
+- **World map** in the network window, on the Network page and as a tile: a line to every place, light in the direction of the data, zoom with the wheel, drag to move. A click on a line opens its programs, servers, speeds of the last two minutes, distance and answer time. Places come from lists inside the program: the names of servers, what operators and clouds publish, and the countries of the registries. Addresses that answer in many cities at once (Cloudflare, Google and others) stand near your PC, and so does a server that answers faster than its supposed distance allows. Without administrator rights it shows the open connections, with them also how much goes where
 - **Icon next to the clock** with the load of the graphics card, the processor or a temperature, and on laptops with a charge limit a battery icon beside it
 
 ## Where the numbers come from
@@ -143,6 +146,7 @@ Everything about the hardware, like CPU-Z: processor with caches and instruction
 | Event tracing for Windows | every frame of every program, and the traffic of every program (administrator) |
 | ICMP echo | ping, jitter and loss to the internet and the router, once a second |
 | Connection tables, adapter list, WLAN API | connections with their program, addresses, Wi-Fi |
+| Lists inside the program (December 2026) | company and place of an address: registries, network operators, cloud providers, airports; the map itself from Natural Earth |
 | Battery driver, firmware | charge, rate, voltage, wear, charge limit, fan speeds |
 | NVMe health log and identify data | wear, spare, errors, temperature, limits of the drive |
 | SMBIOS, CPUID, PCI | mainboard, memory modules, processor, link speeds |
@@ -166,7 +170,7 @@ The limits can be changed under *Settings > Warnings*.
 
 ## Alerts
 
-GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready, scheduled cleaning done, planned shutdown in one minute.
+GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready, scheduled cleaning done, a game is over with its frame rate, planned shutdown in one minute.
 
 As a notification of Windows, with a sound of your choice, or on the phone through ntfy, Telegram or Discord. With quiet hours, and every message can be tried.
 
@@ -176,7 +180,7 @@ As a notification of Windows, with a sound of your choice, or on the phone throu
 - **Look:** dark, light or like Windows, any accent colour, size of everything, columns, units
 - **Layouts:** tiles on top, arrangement of dashboard, board and bar, the widget with colour, opacity and pace
 - **Overlay:** place, lines, size, background, preview in real size
-- **Readings:** FPS and data use, ping target, history and how long it is kept
+- **Readings:** FPS and data use, history of the games, ping target, history and how long it is kept
 - **Load monitoring, Alerts, Benchmarks, Warnings, Data**
 
 ## Command line
@@ -185,7 +189,7 @@ As a notification of Windows, with a sound of your choice, or on the phone throu
 |---|---|
 | `--widget`, `--board`, `--bar`, `--dashboard` | how Pulse starts |
 | `--tab <page>` | overview, diagnosis, gpu, cpu, memory, storage, network, power, fps, training, history, screen, reliability, alerts, processes, clean, control, bench, system, settings |
-| `--section <name>` | a section of the settings, for example `Overlay` |
+| `--section <name>` | a section of a page: `Overlay` in the settings, `History` with `--tab fps`, `Map` with `--network` |
 | `--overlay`, `--settings`, `--network` | opens that window as well |
 | `--edit` | starts with the arrangement of the tiles |
 | `--fps` | measures frames (administrator) |
@@ -207,13 +211,13 @@ The same program for x86-64 Linux with glibc 2.28 or later, under X11 and Waylan
 - **Send a command:** all 31 signals of Linux, `nice`, `ionice`, `taskset`, pauses for a while and restarts: 57 commands
 - **Limits:** processor and memory of a program, through control groups of systemd
 - **Charge limit:** where the kernel offers it (`charge_control_end_threshold`); the change asks for the password
-- **Not there yet:** FPS and the overlay, the benchmark of the graphics card, the reliability page, the firewall, the traffic of each program, the icon in the panel. Screen time needs X11, Hyprland or Sway, and knows programs but not websites
+- **Not there yet:** FPS with its history and the overlay, the benchmark of the graphics card, the reliability page, the firewall, the traffic of each program (the world map shows the open connections), the icon in the panel. Screen time needs X11, Hyprland or Sway, and knows programs but not websites
 
 ## Files and privacy
 
-Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, records of GPU jobs, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. On Linux it is `~/.local/share/pulse`. The installed Pulse always uses that place. Delete the folder to begin anew.
+Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, records of GPU jobs and game sessions, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. On Linux it is `~/.local/share/pulse`. The installed Pulse always uses that place. Delete the folder to begin anew.
 
-There is no account and no telemetry. Pulse goes to the internet only for the ping, for an internet benchmark you start, for messages to your phone you set up, and once a day to GitHub to look for a new version (can be switched off).
+There is no account and no telemetry. Pulse goes to the internet only for the ping (also of the servers on the world map while it is open), for an internet benchmark you start, for messages to your phone you set up, and once a day to GitHub to look for a new version (can be switched off).
 
 The one thing it leaves outside its folder is what you switch on yourself: the start with Windows and rules of the firewall. Both are taken back in Pulse.
 
@@ -223,6 +227,7 @@ The one thing it leaves outside its folder is what you switch on yourself: the s
 - **Processor power and the temperature of single cores** would need a driver in the kernel of Windows. Pulse shows the thermal zone instead
 - **Power of the whole PC** is known only on battery
 - **Fan speed:** read on HP laptops, set only on NVIDIA cards with a fan of their own whose driver allows it
+- **World map:** the lists know the city of servers in clouds and of many networks, of others only the country. They are as old as this version of Pulse
 - **Overlay:** never over exclusive full screen, because that needs code inside the game
 - **Limits, pauses and hidden windows** end when Pulse closes. The charge limit goes on. While a laptop is switched off or asleep it charges as usual
 - **Screen time** counts only while Pulse runs, and websites only where the browser shows the address

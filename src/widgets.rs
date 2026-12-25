@@ -172,6 +172,32 @@ pub fn kept<T: Clone + Send + Sync + 'static>(ui: &Ui, name: &str, seconds: f64,
     value
 }
 
+/// Names that are left out of something; a click on one takes it off the list. Tells whether that happened.
+pub fn left_out(ui: &mut Ui, title: &str, names: &mut Vec<String>) -> bool {
+    if names.is_empty() {
+        return false;
+    }
+    ui.label(RichText::new(title).size(11.0).color(MUTED()));
+    let mut back = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+        for (i, name) in names.iter().enumerate() {
+            if ghost_button(ui, Some(crate::icons::Icon::Close), name, MUTED()).clicked() {
+                back = Some(i);
+            }
+        }
+    });
+    if let Some(i) = back {
+        names.remove(i);
+    }
+    back.is_some()
+}
+
+/// The value is made again at the next look.
+pub fn forget_kept<T: Clone + Send + Sync + 'static>(ui: &Ui, name: &str) {
+    ui.data_mut(|d| d.remove::<(f64, T)>(egui::Id::new(("kept", name))));
+}
+
 // ---- widgets ---------------------------------------------------------------
 
 /// A 270° arc gauge with a big value in the middle and a label underneath.
