@@ -9,6 +9,7 @@
 [![Downloads](https://img.shields.io/github/downloads/therajpoots/pulse-system-monitor/total?color=58a6ff)](https://github.com/therajpoots/pulse-system-monitor/releases)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-4c9a2a)](LICENSE)
 
 ### [Download Pulse.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe)
 
@@ -258,7 +259,7 @@ The program is then `target/release/pulse.exe`. `cargo test` runs the tests. Eve
 
 ## Licence
 
-No licence has been chosen yet. Use the program as you like, and please ask before you reuse the source in software of your own.
+[MIT](LICENSE): use, change and share it as you like, also in software of your own, as long as the notice in the licence stays with it.
 
 ## Help and ideas
 
