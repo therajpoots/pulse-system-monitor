@@ -341,6 +341,8 @@ pub fn dot_grid(painter: &egui::Painter, rect: egui::Rect) {
 }
 
 pub fn apply(ctx: &egui::Context) {
+    // egui keeps a style for each of the two and would change to its own one with the colours of the system
+    ctx.set_theme(if dark() { egui::Theme::Dark } else { egui::Theme::Light });
     let p = palette();
     let mut style = (*ctx.style()).clone();
     style.visuals = if dark() { egui::Visuals::dark() } else { egui::Visuals::light() };
@@ -375,4 +377,22 @@ pub fn apply(ctx: &egui::Context) {
     style.text_styles.insert(egui::TextStyle::Monospace, FontId::monospace(11.5));
     style.text_styles.insert(egui::TextStyle::Heading, FontId::proportional(16.0));
     ctx.set_style(style);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_colours_of_the_system_change_nothing() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let wanted = ctx.style();
+        for system in [egui::Theme::Light, egui::Theme::Dark] {
+            let input = egui::RawInput { system_theme: Some(system), ..Default::default() };
+            let mut seen = None;
+            let _ = ctx.run(input, |ctx| seen = Some(ctx.style()));
+            assert!(seen.is_some_and(|seen| *seen == *wanted), "{system:?}");
+        }
+    }
 }
