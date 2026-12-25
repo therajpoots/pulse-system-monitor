@@ -2561,6 +2561,19 @@ pub(crate) fn all_drives_graphs(ui: &mut Ui, cx: &TabCtx) {
     ]);
 }
 
+/// How full the memory was in the last 90 seconds, and what had to be fetched from the drive.
+pub(crate) fn memory_graphs(ui: &mut Ui, cx: &TabCtx) {
+    let mem = &cx.snap.mem;
+    let of = |used: u64, all: u64| if all > 0 { format!("{:.0}%", 100.0 * used as f64 / all as f64) } else { dash() };
+    let faults = |rate: Option<f32>| rate.map(|v| format_value(v, "/s", 0)).unwrap_or_else(dash);
+    live_graphs(ui, cx, &[
+        ("in use", "mem.pct", of(mem.used, mem.total), Some(100.0), BLUE),
+        ("commit", "mem.commit_pct", of(mem.commit_total, mem.commit_limit), Some(100.0), PURPLE),
+        ("hard faults", "mem.hard_faults", faults(mem.hard_faults_ps), None, RED),
+        ("page faults", "mem.page_faults", faults(mem.page_faults_ps), None, AMBER),
+    ]);
+}
+
 /// The last 90 seconds of a value of the history.
 fn recent(cx: &TabCtx, key: &str) -> Vec<f32> {
     let known = history::metric_index(key).and_then(|at| cx.shared.lock().ok().map(|shared| shared.history.recent(at, 90)));

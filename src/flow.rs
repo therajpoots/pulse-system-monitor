@@ -204,8 +204,9 @@ fn cut_away(columns: &[Vec<usize>], sizes: &[Size], gap: f32, avail: f32) -> f32
     columns.iter().map(|cards| Loss::of(cards, sizes, gap, avail).cut).sum()
 }
 
-/// The columns the cards go to: pinned ones to their side, every other to the shortest so far.
-fn arrange(sizes: &[Size], n: usize, gap: f32, avail: f32) -> Vec<Vec<usize>> {
+/// The columns the cards go to: pinned ones to their side, every other to the shortest so far, and
+/// from there to where the least is lost (`thorough`: the best of all ways where they are not many).
+fn arrange(sizes: &[Size], n: usize, gap: f32, avail: f32, thorough: bool) -> Vec<Vec<usize>> {
     let n = n.max(1);
     let mut columns: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut filled = vec![0.0f32; n];
@@ -230,18 +231,71 @@ fn arrange(sizes: &[Size], n: usize, gap: f32, avail: f32) -> Vec<Vec<usize>> {
         put(&mut columns, &mut filled, c, i);
     }
     if sizes.iter().all(|size| size.pin.is_none()) {
-        improve(&mut columns, sizes, gap, avail);
+        improve(&mut columns, sizes, gap, avail, thorough);
     }
     columns
 }
 
-/// Moves single cards to other columns, or lets two change places, as long as less is cut or less
-/// stays empty that way. The very first card stays where the reading begins, and no column is emptied.
-fn improve(columns: &mut Vec<Vec<usize>>, sizes: &[Size], gap: f32, avail: f32) {
+/// How many ways there are to give this many cards to `n` columns without leaving one empty, when
+/// the order of the columns does not count.
+fn ways(cards: usize, n: usize) -> usize {
+    let mut counts = vec![0usize; n + 1];
+    counts[0] = 1;
+    for _ in 0..cards {
+        for c in (1..=n).rev() {
+            counts[c] = counts[c].saturating_mul(c).saturating_add(counts[c - 1]);
+        }
+        counts[0] = 0;
+    }
+    counts[n]
+}
+
+/// Shows every way to give the cards from `card` on to the columns. They stay in the order of
+/// reading: a column begins only when the one before it has a card.
+fn every_way(card: usize, count: usize, columns: &mut Vec<Vec<usize>>, each: &mut dyn FnMut(&[Vec<usize>])) {
+    let empty = columns.iter().filter(|cards| cards.is_empty()).count();
+    if count - card < empty {
+        return;
+    }
+    if card == count {
+        return each(columns);
+    }
+    for c in 0..(columns.len() - empty + 1).min(columns.len()) {
+        columns[c].push(card);
+        every_way(card + 1, count, columns, each);
+        columns[c].pop();
+    }
+}
+
+/// Gives cards other columns so that less of them is cut and less of the page stays empty. The very
+/// first card stays where the reading begins, and no column is emptied.
+fn improve(columns: &mut Vec<Vec<usize>>, sizes: &[Size], gap: f32, avail: f32, thorough: bool) {
     // it has to be worth the change
     const LEAST: f32 = 12.0;
+    // so many ways are tried one by one within a millisecond or two
+    const ALL_WAYS: usize = 2_000;
     let bad = |columns: &[Vec<usize>]| -> f32 { columns.iter().map(|cards| Loss::of(cards, sizes, gap, avail).sum()).sum() };
     let mut now = bad(columns);
+    if now >= LEAST && thorough && ways(sizes.len(), columns.len()) <= ALL_WAYS {
+        let mut home = vec![0; sizes.len()];
+        for (c, cards) in columns.iter().enumerate() {
+            cards.iter().for_each(|card| home[*card] = c);
+        }
+        let mut best: (f32, Option<Vec<Vec<usize>>>) = (now - LEAST, None);
+        every_way(0, sizes.len(), &mut vec![Vec::new(); columns.len()], &mut |next| {
+            // of two that are as good, the one that moves fewer cards
+            let moved = next.iter().enumerate().map(|(c, cards)| cards.iter().filter(|card| home[**card] != c).count()).sum::<usize>();
+            let of_next = bad(next) + moved as f32;
+            if of_next < best.0 {
+                best = (of_next, Some(next.to_vec()));
+            }
+        });
+        if let Some(next) = best.1 {
+            *columns = next;
+        }
+        return;
+    }
+    // too many ways: one card moves, or two change places, as long as that helps
     for _ in 0..sizes.len() * 2 {
         if now < LEAST {
             break;
@@ -361,6 +415,8 @@ struct Fitted {
     since: f64,
     /// Heights and column count that were thought about last.
     thought: u64,
+    /// Heights and columns for which a better arrangement was looked for last.
+    arranged: u64,
 }
 
 impl Fitted {
@@ -429,7 +485,7 @@ impl<'a> Flow<'a> {
                     let lost = |cols: usize, avail: f32| {
                         let scale = (col_width(k) / col_width(cols)).sqrt().clamp(0.85, 1.45);
                         let scaled: Vec<Size> = prev.iter().map(|size| Size { least: size.least * scale, full: size.full * scale, ..*size }).collect();
-                        cut_away(&arrange(&scaled, cols, gap, avail), &scaled, gap, avail)
+                        cut_away(&arrange(&scaled, cols, gap, avail, false), &scaled, gap, avail)
                     };
                     // one wide column is the biggest visual change, so it needs a clear margin
                     let ideal = (floor..=max_n).find(|cols| lost(*cols, avail * if *cols == 1 { 0.85 } else { 0.95 }) == 0.0).unwrap_or(max_n);
@@ -454,11 +510,16 @@ impl<'a> Flow<'a> {
                     let mut columns = vec![Vec::new(); n_eff];
                     prev_cols.iter().enumerate().for_each(|(i, c)| columns[*c].push(i));
                     if fitted.settling(parent.input(|i| i.time)) {
-                        improve(&mut columns, &prev, gap, avail);
+                        let heights: Vec<[i32; 2]> = prev.iter().map(|size| [size.least, size.full].map(|h| h.round() as i32)).collect();
+                        let arranged = egui::util::hash((heights, &prev_cols, avail.round() as i32));
+                        if fitted.arranged != arranged {
+                            fitted.arranged = arranged;
+                            improve(&mut columns, &prev, gap, avail, true);
+                        }
                     }
                     columns
                 } else {
-                    arrange(&prev, n_eff, gap, avail)
+                    arrange(&prev, n_eff, gap, avail, true)
                 };
                 crate::layoutlog::columns(id, &columns, parent.input(|i| i.time));
                 place(&columns, &prev, rect.min, col_w, gap, avail)
@@ -750,7 +811,7 @@ mod tests {
     fn a_card_moves_to_the_column_with_room() {
         // the page of the memory: shortest column first would cut two cards of the third one
         let sizes = [300.0, 230.0, 250.0, 350.0, 330.0, 100.0].map(fixed);
-        let columns = arrange(&sizes, 3, GAP, 685.0);
+        let columns = arrange(&sizes, 3, GAP, 685.0, true);
         assert_eq!(cut_away(&columns, &sizes, GAP, 685.0), 0.0);
         assert_eq!(columns[0][0], 0, "reading begins with the first card");
         let mut all: Vec<usize> = columns.concat();
@@ -762,8 +823,10 @@ mod tests {
     fn cards_with_room_stay_where_they_are() {
         let sizes = [100.0, 120.0, 90.0, 60.0].map(fixed);
         let mut columns = vec![vec![0, 3], vec![1, 2]];
-        improve(&mut columns, &sizes, GAP, 400.0);
-        assert_eq!(columns, [vec![0, 3], vec![1, 2]]);
+        for thorough in [false, true] {
+            improve(&mut columns, &sizes, GAP, 400.0, thorough);
+            assert_eq!(columns, [vec![0, 3], vec![1, 2]]);
+        }
     }
 
     #[test]
@@ -771,12 +834,13 @@ mod tests {
         // the page of the local network before its first run: a list half as high as the page beside
         // the graphs
         let sizes = [fixed(90.0), fixed(70.0), elastic(190.0), fixed(180.0), fixed(60.0)];
-        let columns = arrange(&sizes, 2, GAP, 610.0);
-        assert_eq!(columns, [vec![0, 1, 3, 4], vec![2]]);
+        for thorough in [false, true] {
+            assert_eq!(arrange(&sizes, 2, GAP, 610.0, thorough), [vec![0, 1, 3, 4], vec![2]]);
+        }
         // facts that may scroll fill a column as well
         let facts = Size { least: 150.0, ..fixed(410.0) };
         let sizes = [elastic(390.0), fixed(396.0), fixed(298.0), fixed(369.0), fixed(274.0), facts];
-        let columns = arrange(&sizes, 4, GAP, 614.0);
+        let columns = arrange(&sizes, 4, GAP, 614.0, true);
         assert_eq!(cut_away(&columns, &sizes, GAP, 614.0), 0.0);
         let unused: f32 = columns.iter().map(|cards| Loss::of(cards, &sizes, GAP, 614.0).unused).sum();
         assert!(unused < 280.0, "{unused} points of {columns:?} stay empty");
@@ -786,7 +850,24 @@ mod tests {
     #[test]
     fn a_pinned_card_keeps_its_side() {
         let sizes = [fixed(500.0), Size { pin: Some(true), ..elastic(80.0) }, fixed(300.0)];
-        assert_eq!(arrange(&sizes, 2, GAP, 600.0), [vec![0, 2], vec![1]]);
+        assert_eq!(arrange(&sizes, 2, GAP, 600.0, true), [vec![0, 2], vec![1]]);
+    }
+
+    #[test]
+    fn a_better_way_behind_a_worse_one_is_found() {
+        // the storage page before its first run: no single move helps, two of them do
+        let sizes = [fixed(86.0), fixed(335.0), fixed(54.0), elastic(190.0)];
+        assert_eq!(arrange(&sizes, 2, GAP, 565.0, true), [vec![0, 1, 2], vec![3]]);
+        // seven cards in four columns, nine in three: as many as there are, each one once
+        for (cards, n, all) in [(7, 4, 350), (9, 3, 3_025), (4, 4, 1), (3, 4, 0)] {
+            assert_eq!(ways(cards, n), all);
+            let mut seen = Vec::new();
+            every_way(0, cards, &mut vec![Vec::new(); n], &mut |columns| seen.push(columns.to_vec()));
+            assert!(seen.iter().all(|columns| columns.is_sorted_by_key(|cards| cards[0]) && columns.iter().all(|cards| cards.is_sorted())));
+            seen.sort();
+            seen.dedup();
+            assert_eq!(seen.len(), all);
+        }
     }
 
     #[test]

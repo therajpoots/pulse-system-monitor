@@ -6,6 +6,7 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Id, Rect, RichText, Sense, Strok
 
 use std::sync::Arc;
 
+use crate::bench_stage::capital;
 use crate::benchmarks::marks::{Age, Marks};
 use crate::benchmarks::{self, Kind, Live, Test};
 use crate::snapshot::GpuSample;
@@ -900,6 +901,31 @@ fn idle_card(ui: &mut Ui, kind: Kind, title: &str, text: &str) {
     });
 }
 
+/// The tests of a section with what each of them does, for the time before their first run. Those
+/// that are not chosen are dimmed.
+fn tests_list(ui: &mut Ui, kind: Kind, chosen: u64) {
+    let tests = kind.tests();
+    let long = |test: &Test| ui.painter().layout_no_wrap(capital(test.label()), FontId::proportional(11.5), TEXT()).size().x;
+    let name_w = 16.0 + tests.iter().map(long).fold(0.0, f32::max) + 16.0;
+    let width = ui.available_width();
+    for test in tests {
+        let on = chosen & test.bit() != 0;
+        let [ink, soft, dot] = if on { [TEXT(), MUTED(), section_color(kind)] } else { [DIM(); 3] };
+        let words = ui.painter().layout(test.help().to_owned(), FontId::proportional(10.5), soft, (width - name_w).max(120.0));
+        let name = ui.painter().layout_no_wrap(capital(test.label()), FontId::proportional(11.5), ink);
+        let line = name.size().y;
+        let high = words.size().y.max(line);
+        let more = air(ui, 14.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(width, high + 3.0 + more), Sense::hover());
+        // name and dot stand beside the first line of the words
+        let top = rect.top() + (rect.height() - high) / 2.0;
+        let painter = ui.painter();
+        painter.circle_filled(pos2(rect.left() + 5.0, top + line / 2.0), 2.5, dot);
+        painter.galley(pos2(rect.left() + 16.0, top), name, ink);
+        painter.galley(pos2(rect.left() + name_w, top + 1.0), words, soft);
+    }
+}
+
 fn volume_label(volumes: &[benchmarks::storage::Volume], letter: &str) -> String {
     match volumes.iter().find(|v| v.letter == letter) {
         Some(v) => format!("{} {} · {} free", v.letter, if v.label.is_empty() { v.fs.clone() } else { v.label.clone() }, fmt_gib(v.free)),
@@ -1124,6 +1150,15 @@ fn ram_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
     });
     memory_spec_card(&mut flow, cx);
     runs_card(&mut flow, cx, marks, Kind::Ram);
+    // until there are results, their place shows what the memory is doing
+    if r.is_none_or(|r| r.read_gbs <= 0.0 && r.latency.is_empty()) {
+        flow.card(|ui| {
+            section(ui, "LIVE MEMORY", Some("last 90 s"));
+            ui.label(RichText::new("A PC that is short of memory measures slower.").size(10.0).color(MUTED()));
+            ui.add_space(4.0);
+            crate::tabs::memory_graphs(ui, cx);
+        });
+    }
 }
 
 /// All runs of a section, on a full screen where the results leave room for them.
@@ -1360,10 +1395,11 @@ fn gpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
     flow.card(|ui| scene_card(ui, state, live, running, results, &all));
     if results.gpu.is_empty() {
         flow.card(|ui| {
-            idle_card(ui, Kind::Gpu, "ADAPTERS", "A flight through a city at dusk, built like a game. A studio by ray tracing. A mountain lake. City lights for the fill rate. Two galaxies of 16,384 stars that fall into each other. Then the numbers for AI and memory: matrix multiplication, convolution, copying. Every graphics card of the PC takes its turn; only its own working time is counted.");
-            for a in adapters {
-                tag_row(ui, &[(a.as_str(), NV_GREEN)]);
-            }
+            idle_card(ui, Kind::Gpu, "WHAT IS MEASURED", "Every graphics card of the PC takes its turn, and only its own working time is counted.");
+            let cards: Vec<(&str, Color32)> = adapters.iter().map(|name| (name.as_str(), NV_GREEN)).collect();
+            tag_row(ui, &cards);
+            ui.add_space(4.0);
+            tests_list(ui, Kind::Gpu, benchmarks::Test::mask_from_skip(&state.settings.bench_skip));
         });
     }
     for r in &results.gpu {

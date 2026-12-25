@@ -2,7 +2,12 @@
 
 ## 0.7.3 - 2026-12-25
 
-Three small corrections.
+The benchmark pages before their first run, and small corrections.
+
+### Better
+
+- **Before the first run** the page of the graphics test says what each of its twelve tests measures, and the page of the memory test shows what the memory is doing right now
+- On a large screen Pulse looks at every arrangement of the cards of a page and takes the best
 
 ### Fixed
 

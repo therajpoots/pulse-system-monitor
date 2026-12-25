@@ -674,7 +674,7 @@ pub fn kv_list(ui: &mut Ui, id: &str, rows: &[(String, String)]) {
         }
     };
 
-    let more = air_for(ui, layout.columns.iter().map(|column| column.rows.len()).max().unwrap_or(0), 9.0);
+    let more = air_for(ui, layout.columns.iter().map(|column| column.rows.len()).max().unwrap_or(0), 12.0);
     let height = layout.columns.iter().map(|column| column.rows.iter().map(|row| row + more).sum::<f32>()).fold(0.0, f32::max);
     air_taken(ui, height - layout.height);
     let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
