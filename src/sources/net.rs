@@ -90,22 +90,19 @@ fn port(dw: u32) -> u16 {
     u16::from_be((dw & 0xFFFF) as u16)
 }
 
-/// One of the connection tables, which say themselves how much room they need. A table can
-/// grow between the question and the reading, so there is some slack and another try.
+/// One of the connection tables, which say themselves how much room they need. A table can grow
+/// between the question and the reading: there is some slack, and more of it with every other try.
+/// An empty one would look as if every connection had ended.
 fn read_table(read: impl Fn(*mut c_void, &mut u32) -> u32) -> Vec<u64> {
-    const TOO_SMALL: u32 = 122;
+    const SLACK: u32 = 2048;
     let mut size = 0;
     read(std::ptr::null_mut(), &mut size);
-    for _ in 0..3 {
-        if size == 0 {
-            break;
-        }
-        size += 1024;
+    for attempt in 0..7 {
+        size += SLACK << attempt;
         let mut buffer = vec![0u64; size as usize / 8];
-        match read(buffer.as_mut_ptr().cast(), &mut size) {
-            0 => return buffer,
-            TOO_SMALL => {}
-            _ => break,
+        size = std::mem::size_of_val(&buffer[..]) as u32;
+        if read(buffer.as_mut_ptr().cast(), &mut size) == 0 {
+            return buffer;
         }
     }
     vec![0]
@@ -434,6 +431,25 @@ pub fn wifi() -> Option<WifiInfo> {
 mod tests {
     use super::*;
     use std::net::{TcpListener, TcpStream, UdpSocket};
+
+    #[test]
+    fn a_table_that_grows_is_read_again() {
+        // needs two thousand bytes more every time it is asked
+        let asked = std::cell::Cell::new(0u32);
+        let table = read_table(|at, size| {
+            asked.set(asked.get() + 1);
+            let needed = 40_000 + 2_500 * asked.get();
+            if at.is_null() || *size < needed {
+                *size = needed;
+                return 122;
+            }
+            unsafe { at.cast::<u32>().write(7) };
+            0
+        });
+        assert_eq!((table[0] as u32, asked.get()), (7, 3));
+        // one that never answers is empty
+        assert_eq!(read_table(|_, _| 5), [0]);
+    }
 
     #[test]
     fn sees_its_own_sockets() {

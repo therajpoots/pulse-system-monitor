@@ -1,5 +1,20 @@
 # What is new
 
+## 0.7.4 - 2026-12-25
+
+Pulse on small screens, like that of a 14-inch laptop at 150 % or one with 1366 × 768 pixels.
+
+### Better
+
+- **Pages:** three columns fit there now, and a page whose cards would be cut to a few lines each scrolls as a whole instead
+- **Dashboard:** fewer and higher rows, so that nothing in them is cut. *Reset layout* gives back the one that suits the screen
+- On a very large screen the curves of the benchmark runs fill their card
+
+### Fixed
+
+- On a small screen the hint about the keys lay on the facts about the PC, the clock was cut, and the title of the network tile lay on its numbers
+- When a great many connections open at once, the list of connections can no longer be empty for a moment
+
 ## 0.7.3 - 2026-12-25
 
 The benchmark pages before their first run, and small corrections.

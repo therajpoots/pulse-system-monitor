@@ -144,7 +144,16 @@ fn chips_for(gpus: usize) -> Vec<&'static str> {
     BAR_CHIPS.iter().copied().filter(|k| crate::settings::measured(k) && (*k != "chip/gpu1" || gpus >= 2)).collect()
 }
 
-/// Built-in layouts. `preset`: "full" (default), "compact" (portrait), "bar" (one row of chips).
+/// The dashboard of a screen that is lower than this has fewer and higher rows.
+const LOW_SCREEN: f32 = 660.0;
+
+/// The name of the layout somebody has who never made one, in a place of this height.
+fn standard(kind: BoardKind, height: f32) -> &'static str {
+    if kind == BoardKind::Dashboard && height < LOW_SCREEN { "low" } else { "full" }
+}
+
+/// Built-in layouts. `preset`: "full" (default), "compact" (portrait), "bar" (one row of chips),
+/// "low" (the dashboard of a small screen).
 /// `gpus` is the number of adapters found; layouts never reserve room for GPUs that do not exist.
 pub fn default_layout(board: BoardKind, preset: &str, gpus: usize) -> Vec<Tile> {
     let chips = chips_for(gpus);
@@ -161,10 +170,26 @@ pub fn default_layout(board: BoardKind, preset: &str, gpus: usize) -> Vec<Tile> 
             let n = chips.len();
             tiles.push(tile("clock", n, 0, 2, 1));
             tiles.push(tile("system", n + 2, 0, 12usize.saturating_sub(n + 2).max(2), 1));
+            let measured = if crate::settings::measured("fps") { "fps" } else { "drives" };
+            if preset == "low" {
+                tiles.extend([
+                    tile("gpu", 0, 1, 4, 4),
+                    tile(measured, 0, 5, 4, 2),
+                    tile("heavy", 0, 7, 4, 3),
+                    tile("cpu", 4, 1, 4, 3),
+                    tile("memory", 4, 4, 4, 2),
+                    tile("storage", 4, 6, 4, 2),
+                    tile("network", 4, 8, 4, 2),
+                    tile("flow", 8, 1, 4, 3),
+                    tile("diag", 8, 4, 4, 2),
+                    tile("history", 8, 6, 4, 4),
+                ]);
+                return tiles;
+            }
             tiles.extend([
                 tile("components", 0, 1, 12, 1),
                 tile("gpu", 0, 2, 4, 4),
-                tile(if crate::settings::measured("fps") { "fps" } else { "drives" }, 0, 6, 4, 2),
+                tile(measured, 0, 6, 4, 2),
                 tile("heavy", 0, 8, 4, 4),
                 tile("cpu", 4, 2, 4, 3),
                 tile("memory", 4, 5, 4, 2),
@@ -384,14 +409,16 @@ pub fn show(ui: &mut Ui, rect: Rect, kind: BoardKind, cx: &TabCtx, state: &mut T
     let editing = state.board_edit;
     let mut body = rect;
     let gpus = cx.snap.gpus.len();
+    let standard = standard(kind, rect.height());
     if editing {
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), TOOLBAR_H));
-        toolbar(ui, bar, kind, state, gpus);
+        toolbar(ui, bar, kind, state, gpus, standard);
         body.min.y += TOOLBAR_H + GAP;
     }
     let text = kind.layout_text(&state.settings);
     // the saved layout is the source of truth; what is drawn is arranged for this width
-    let mut tiles = if text.trim().is_empty() { default_layout(kind, "full", gpus) } else { parse(&text) };
+    let own = !text.trim().is_empty();
+    let mut tiles = if own { parse(&text) } else { default_layout(kind, standard, gpus) };
     let mut edited = false;
 
     let pointer_down = ui.input(|i| i.pointer.any_down());
@@ -428,7 +455,8 @@ pub fn show(ui: &mut Ui, rect: Rect, kind: BoardKind, cx: &TabCtx, state: &mut T
             // fixed 12-row grid; more rows shrink the cells instead of scrolling the screen
             let cols = if body.width() >= 1250.0 { 12 } else { 8 };
             arrange(&mut tiles, cols, pinned);
-            let rows = tiles.iter().map(|t| t.y + t.h).max().unwrap_or(12).max(12) as f32;
+            let least = if own || standard != "low" { 12 } else { 10 };
+            let rows = tiles.iter().map(|t| t.y + t.h).max().unwrap_or(least).max(least) as f32;
             Grid {
                 cols,
                 cell: vec2((body.width() - GAP * (cols as f32 - 1.0)) / cols as f32, ((body.height() - GAP * (rows - 1.0)) / rows).max(24.0)),
@@ -497,7 +525,7 @@ pub fn show(ui: &mut Ui, rect: Rect, kind: BoardKind, cx: &TabCtx, state: &mut T
     extent
 }
 
-fn toolbar(ui: &mut Ui, bar: Rect, kind: BoardKind, state: &mut TabState, gpus: usize) {
+fn toolbar(ui: &mut Ui, bar: Rect, kind: BoardKind, state: &mut TabState, gpus: usize, standard: &str) {
     let mut tb = ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::left_to_right(egui::Align::Center)));
     tb.painter().rect_filled(bar, 8.0, accent().gamma_multiply(0.10));
     tb.painter().rect_stroke(bar, 8.0, stroke(1.0, accent().gamma_multiply(0.5)), egui::StrokeKind::Inside);
@@ -519,7 +547,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, kind: BoardKind, state: &mut TabState, gpus: 
                 if ui.button(*name).clicked() {
                     let (w, h) = default_size(key, kind);
                     let text = kind.layout_text(&state.settings);
-                    let mut tiles = if text.trim().is_empty() { default_layout(kind, "full", gpus) } else { parse(&text) };
+                    let mut tiles = if text.trim().is_empty() { default_layout(kind, standard, gpus) } else { parse(&text) };
                     let y = tiles.iter().map(|t| t.y + t.h).max().unwrap_or(0);
                     tiles.push(tile(key, 0, y, w, h));
                     kind.store(&mut state.settings, serialize(&tiles));
@@ -574,7 +602,9 @@ fn toolbar(ui: &mut Ui, bar: Rect, kind: BoardKind, state: &mut TabState, gpus: 
         tb.add_space(6.0);
     }
     if tb.button(RichText::new("reset layout").size(11.0)).clicked() {
-        kind.store(&mut state.settings, serialize(&default_layout(kind, "full", gpus)));
+        // a dashboard without a layout of its own follows the height of the screen
+        let made = if kind == BoardKind::Dashboard { String::new() } else { serialize(&default_layout(kind, standard, gpus)) };
+        kind.store(&mut state.settings, made);
         state.actions.settings_changed = true;
     }
     tb.add_space(6.0);
@@ -790,13 +820,20 @@ fn clock_tile(ui: &mut Ui, rect: Rect, cx: &TabCtx) {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let local = cx.snap.t_unix as i64 + cx.utc_offset;
     let (y, m, d, wd) = civil_date(local);
+    let now = crate::chart::clock(cx.snap.t_unix, cx.utc_offset, true);
+    // too low for a line below the title: the time stands beside it
+    if rect.height() < 50.0 {
+        panel(ui, rect, "CLOCK", Some(&now), |_| {});
+        crate::theme::repaint_in(ui.ctx(), std::time::Duration::from_millis(500));
+        return;
+    }
     panel(ui, rect, "CLOCK", None, |ui| {
         let r = ui.available_rect_before_wrap();
         let painter = ui.painter();
         // the time takes the whole height of a one-row tile; the date only when there is room for it
         let with_date = r.height() >= 44.0;
         let big = if with_date { (r.height() * 0.55).clamp(16.0, 40.0) } else { (r.height() * 0.9).clamp(9.0, 40.0) };
-        let (time, time_font) = fit_mono(painter, &crate::chart::clock(cx.snap.t_unix, cx.utc_offset, true), big, 9.0, r.width(), TEXT());
+        let (time, time_font) = fit_mono(painter, &now, big, 9.0, r.width(), TEXT());
         painter.text(pos2(r.left(), r.top() + big * 0.55), Align2::LEFT_CENTER, time, FontId::monospace(time_font.size), TEXT());
         if with_date {
             let (date, date_font) = fit_text(painter, &format!("{}, {} {} {}", DAYS[wd as usize], d, MONTHS[(m as usize).clamp(1, 12) - 1], y), 10.5, 8.5, r.width(), MUTED());
@@ -915,6 +952,22 @@ mod tests {
                 assert!(a.x + a.w <= cols && !tiles[i + 1..].iter().any(|b| overlaps(a, b)), "{cols} columns: {}", a.kind);
             }
         }
+    }
+
+    #[test]
+    fn the_dashboard_fills_its_rows_on_every_screen() {
+        for (height, rows) in [(610.0, 10), (750.0, 12)] {
+            for gpus in [0, 1, 2, 4] {
+                let tiles = default_layout(BoardKind::Dashboard, standard(BoardKind::Dashboard, height), gpus);
+                assert_eq!(tiles.iter().map(|t| t.y + t.h).max(), Some(rows));
+                assert!(tiles.iter().all(|t| t.x + t.w <= 12 && t.w > 0), "{gpus} graphics cards: {}", serialize(&tiles));
+                for (i, a) in tiles.iter().enumerate() {
+                    assert!(!tiles[i + 1..].iter().any(|b| overlaps(a, b)), "{gpus} graphics cards: {} is covered", a.kind);
+                }
+                assert_eq!(empty_cells(&tiles), 0, "{gpus} graphics cards");
+            }
+        }
+        assert_eq!(standard(BoardKind::Widget, 300.0), "full");
     }
 
     #[test]

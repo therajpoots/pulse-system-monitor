@@ -426,11 +426,15 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     // captions drawn under the sparkline may use the whole chip width
     let wide_painter = painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.right() - 6.0, rect.bottom())).intersect(painter.clip_rect()));
     let wide_w = rect.width() - 16.0;
-    let (title, title_font) = fit_text(&text_painter, &chip.title, 9.5, 8.5, text_area.width() - 9.0, MUTED());
-    text_painter.text(pos2(rect.left() + 9.0, rect.top() + 9.0), Align2::LEFT_CENTER, title, title_font, MUTED());
     // rows adapt to the tile height: a short dashboard row keeps the value and one
     // caption instead of cutting the last line in half (the rest stays in the tooltip)
     let h = rect.height();
+    // two arrows with their numbers say what they are where a title has no room above them
+    let titled = chip.pair.is_none() || h >= 46.0;
+    if titled {
+        let (title, title_font) = fit_text(&text_painter, &chip.title, 9.5, 8.5, text_area.width() - 9.0, MUTED());
+        text_painter.text(pos2(rect.left() + 9.0, rect.top() + 9.0), Align2::LEFT_CENTER, title, title_font, MUTED());
+    }
     let x = rect.left() + 9.0;
     match &chip.pair {
         Some(pair) => {
@@ -451,10 +455,10 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
                 (13.0, h * 0.5, h * 0.5 + 15.0)
             } else if h >= 54.0 {
                 (13.0, 22.0, 36.0)
-            } else if h >= 44.0 {
-                (12.0, 19.0, 32.0)
+            } else if titled {
+                (11.5, 21.0, 34.0)
             } else {
-                (11.0, h * 0.5 - 4.0, h * 0.5 + 7.0)
+                (12.0, h * 0.5 - 8.0, h * 0.5 + 7.0)
             };
             let max_w = (text_area.width() - 20.0).max(20.0);
             arrow(&text_painter, pos2(x + 3.5, rect.top() + y1), false, chip.color);
@@ -907,9 +911,11 @@ pub(crate) fn fill_history(ui: &mut Ui, cx: &TabCtx, rows: &[(&str, &str, Color3
     }
 }
 
-/// Card columns for the widget tabs: automatic from the width unless locked in settings.
+/// Card columns for the widget tabs: automatic from the width unless locked in settings. Where the
+/// cards have to fit a screen they may be a little narrower.
 pub(crate) fn columns(cx: &TabCtx, width: f32) -> usize {
     match cx.settings.overview_columns {
+        0 if cx.fit => (((width + 12.0) / 412.0) as usize).clamp(1, 4),
         0 => flow_columns(width),
         n => n.clamp(1, 4),
     }
