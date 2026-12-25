@@ -34,9 +34,9 @@ $signed = Join-Path $PWD 'signed.msix'
 Copy-Item $Package $signed -Force
 $cert = New-SelfSignedCertificate -Type Custom -Subject $identity.Publisher -KeyUsage DigitalSignature -FriendlyName 'Pulse test' `
     -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
-Export-Certificate $cert -FilePath test.cer | Out-Null
-Import-Certificate test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
-Import-Certificate test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+Export-Certificate -Cert $cert -FilePath test.cer | Out-Null
+Import-Certificate -FilePath test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+Import-Certificate -FilePath test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 & "$kit\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint $signed | Select-Object -Last 1
 
 Add-AppxPackage $signed

@@ -38,6 +38,10 @@ try {
     # the list of the pictures in all their sizes
     $config = "$stage.priconfig.xml"
     & "$kit\makepri.exe" createconfig /cf $config /dq en-US /o | Out-Null
+    # all sizes in one list; as it is, the larger ones would go into packages of their own
+    [xml]$settings = Get-Content $config
+    $settings.SelectNodes('/resources/packaging') | ForEach-Object { $_.ParentNode.RemoveChild($_) | Out-Null }
+    $settings.Save($config)
     & "$kit\makepri.exe" new /pr $stage /cf $config /mn "$stage\AppxManifest.xml" /of "$stage\resources.pri" /o | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "makepri ended with $LASTEXITCODE" }
     Remove-Item $config

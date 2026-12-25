@@ -26,7 +26,7 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustc -Vv
 
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -39,6 +39,14 @@ jobs:
 
       - name: Release build
         run: cargo build --release --locked
+
+      - uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: store-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
 
       - name: Package
         shell: pwsh
