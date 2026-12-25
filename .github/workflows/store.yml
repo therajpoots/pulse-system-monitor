@@ -4,8 +4,6 @@ name: Store package
 
 on:
   workflow_dispatch:
-  push:
-    branches: [store]
 
 permissions:
   contents: read
