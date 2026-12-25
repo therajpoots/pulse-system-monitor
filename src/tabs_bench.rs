@@ -1785,7 +1785,10 @@ pub fn storage_spec_card(flow: &mut Flow, cx: &TabCtx, volumes: &[benchmarks::st
             let vols: Vec<String> = volumes.iter().filter(|v| v.disk_index == index).map(|v| v.letter.clone()).collect();
             let suffix = if vols.is_empty() || d.name.contains(':') { String::new() } else { format!("  ·  {}", vols.join(" ")) };
             ui.label(RichText::new(format!("{}  ·  physical disk {}{}", h.model, d.name, suffix)).size(12.0).strong());
-            let mut rows = vec![("Bus".to_owned(), format!("{} · firmware {} · serial {}", h.bus_type, h.firmware, h.serial))];
+            let mut rows = vec![("Bus".to_owned(), {
+                    let named = |name: &str, value: &str| if value.trim().is_empty() { String::new() } else { format!("{name} {value}") };
+                    together([h.bus_type.clone(), named("firmware", &h.firmware), named("serial", &h.serial)])
+                })];
             if let Some(s) = spec {
                 if let Some(pci) = &s.pci {
                     let gen_text = pci.link_text();

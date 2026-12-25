@@ -179,9 +179,11 @@ fn stats(samples: &[Option<f32>]) -> (f64, f64, f64, f64, u32) {
 }
 
 fn ping_series(reporter: &Reporter, from: Option<Ipv4Addr>, ip: Ipv4Addr, count: u32, interval: Duration, fraction: (f32, f32)) -> Vec<Option<f32>> {
-    let mut out = Vec::new();
+    /// Some networks let no echo through; the rest of the test need not wait for all of them.
+    const ENOUGH_SILENCE: usize = 8;
+    let mut out: Vec<Option<f32>> = Vec::new();
     for i in 0..count {
-        if reporter.cancelled() {
+        if reporter.cancelled() || (out.len() >= ENOUGH_SILENCE && out.iter().all(Option::is_none)) {
             break;
         }
         let t = Instant::now();

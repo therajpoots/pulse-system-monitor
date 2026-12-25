@@ -38,6 +38,9 @@ const OTHERWISE: &[(&str, &str)] = &[
     ("Pulse.exe", "Pulse"),
     ("Windows'", "the system's"),
     ("Windows", "Linux"),
+    // without an icon there a window is minimised instead
+    ("while it is hidden next to the clock", "while it is minimised"),
+    ("also next to the clock", "also minimised"),
     // the package manager keeps its own house
     ("leftovers of updates, ", ""),
 ];

@@ -698,7 +698,7 @@ fn list(ui: &mut Ui, set: &mut UserSettings, view: &mut View, kind: Kind, height
 
 fn counting(ui: &mut Ui, set: &mut UserSettings, view: &mut View) {
     ui.spacing_mut().item_spacing.y = 6.0;
-    switch_row(ui, &mut set.screen_on, "Count my screen time", "Only while Pulse runs, also next to the clock. Everything stays on this PC.");
+    switch_row(ui, &mut set.screen_on, "Count my screen time", here!("Only while Pulse runs, also next to the clock. Everything stays on this PC."));
     if screentime::can_see_sites() {
         switch_row(ui, &mut set.screen_sites, "Websites, too", "Only their names, read from the address bar. Private windows are left out.");
     }

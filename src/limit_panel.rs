@@ -636,7 +636,7 @@ impl Panel {
             let words = if !running {
                 "It is not running now. The limits wait for it."
             } else {
-                "Limits work as long as Pulse runs, also while it is hidden next to the clock."
+                here!("Limits work as long as Pulse runs, also while it is hidden next to the clock.")
             };
             ui.add(egui::Label::new(RichText::new(words).size(10.5).color(DIM())).wrap());
         }
