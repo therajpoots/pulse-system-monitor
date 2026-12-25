@@ -53,6 +53,8 @@ jobs:
         shell: pwsh
         run: |
           ./.github/build-msix.ps1 Pulse.exe -Unsigned
+          # what the installed one left behind
+          Remove-Item "$env:LOCALAPPDATA\Pulse" -Recurse -Force -ErrorAction SilentlyContinue
           ./.github/msix-check.ps1 Pulse.msix Pulse.exe -Unsigned
 
       - uses: actions/upload-artifact@v7
