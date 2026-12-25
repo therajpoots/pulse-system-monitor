@@ -7,7 +7,7 @@ Pulse on small screens, like that of a 14-inch laptop at 150 % or one with 1366 
 ### Better
 
 - **Pages:** three columns fit there now, and a page whose cards would be cut to a few lines each scrolls as a whole instead
-- **Dashboard:** fewer and higher rows, so that nothing in them is cut. *Reset layout* gives back the one that suits the screen
+- **Dashboard:** fewer and higher rows, so that nothing in them is cut. "Reset layout" gives back the one that suits the screen
 - On a very large screen the curves of the benchmark runs fill their card
 
 ### Fixed
