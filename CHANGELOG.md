@@ -24,6 +24,7 @@ Pulse runs on Linux, switches the PC off by plan, and its benchmarks remember.
 
 ### Fixed
 
+- Where Windows is set to light colours, some buttons, letters and gaps did not follow the look of Pulse
 - After a run with other settings the results of the skipped tests showed the wrong number of threads
 - Results older than a day showed only a time of day instead of the date
 - `--bench` on the command line ran all tests, also those that were switched off
