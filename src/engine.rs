@@ -32,6 +32,12 @@ pub enum UiCmd {
     PlanIn(u32),
     /// The planned shutdown happens now, was stopped or was missed: switch the plan off.
     PlanOver,
+    /// The charge limit: from the small battery, its menu or the keys.
+    Charge(hold::Turn),
+    /// Show the small battery next to the clock or not.
+    BatteryIcon(bool),
+    /// Windows keeps the small battery of this program file in sight from now on.
+    BatteryIconPlaced(String),
     Quit,
 }
 
@@ -50,6 +56,7 @@ pub struct Services {
     /// A widget is on screen (its own window, or the main window as one).
     pub widget_shown: AtomicBool,
     settings: Mutex<Arc<UserSettings>>,
+    info: Mutex<Option<Arc<StaticInfo>>>,
     commands: Mutex<Vec<UiCmd>>,
     save_more: OnceLock<SaveMore>,
 }
@@ -67,6 +74,7 @@ pub fn start(ctx: &egui::Context, settings: &UserSettings, persist: bool) -> &'s
         off: offtimer::new_hub(),
         widget_shown: AtomicBool::new(false),
         settings: Mutex::new(Arc::new(settings.clone())),
+        info: Mutex::new(None),
         commands: Mutex::new(Vec::new()),
         save_more: OnceLock::new(),
     })
@@ -93,6 +101,11 @@ impl Services {
                 *current = Arc::new(settings.clone());
             }
         }
+    }
+
+    /// What is known about this PC; None until the first reading.
+    pub fn info(&self) -> Option<Arc<StaticInfo>> {
+        self.info.lock().ok()?.clone()
     }
 
     pub fn send(&self, command: UiCmd) {
@@ -144,8 +157,13 @@ pub struct Worker {
 const WATCH_AFTER_S: f64 = 20.0;
 
 impl Worker {
-    pub fn tick(&mut self, snap: &Snapshot, info: &StaticInfo) {
+    pub fn tick(&mut self, snap: &Snapshot, info: &Arc<StaticInfo>) {
         let Some(services) = get() else { return };
+        if let Ok(mut known) = services.info.lock() {
+            if !known.as_ref().is_some_and(|known| Arc::ptr_eq(known, info)) {
+                *known = Some(Arc::clone(info));
+            }
+        }
         let set = settings();
         let events = training::tick(&services.training, snap, &set, services.persist);
         let ended: Vec<training::Record> = events.iter().filter_map(|e| if let Event::Ended(r) = e { Some(r.clone()) } else { None }).collect();
@@ -176,6 +194,7 @@ impl Worker {
                 Err(_) => return,
             };
             tray::set(look);
+            tray::set_battery(hold::icon(&set, info, snap.keeper.as_ref()));
         }
     }
 }

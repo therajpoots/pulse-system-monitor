@@ -282,6 +282,11 @@ pub struct UserSettings {
     pub charge_known: String,
     pub charge_refused: String,
     pub fans_refused: String,
+    /// The small battery next to the clock, the keys that switch the limit, and the program file for
+    /// which Windows was asked once to keep that icon in sight.
+    pub charge_icon: bool,
+    pub charge_keys: bool,
+    pub charge_icon_placed: String,
 
     /// Screen time: count it, also for websites; minutes without a touch before nobody is there;
     /// days that are kept; programs and websites that are left out; minutes a day and minutes in a
@@ -442,6 +447,9 @@ impl Default for UserSettings {
             charge_known: String::new(),
             charge_refused: String::new(),
             fans_refused: String::new(),
+            charge_icon: true,
+            charge_keys: true,
+            charge_icon_placed: String::new(),
             screen_on: false,
             screen_sites: true,
             screen_idle_min: 3,
@@ -804,6 +812,9 @@ impl UserSettings {
             charge_known: text("charge_known", &d.charge_known),
             charge_refused: text("charge_refused", &d.charge_refused),
             fans_refused: text("fans_refused", &d.fans_refused),
+            charge_icon: b("charge_icon", d.charge_icon),
+            charge_keys: b("charge_keys", d.charge_keys),
+            charge_icon_placed: text("charge_icon_placed", &d.charge_icon_placed),
             screen_on: b("screen_on", d.screen_on),
             screen_sites: b("screen_sites", d.screen_sites),
             screen_idle_min: f("screen_idle_min", d.screen_idle_min as f32).clamp(1.0, 60.0) as u32,
@@ -970,6 +981,9 @@ impl UserSettings {
         store.set("charge_known", self.charge_known.clone());
         store.set("charge_refused", self.charge_refused.clone());
         store.set("fans_refused", self.fans_refused.clone());
+        store.set("charge_icon", flag(self.charge_icon));
+        store.set("charge_keys", flag(self.charge_keys));
+        store.set("charge_icon_placed", self.charge_icon_placed.clone());
         store.set("screen_on", flag(self.screen_on));
         store.set("screen_sites", flag(self.screen_sites));
         store.set("screen_idle_min", self.screen_idle_min.to_string());

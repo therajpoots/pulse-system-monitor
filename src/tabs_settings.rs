@@ -104,7 +104,8 @@ fn heading(ui: &mut Ui, text: &str) {
 // ---- general --------------------------------------------------------------------------------
 
 fn general(flow: &mut Flow, cx: &TabCtx, state: &mut TabState, view: &mut View) {
-    flow.card(|ui| start_and_close(ui, &mut state.settings, view));
+    let limit = tray::AVAILABLE && crate::charge_card::offered(cx, state);
+    flow.card(|ui| start_and_close(ui, &mut state.settings, view, limit));
     flow.card(|ui| state.actions.open_update |= update_panel::card(ui, &mut state.settings));
     flow.card(|ui| {
         let st = &mut state.settings;
@@ -169,10 +170,12 @@ fn general(flow: &mut Flow, cx: &TabCtx, state: &mut TabState, view: &mut View) 
             ("F11", "full screen on and off"),
             ("Esc", "leaves the full screen"),
             ("Ctrl + Shift + O", "game overlay, from any program"),
+            ("Ctrl + Win + B", "charge limit on and off, from any program"),
             ("Double-click on the title", "largest window and back"),
             ("Pencil in the title", "move, add and remove tiles"),
         ];
-        for (key, text) in keys.into_iter().filter(|(_, text)| osd::AVAILABLE || !text.contains("overlay")) {
+        let there = |text: &str| (osd::AVAILABLE || !text.contains("overlay")) && ((limit && st.charge_keys) || !text.contains("charge limit"));
+        for (key, text) in keys.into_iter().filter(|(_, text)| there(text)) {
             ui.horizontal(|ui| {
                 let left = ui.cursor().left();
                 ui.label(RichText::new(key).size(11.0).color(TEXT()));
@@ -184,7 +187,7 @@ fn general(flow: &mut Flow, cx: &TabCtx, state: &mut TabState, view: &mut View) 
 }
 
 /// How Pulse starts and what the close button does.
-fn start_and_close(ui: &mut Ui, st: &mut UserSettings, view: &mut View) {
+fn start_and_close(ui: &mut Ui, st: &mut UserSettings, view: &mut View, limit: bool) {
     section_icon(ui, Icon::Power, "START AND CLOSE", None);
     let now = ui.input(|i| i.time);
     if view.start.is_none_or(|(_, read)| now - read > 5.0) {
@@ -249,6 +252,9 @@ fn start_and_close(ui: &mut Ui, st: &mut UserSettings, view: &mut View) {
         if let Some(key) = choice_field(ui, "It shows", "", &st.tray_value, &numbers) {
             st.tray_value = key.to_owned();
         }
+    }
+    if limit {
+        crate::charge_card::icon_rows(ui, st);
     }
     switch_row(ui, &mut st.always_on_top, "Always on top", "The main window stays above all others");
 }

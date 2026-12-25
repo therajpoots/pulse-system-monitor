@@ -4,9 +4,9 @@
 //! never touches the game itself.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::epaint::text::Fonts;
 use egui::{pos2, vec2, ColorImage, FontDefinitions, Vec2, ViewportId};
@@ -19,8 +19,8 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetWindowRect, IsWindow, LoadCursorW, PostMessageW,
-    RegisterClassExW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, UpdateLayeredWindow, GWL_EXSTYLE, IDC_SIZEALL, MA_NOACTIVATE, MSG,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowRect, IsWindow, LoadCursorW, PeekMessageW, PostMessageW,
+    RegisterClassExW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, UpdateLayeredWindow, GWL_EXSTYLE, IDC_SIZEALL, MA_NOACTIVATE, MSG, PM_REMOVE,
     SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_APP, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
     WM_MOUSEMOVE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -101,7 +101,7 @@ pub fn take_drag() -> Option<(f32, f32)> {
 
 /// Lives as long as the overlay is wanted.
 fn run(feed: Feed) {
-    let Some(hwnd) = create() else {
+    let Some(hwnd) = create(TITLE) else {
         while WANTED.load(SeqCst) {
             std::thread::sleep(Duration::from_secs(1));
         }
@@ -130,8 +130,8 @@ fn run(feed: Feed) {
     }
 }
 
-fn create() -> Option<isize> {
-    let (class, title) = (win::wide(CLASS), win::wide(TITLE));
+fn create(title: &str) -> Option<isize> {
+    let (class, title) = (win::wide(CLASS), win::wide(title));
     unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
         let mut kind: WNDCLASSEXW = std::mem::zeroed();
@@ -257,7 +257,7 @@ impl Window {
                 // forgets the texts that were not used last time, and takes over a new density
                 fonts.begin_pass(next.density, LETTERS);
                 let picture = overlay::picture(fonts, &next.rows, next.look);
-                if !unsafe { lay_out(self.hwnd, &picture, place) } {
+                if !unsafe { lay_out(self.hwnd, &picture, place, 255) } {
                     return;
                 }
                 if self.shown.is_none() {
@@ -291,8 +291,8 @@ impl Window {
     }
 }
 
-/// Gives the window its picture, size and place in one step, so nothing flickers.
-unsafe fn lay_out(window: isize, picture: &ColorImage, place: (i32, i32)) -> bool {
+/// Gives the window its picture, size and place in one step, so nothing flickers. `strength` 0..255.
+unsafe fn lay_out(window: isize, picture: &ColorImage, place: (i32, i32), strength: u8) -> bool {
     let [width, height] = picture.size.map(|side| side as i32);
     let mut form: BITMAPINFO = std::mem::zeroed();
     form.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -313,13 +313,70 @@ unsafe fn lay_out(window: isize, picture: &ColorImage, place: (i32, i32)) -> boo
         }
         let before = SelectObject(canvas, bitmap);
         let (at, size, start) = (POINT { x: place.0, y: place.1 }, SIZE { cx: width, cy: height }, POINT { x: 0, y: 0 });
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+        let blend = as_strong(strength);
         done = UpdateLayeredWindow(window, 0, &at, &size, canvas, &start, 0, &blend, ULW_ALPHA) != 0;
         SelectObject(canvas, before);
         DeleteObject(bitmap);
     }
     DeleteDC(canvas);
     done
+}
+
+fn as_strong(strength: u8) -> BLENDFUNCTION {
+    BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: strength, AlphaFormat: AC_SRC_ALPHA as u8 }
+}
+
+// ---- a short message --------------------------------------------------------------------------
+
+/// Counts the messages: a newer one takes the place of the last.
+static MESSAGES: AtomicU32 = AtomicU32::new(0);
+
+/// Shows a picture for a moment, low in the middle of the screen in use. `draw` is told how many pixels
+/// a point has. It takes neither clicks nor the focus.
+pub fn flash(draw: impl FnOnce(f32) -> ColorImage + Send + 'static) {
+    let number = MESSAGES.fetch_add(1, SeqCst) + 1;
+    let _ = std::thread::Builder::new().name("message".to_owned()).spawn(move || unsafe { show_message(number, draw) });
+}
+
+unsafe fn show_message(number: u32, draw: impl FnOnce(f32) -> ColorImage) {
+    const COME: f32 = 0.12;
+    const STAY: f32 = 2.6;
+    const GO: f32 = 0.25;
+    let monitor = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
+    let mut info: MONITORINFO = std::mem::zeroed();
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    if GetMonitorInfoW(monitor, &mut info) == 0 {
+        return;
+    }
+    let (mut across, mut down) = (96, 96);
+    GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut across, &mut down);
+    let density = across.max(48) as f32 / 96.0;
+    let picture = draw(density);
+    let Some(hwnd) = create("Pulse message") else { return };
+    // without the taskbar
+    let room = info.rcWork;
+    let [width, height] = picture.size.map(|side| side as i32);
+    let place = ((room.left + room.right - width) / 2, room.bottom - height - (56.0 * density) as i32);
+    if lay_out(hwnd, &picture, place, 0) {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let begun = Instant::now();
+        let mut message: MSG = std::mem::zeroed();
+        loop {
+            while PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) != 0 {
+                DispatchMessageW(&message);
+            }
+            let age = begun.elapsed().as_secs_f32();
+            let left = COME + STAY + GO - age;
+            if left <= 0.0 || MESSAGES.load(SeqCst) != number {
+                break;
+            }
+            let strength = (age / COME).min(left / GO).min(1.0);
+            let none = std::ptr::null();
+            UpdateLayeredWindow(hwnd, 0, none, none.cast(), 0, none, 0, &as_strong((strength * 255.0) as u8), ULW_ALPHA);
+            std::thread::sleep(Duration::from_millis(if strength < 1.0 { 15 } else { 60 }));
+        }
+    }
+    DestroyWindow(hwnd);
 }
 
 unsafe fn corner_of(window: HWND) -> Option<(i32, i32)> {

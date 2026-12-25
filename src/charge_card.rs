@@ -3,15 +3,18 @@
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Ui};
 
-use crate::hold;
+use crate::charge_sign::Sign;
+use crate::hold::{self, Turn};
 use crate::icons::Icon;
 use crate::shell::notice;
 #[cfg(windows)]
 use crate::sources::charge::Maker;
 use crate::sources::charge::{self, Doing, Offer, Plan, Reach, State};
 use crate::sources::keeper::{self, Order};
+use crate::settings::UserSettings;
 use crate::tabs::{TabCtx, TabState};
 use crate::theme::*;
+use crate::tray;
 use crate::widgets::*;
 
 #[derive(Default)]
@@ -29,20 +32,16 @@ pub fn card(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let Some(offer) = hold::charge_offer(&state.settings, cx.info) else { return };
     let set = &mut state.settings;
     let held = cx.snap.keeper.as_ref().and_then(|keeper| keeper.charge);
-    let note = if set.charge_on { format!("stops at {} %", offer.reach.fit(chosen(set)).limit) } else { "off".to_owned() };
+    let note = if set.charge_on { format!("stops at {} %", offer.reach.fit(hold::chosen(set)).limit) } else { "off".to_owned() };
     section(ui, "CHARGE LIMIT", Some(&note));
 
     let mut on = set.charge_on;
     if switch_row(ui, &mut on, "Stop charging at the limit", "Then the laptop runs from the charger and the battery rests, which makes it last longer.") {
-        set.charge_on = on;
+        hold::switch(ui.ctx(), set, cx.info, Turn::Limit(on), |_, _| {});
         state.actions.settings_changed = true;
-        hold::job().forget();
-        if on || !hold::KEEPER {
-            hold::ask(ui.ctx(), set, cx.info);
-        }
     }
 
-    let saved = offer.reach.fit(chosen(set));
+    let saved = offer.reach.fit(hold::chosen(set));
     let mut plan = state.charge.draft.unwrap_or(saved);
     ui.add_space(3.0);
     picture(ui, cx, &offer.reach, held.as_ref().filter(|_| set.charge_on), &mut plan, set.charge_on);
@@ -68,10 +67,48 @@ pub fn card(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     ui.add_space(2.0);
     standing(ui, cx, offer, held.as_ref(), set);
     small(ui, &about(offer));
+    if tray::AVAILABLE {
+        ui.add_space(4.0);
+        state.actions.settings_changed |= icon_rows(ui, set);
+    }
 }
 
-fn chosen(set: &crate::settings::UserSettings) -> Plan {
-    Plan { limit: set.charge_limit, resume: set.charge_resume }
+/// The small battery next to the clock and its keys.
+pub fn icon_rows(ui: &mut Ui, set: &mut UserSettings) -> bool {
+    let mut changed = switch_row(ui, &mut set.charge_icon, "Battery icon next to the clock", "Shows what the charging does. A click switches the limit, a right click has more");
+    if set.charge_icon {
+        signs(ui);
+    }
+    changed |= switch_row(ui, &mut set.charge_keys, "Ctrl + Win + B switches the limit", "From any program; a short message says what the charging does now");
+    if set.charge_keys && tray::keys_taken() {
+        notice(ui, Icon::Warn, AMBER, "Another program has taken these keys, so they do nothing here.");
+    }
+    changed
+}
+
+/// What the signs mean.
+fn signs(ui: &mut Ui) {
+    const SIDE: f32 = 18.0;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+        for (sign, words) in [(Sign::Resting, "limit reached"), (Sign::UpToLimit, "charging up to the limit"), (Sign::ToFull, "charging to 100 %"), (Sign::Asks, "needs you")] {
+            let points = (SIDE * ui.ctx().pixels_per_point()).round() as usize;
+            let id = ui.id().with(("sign", words, points));
+            let kept = ui.data(|data| data.get_temp::<egui::TextureHandle>(id));
+            let picture = kept.unwrap_or_else(|| {
+                let new = ui.ctx().load_texture("charge sign", sign.picture(points), egui::TextureOptions::LINEAR);
+                ui.data_mut(|data| data.insert_temp(id, new.clone()));
+                new
+            });
+            // the picture and its words stay on one line
+            let words = ui.painter().layout_no_wrap(words.to_owned(), FontId::proportional(10.5), MUTED());
+            let (place, _) = ui.allocate_exact_size(vec2(SIDE + 5.0 + words.size().x + 6.0, SIDE), Sense::hover());
+            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            ui.painter().image(picture.id(), Rect::from_min_size(place.min, vec2(SIDE, SIDE)), whole, Color32::WHITE);
+            ui.painter().galley(pos2(place.left() + SIDE + 5.0, place.center().y - words.size().y / 2.0), words, MUTED());
+        }
+    });
+    ui.add_space(4.0);
 }
 
 /// The sliders, or a choice where the laptop knows only some levels.
@@ -188,7 +225,7 @@ fn picture(ui: &mut Ui, cx: &TabCtx, reach: &Reach, held: Option<&State>, plan: 
 }
 
 /// How it stands, and what can be done about it.
-fn standing(ui: &mut Ui, cx: &TabCtx, offer: &Offer, held: Option<&State>, set: &crate::settings::UserSettings) {
+fn standing(ui: &mut Ui, cx: &TabCtx, offer: &Offer, held: Option<&State>, set: &UserSettings) {
     let job = hold::job();
     let info = cx.info;
     if let Some((false, why)) = job.said() {

@@ -160,6 +160,14 @@ impl App {
                     offtimer::make(set);
                 }
                 UiCmd::PlanOver => self.tab_state.settings.off_on = false,
+                UiCmd::Charge(turn) => {
+                    if let Some(info) = services.info() {
+                        let about = Arc::clone(&info);
+                        hold::switch(ctx, &mut self.tab_state.settings, &info, turn, move |set, state| hold::tell(set, &about, state.as_ref()));
+                    }
+                }
+                UiCmd::BatteryIcon(on) => self.tab_state.settings.charge_icon = on,
+                UiCmd::BatteryIconPlaced(file) => self.tab_state.settings.charge_icon_placed = file,
                 UiCmd::Quit => {
                     self.quit(ctx);
                     return;

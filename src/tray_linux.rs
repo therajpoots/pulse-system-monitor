@@ -28,6 +28,23 @@ pub fn look(_snap: &Snapshot, _set: &UserSettings, _run: Option<&Run>) -> Look {
 
 pub fn set(_look: Look) {}
 
+/// What a second icon would show: what the charging does.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Battery {
+    pub sign: Option<crate::charge_sign::Sign>,
+    pub tip: String,
+    pub keys: bool,
+}
+
+pub fn set_battery(_battery: Battery) {}
+
+/// The question for the password comes to the front by itself.
+pub fn come_to_front() -> Option<(isize, isize)> {
+    None
+}
+
+pub fn give_back(_window: isize) {}
+
 pub fn screen_off() {}
 
 /// Where a second start knocks.

@@ -332,4 +332,6 @@ pub mod osd {
     pub fn take_drag() -> Option<(f32, f32)> {
         None
     }
+
+    pub fn flash(_draw: impl FnOnce(f32) -> egui::ColorImage + Send + 'static) {}
 }

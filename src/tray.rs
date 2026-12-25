@@ -1,6 +1,7 @@
 //! The icon next to the clock: a small tile with one live number, a menu with the common
-//! switches, and Windows notifications. Its hidden window also catches the overlay hotkey, a
-//! second start of Pulse and the end of the Windows session.
+//! switches, and Windows notifications. On laptops with a charge limit a small battery beside it
+//! says what the charging does, and a click switches the limit. The hidden window also catches the
+//! hotkeys, a second start of Pulse and the end of the Windows session.
 //!
 //! The thread sleeps in `GetMessage` and is only woken when the number on the tile changed.
 
@@ -19,7 +20,9 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::alerts::Level;
+use crate::charge_sign::Sign;
 use crate::engine::{self, UiCmd};
+use crate::hold::Turn;
 use crate::settings::UserSettings;
 use crate::snapshot::Snapshot;
 use crate::sources::win::wide;
@@ -33,11 +36,24 @@ pub const AVAILABLE: bool = true;
 
 pub(crate) const CLASS: &str = "PulseTrayWindow";
 const ICON_ID: u32 = 1;
+/// The small battery, here and in the keeper: Windows remembers the place of an icon by the program
+/// file and this number, so it stays where the user put it when Pulse closes and the keeper goes on.
+pub(crate) const BATTERY_ID: u32 = 2;
 
 const CALLBACK: u32 = WM_APP + 1;
 const REFRESH: u32 = WM_APP + 2;
 const BALLOON: u32 = WM_APP + 3;
 const SCREEN_OFF: u32 = WM_APP + 4;
+const BATTERY: u32 = WM_APP + 5;
+
+// timers
+const BALLOON_OVER: usize = 1;
+const PLACE: usize = 2;
+const KEYS: usize = 3;
+
+// hotkeys
+const OVERLAY_KEYS: i32 = 1;
+pub(crate) const BATTERY_KEYS: i32 = 2;
 
 // shell notifications windows-sys does not list
 pub(crate) const NIN_SELECT: u32 = WM_USER;
@@ -64,6 +80,16 @@ pub struct Look {
     pub tip: String,
 }
 
+/// The second icon: what the charging does.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Battery {
+    /// None = no icon.
+    pub sign: Option<Sign>,
+    pub tip: String,
+    /// Ctrl+Win+B switches the limit.
+    pub keys: bool,
+}
+
 struct Balloon {
     title: String,
     text: String,
@@ -73,6 +99,7 @@ struct Balloon {
 struct Shared {
     hwnd: AtomicIsize,
     look: Mutex<(Look, Option<Instant>)>,
+    battery: Mutex<Battery>,
     balloons: Mutex<VecDeque<Balloon>>,
     hotkey: Arc<AtomicBool>,
 }
@@ -81,7 +108,7 @@ static SHARED: OnceLock<Shared> = OnceLock::new();
 
 /// Starts the tray window. `hotkey` is set when Ctrl+Shift+O is pressed anywhere.
 pub fn start(hotkey: Arc<AtomicBool>) {
-    let shared = Shared { hwnd: AtomicIsize::new(0), look: Mutex::default(), balloons: Mutex::default(), hotkey };
+    let shared = Shared { hwnd: AtomicIsize::new(0), look: Mutex::default(), battery: Mutex::default(), balloons: Mutex::default(), hotkey };
     if SHARED.set(shared).is_ok() {
         let _ = std::thread::Builder::new().name("tray".to_owned()).stack_size(256 << 10).spawn(|| unsafe { run() });
     }
@@ -114,6 +141,26 @@ pub fn set(look: Look) {
     }
 }
 
+/// The small battery, and whether its keys work.
+pub fn set_battery(battery: Battery) {
+    let Some(shared) = SHARED.get() else { return };
+    let changed = shared.battery.lock().is_ok_and(|mut now| {
+        let changed = *now != battery;
+        *now = battery;
+        changed
+    });
+    if changed {
+        post(BATTERY);
+    }
+}
+
+/// Another program has taken Ctrl+Win+B.
+pub fn keys_taken() -> bool {
+    KEYS_TAKEN.load(Ordering::Relaxed)
+}
+
+static KEYS_TAKEN: AtomicBool = AtomicBool::new(false);
+
 /// Shows a Windows notification. False when the tray window is not there.
 pub fn notify(title: &str, text: &str, level: Level) -> bool {
     let Some(shared) = SHARED.get() else { return false };
@@ -138,7 +185,8 @@ pub fn remove() {
         let hwnd = shared.hwnd.load(Ordering::Acquire);
         if hwnd != 0 {
             unsafe {
-                Shell_NotifyIconW(NIM_DELETE, &blank(hwnd));
+                Shell_NotifyIconW(NIM_DELETE, &blank(hwnd, ICON_ID));
+                Shell_NotifyIconW(NIM_DELETE, &blank(hwnd, BATTERY_ID));
             }
         }
     }
@@ -222,6 +270,16 @@ struct Own {
     added: Cell<bool>,
     /// The icon is only there to carry a notification.
     temporary: Cell<bool>,
+    /// The small battery: its picture, what it was drawn from and whether it is there.
+    battery_icon: Cell<isize>,
+    battery_drawn: Cell<Option<Sign>>,
+    battery_added: Cell<bool>,
+    /// How often its entry was looked for, whether its keys are ours, and how often they were not.
+    place_tries: Cell<u32>,
+    keys: Cell<bool>,
+    key_tries: Cell<u32>,
+    /// The last click on it, for a double click.
+    clicked: Cell<Option<Instant>>,
 }
 
 thread_local! {
@@ -314,8 +372,9 @@ unsafe fn run() {
         ChangeWindowMessageFilterEx(hwnd, id, MSGFLT_ALLOW, std::ptr::null_mut());
     }
     dark_menus();
-    RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, b'O' as u32);
+    RegisterHotKey(hwnd, OVERLAY_KEYS, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, b'O' as u32);
     refresh(hwnd);
+    refresh_battery(hwnd);
     show_balloons(hwnd);
     let mut msg: MSG = std::mem::zeroed();
     while GetMessageW(&mut msg, 0, 0, 0) > 0 {
@@ -331,6 +390,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
     };
     match msg {
+        CALLBACK if (lparam as u32) >> 16 == BATTERY_ID => {
+            match lparam as u32 & 0xffff {
+                NIN_SELECT | NIN_KEYSELECT if first_click() => send(UiCmd::Charge(Turn::Other)),
+                WM_CONTEXTMENU => open_battery_menu(hwnd, wparam as u16 as i16 as i32, (wparam >> 16) as u16 as i16 as i32),
+                _ => {}
+            }
+            0
+        }
         CALLBACK => {
             match lparam as u32 & 0xffff {
                 NIN_SELECT | NIN_KEYSELECT => send(UiCmd::Show),
@@ -352,10 +419,24 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             DefWindowProcW(hwnd, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2);
             0
         }
+        BATTERY => {
+            refresh_battery(hwnd);
+            0
+        }
         WM_TIMER => {
             KillTimer(hwnd, wparam);
-            OWN.with(|own| own.temporary.set(false));
-            refresh(hwnd);
+            match wparam {
+                PLACE => keep_in_sight(hwnd),
+                KEYS => take_keys(hwnd),
+                _ => {
+                    OWN.with(|own| own.temporary.set(false));
+                    refresh(hwnd);
+                }
+            }
+            0
+        }
+        WM_HOTKEY if wparam as i32 == BATTERY_KEYS => {
+            send(UiCmd::Charge(Turn::Other));
             0
         }
         WM_HOTKEY => {
@@ -380,8 +461,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             0
         }
         m if m != 0 && m == taskbar_created() => {
-            OWN.with(|own| own.added.set(false));
+            OWN.with(|own| {
+                own.added.set(false);
+                own.battery_added.set(false);
+            });
             refresh(hwnd);
+            refresh_battery(hwnd);
             0
         }
         m if m != 0 && m == raise_message() => {
@@ -396,11 +481,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
     }
 }
 
-pub(crate) fn blank(hwnd: HWND) -> NOTIFYICONDATAW {
+pub(crate) fn blank(hwnd: HWND, id: u32) -> NOTIFYICONDATAW {
     let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
     data.hWnd = hwnd;
-    data.uID = ICON_ID;
+    data.uID = id;
     data
 }
 
@@ -428,7 +513,7 @@ unsafe fn refresh(hwnd: HWND) {
     OWN.with(|own| {
         if !look.on && !own.temporary.get() {
             if own.added.replace(false) {
-                Shell_NotifyIconW(NIM_DELETE, &blank(hwnd));
+                Shell_NotifyIconW(NIM_DELETE, &blank(hwnd, ICON_ID));
             }
             return;
         }
@@ -440,7 +525,7 @@ unsafe fn refresh(hwnd: HWND) {
             old = own.icon.replace(tile_icon(GetSystemMetrics(SM_CXSMICON).max(16), color, &art));
             own.drawn.set(want);
         }
-        let mut data = blank(hwnd);
+        let mut data = blank(hwnd, ICON_ID);
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = CALLBACK;
         data.hIcon = own.icon.get();
@@ -460,6 +545,131 @@ unsafe fn refresh(hwnd: HWND) {
     });
 }
 
+/// False for the second click of a double click, which would switch it back.
+pub(crate) fn first_click() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+    let pause = Duration::from_millis(unsafe { GetDoubleClickTime() } as u64);
+    OWN.with(|own| own.clicked.replace(Some(Instant::now())).is_none_or(|last| last.elapsed() > pause))
+}
+
+unsafe fn refresh_battery(hwnd: HWND) {
+    let Some(battery) = SHARED.get().and_then(|s| s.battery.lock().ok().map(|battery| battery.clone())) else { return };
+    take_keys(hwnd);
+    OWN.with(|own| {
+        let mut data = blank(hwnd, BATTERY_ID);
+        let Some(sign) = battery.sign else {
+            if own.battery_added.replace(false) {
+                Shell_NotifyIconW(NIM_DELETE, &data);
+            }
+            return;
+        };
+        let mut old = 0;
+        if own.battery_drawn.get() != Some(sign) || own.battery_icon.get() == 0 {
+            old = own.battery_icon.replace(sign_icon(GetSystemMetrics(SM_CXSMICON).max(16), sign));
+            own.battery_drawn.set(Some(sign));
+        }
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        data.uCallbackMessage = CALLBACK;
+        data.hIcon = own.battery_icon.get();
+        put(&mut data.szTip, &battery.tip);
+        if !own.battery_added.get() || Shell_NotifyIconW(NIM_MODIFY, &data) == 0 {
+            let added = Shell_NotifyIconW(NIM_ADD, &data) != 0;
+            own.battery_added.set(added);
+            if added {
+                data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+                Shell_NotifyIconW(NIM_SETVERSION, &data);
+                own.place_tries.set(0);
+                SetTimer(hwnd, PLACE, 1000, None);
+            }
+        }
+        if old != 0 {
+            DestroyIcon(old);
+        }
+    });
+}
+
+/// Ctrl+Win+B while the limit can be switched here. The keeper may hold the keys for a moment after the
+/// start of Pulse, so it is tried again a few times.
+unsafe fn take_keys(hwnd: HWND) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_WIN};
+    const TRIES: u32 = 8;
+    let wanted = SHARED.get().is_some_and(|s| s.battery.lock().is_ok_and(|battery| battery.keys));
+    OWN.with(|own| {
+        if !wanted {
+            if own.keys.replace(false) {
+                UnregisterHotKey(hwnd, BATTERY_KEYS);
+            }
+            own.key_tries.set(0);
+            KEYS_TAKEN.store(false, Ordering::Relaxed);
+        } else if !own.keys.get() {
+            let ours = RegisterHotKey(hwnd, BATTERY_KEYS, MOD_CONTROL | MOD_WIN | MOD_NOREPEAT, b'B' as u32) != 0;
+            own.keys.set(ours);
+            let tries = own.key_tries.get() + 1;
+            own.key_tries.set(tries);
+            KEYS_TAKEN.store(!ours && tries >= TRIES, Ordering::Relaxed);
+            if !ours && tries < TRIES {
+                SetTimer(hwnd, KEYS, 1500, None);
+            }
+        }
+    });
+}
+
+/// Windows puts new icons behind the small arrow. This one is there to be seen, so Pulse asks once for a
+/// place on the taskbar, the way the switch in the settings of Windows does; whoever hides it again
+/// there is not asked twice.
+unsafe fn keep_in_sight(hwnd: HWND) {
+    use crate::sources::reg::{Key, Value, USER};
+    const ICONS: &str = r"Control Panel\NotifyIconSettings";
+    let (Some(services), Ok(exe)) = (engine::get(), std::env::current_exe()) else { return };
+    let exe = exe.display().to_string();
+    if engine::settings().charge_icon_placed.eq_ignore_ascii_case(&exe) || !OWN.with(|own| own.battery_added.get()) {
+        return;
+    }
+    let entry = Key::read(USER, ICONS).and_then(|icons| {
+        icons.subkeys().into_iter().map(|name| format!(r"{ICONS}\{name}")).find(|path| {
+            Key::read(USER, path).is_some_and(|icon| icon.number("UID") == Some(BATTERY_ID) && icon.text("ExecutablePath").is_some_and(|file| same_file(&file, &exe)))
+        })
+    });
+    match entry {
+        Some(path) => {
+            if Key::write(USER, &path).and_then(|icon| icon.set("IsPromoted", &Value::Number(1))).is_ok() {
+                services.send(UiCmd::BatteryIconPlaced(exe));
+            }
+        }
+        // Explorer writes the entry down a moment after the icon came
+        None => OWN.with(|own| {
+            own.place_tries.set(own.place_tries.get() + 1);
+            if own.place_tries.get() < 6 {
+                SetTimer(hwnd, PLACE, 1500, None);
+            }
+        }),
+    }
+}
+
+/// Explorer writes some folders as an identifier: `{6D80...}\Pulse\Pulse.exe`.
+fn same_file(entry: &str, exe: &str) -> bool {
+    let rest = entry.strip_prefix('{').and_then(|entry| entry.split_once('}')).map(|(_, rest)| rest.to_lowercase());
+    match rest {
+        Some(rest) => rest.len() > 1 && exe.to_lowercase().ends_with(&rest),
+        None => entry.eq_ignore_ascii_case(exe),
+    }
+}
+
+/// Gives the hidden window the focus before Windows asks something, so that the question comes to the
+/// front although no window of Pulse is in use. Returns it and the window that had the focus. Windows
+/// allows it right after a click on the icon or the keys, otherwise nothing happens.
+pub fn come_to_front() -> Option<(HWND, HWND)> {
+    let hwnd = SHARED.get()?.hwnd.load(Ordering::Acquire);
+    unsafe {
+        let before = GetForegroundWindow();
+        (hwnd != 0 && SetForegroundWindow(hwnd) != 0).then_some((hwnd, before))
+    }
+}
+
+pub fn give_back(window: HWND) {
+    unsafe { SetForegroundWindow(window) };
+}
+
 unsafe fn show_balloons(hwnd: HWND) {
     let Some(shared) = SHARED.get() else { return };
     loop {
@@ -468,7 +678,7 @@ unsafe fn show_balloons(hwnd: HWND) {
         if !shown {
             OWN.with(|own| own.temporary.set(true));
             refresh(hwnd);
-            SetTimer(hwnd, 1, 20_000, None);
+            SetTimer(hwnd, BALLOON_OVER, 20_000, None);
         }
         let (color, lines) = match balloon.level {
             Level::Good => (GREEN, CHECK),
@@ -477,7 +687,7 @@ unsafe fn show_balloons(hwnd: HWND) {
             Level::Bad => (RED, EXCLAMATION),
         };
         let icon = tile_icon(GetSystemMetrics(SM_CXICON).max(32), color, &Art::Lines(lines, 0.11));
-        let mut data = blank(hwnd);
+        let mut data = blank(hwnd, ICON_ID);
         data.uFlags = NIF_INFO;
         data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
         data.hBalloonIcon = icon;
@@ -582,6 +792,66 @@ unsafe fn open_menu(hwnd: HWND, x: i32, y: i32) {
     }
 }
 
+const LIMITED: usize = 60;
+const FREE: usize = 61;
+const ONCE: usize = 62;
+const PAGE: usize = 63;
+const HIDE: usize = 64;
+/// And the level.
+const LEVEL: usize = 100;
+
+unsafe fn open_battery_menu(hwnd: HWND, x: i32, y: i32) {
+    let Some(services) = engine::get() else { return };
+    let Some(info) = services.info() else { return };
+    let set = engine::settings();
+    let Some(offer) = crate::hold::charge_offer(&set, &info) else { return };
+    let state = crate::sources::keeper::state();
+    let now = crate::sources::win::power_status().unwrap_or_default();
+    let once = state.as_ref().and_then(|state| state.charge).is_some_and(|charge| charge.full);
+    let limit = offer.reach.fit(crate::hold::chosen(&set)).limit;
+    let menu = CreatePopupMenu();
+    if let Some(glance) = crate::hold::glance(&set, &info, &now, state.as_ref()) {
+        item(menu, MF_GRAYED, 0, &glance.title);
+        item(menu, MF_GRAYED, 0, &glance.words);
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    }
+    let keys = if set.charge_keys && !keys_taken() { "\tCtrl+Win+B" } else { "" };
+    let mark = |on: bool| if on { MF_CHECKED } else { 0 };
+    let limited = set.charge_on && !once;
+    item(menu, mark(limited), LIMITED, &format!("Stop at {limit} %{}", if limited { "" } else { keys }));
+    item(menu, mark(!set.charge_on), FREE, &format!("Charge to 100 %{}", if limited { keys } else { "" }));
+    if set.charge_on && state.is_some() {
+        item(menu, mark(once), ONCE, "Charge to 100 % once");
+    }
+    let levels: Vec<u8> = match offer.reach.only {
+        [] => (4..=9).map(|ten| ten * 10).filter(|level| (offer.reach.lowest..=offer.reach.highest).contains(level)).collect(),
+        only => only.to_vec(),
+    };
+    let sub = CreatePopupMenu();
+    for level in &levels {
+        item(sub, mark(*level == limit), LEVEL + *level as usize, &format!("{level} %"));
+    }
+    item(menu, MF_POPUP, sub as usize, "The limit");
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    item(menu, 0, PAGE, "Open the power page");
+    item(menu, 0, HIDE, "Hide this icon");
+
+    SetForegroundWindow(hwnd);
+    let picked = TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, x, y, hwnd, null()) as usize;
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    let command = match picked {
+        LIMITED => UiCmd::Charge(Turn::Limit(true)),
+        FREE => UiCmd::Charge(Turn::Limit(false)),
+        ONCE => UiCmd::Charge(Turn::Full(!once)),
+        PAGE => UiCmd::OpenTab("power"),
+        HIDE => UiCmd::BatteryIcon(false),
+        level @ LEVEL.. => UiCmd::Charge(Turn::At((level - LEVEL).min(100) as u8)),
+        _ => return,
+    };
+    services.send(command);
+}
+
 /// Classic menus follow the dark mode of Windows only after these two exports of uxtheme were
 /// called; they have no name, but are the same in every version since 1903.
 pub(crate) unsafe fn dark_menus() {
@@ -611,14 +881,6 @@ const LOGO: Lines = &[&[(0.13, 0.52), (0.31, 0.52), (0.42, 0.24), (0.57, 0.78), 
 const CHECK: Lines = &[&[(0.27, 0.52), (0.44, 0.69), (0.74, 0.33)]];
 const EXCLAMATION: Lines = &[&[(0.5, 0.25), (0.5, 0.55)], &[(0.5, 0.74), (0.5, 0.74)]];
 const LETTER_I: Lines = &[&[(0.5, 0.27), (0.5, 0.27)], &[(0.5, 0.46), (0.5, 0.75)]];
-/// A half-full battery.
-const BATTERY: Lines = &[
-    &[(0.17, 0.33), (0.74, 0.33), (0.74, 0.67), (0.17, 0.67), (0.17, 0.33)],
-    &[(0.86, 0.45), (0.86, 0.55)],
-    &[(0.32, 0.46), (0.32, 0.54)],
-    &[(0.43, 0.46), (0.43, 0.54)],
-];
-
 enum Art<'a> {
     Text(&'a str),
     /// Lines and their width as a share of the tile.
@@ -741,19 +1003,23 @@ unsafe fn pixel_bitmap(dc: windows_sys::Win32::Graphics::Gdi::HDC, size: usize) 
     (bitmap, bits.cast())
 }
 
-/// For the keeper of the charge limit while Pulse is closed.
-pub(crate) unsafe fn battery_icon(size: i32) -> HICON {
-    tile_icon(size, GREEN, &Art::Lines(BATTERY, 0.085))
+/// The small battery, also for the keeper of the charge limit while Pulse is closed.
+pub(crate) unsafe fn sign_icon(size: i32, sign: Sign) -> HICON {
+    let pixels: Vec<u32> = sign.pixels(size as usize).into_iter().map(|[r, g, b, a]| u32::from_be_bytes([a, r, g, b])).collect();
+    icon_of(size as usize, &pixels)
 }
 
 unsafe fn tile_icon(size: i32, color: Rgb, art: &Art) -> HICON {
-    use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
     let size = size as usize;
     let coverage = match art {
         Art::Text(text) => text_coverage(size, text),
         Art::Lines(lines, width) => line_coverage(size, lines, *width),
     };
-    let pixels = tile_pixels(size, color, &coverage);
+    icon_of(size, &tile_pixels(size, color, &coverage))
+}
+
+unsafe fn icon_of(size: usize, pixels: &[u32]) -> HICON {
+    use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
     let (picture, bits) = pixel_bitmap(0, size);
     if picture == 0 {
         return 0;

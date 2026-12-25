@@ -200,7 +200,12 @@ impl Job {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let (slot, ctx, done) = (self.clone(), ctx.clone(), done.to_owned());
         let started = std::thread::Builder::new().name("administrator change".to_owned()).spawn(move || {
-            let result = ask(owner, &args);
+            // without a window in use the question would only blink in the taskbar
+            let front = if owner == 0 { crate::tray::come_to_front() } else { None };
+            let result = ask(front.map_or(owner, |(hidden, _)| hidden), &args);
+            if let Some((_, before)) = front {
+                crate::tray::give_back(before);
+            }
             after(result.is_ok());
             if let Ok(mut state) = slot.0.lock() {
                 state.running = None;
