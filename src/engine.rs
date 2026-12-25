@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::settings::UserSettings;
 use crate::snapshot::{Snapshot, StaticInfo};
 use crate::training::{self, Event};
-use crate::{alerts, autoclean, awake, health, hold, offtimer, profiles, reliability, screentime, tray};
+use crate::{alerts, autoclean, awake, fpsruns, health, hold, offtimer, profiles, reliability, screentime, tray};
 
 /// Things only the window thread can do, asked for by the tray icon or a service.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +50,8 @@ pub struct Services {
     pub utc_offset: i64,
     pub training: training::Hub,
     pub alerts: alerts::Hub,
+    /// The sessions of the games.
+    pub fps: fpsruns::Hub,
     pub awake: awake::Hub,
     /// The planned shutdown.
     pub off: offtimer::Hub,
@@ -70,6 +72,7 @@ pub fn start(ctx: &egui::Context, settings: &UserSettings, persist: bool) -> &'s
         utc_offset: crate::sources::win::local_utc_offset_seconds(),
         training: training::new_hub(),
         alerts: alerts::new_hub(),
+        fps: fpsruns::new_hub(),
         awake: awake::new_hub(),
         off: offtimer::new_hub(),
         widget_shown: AtomicBool::new(false),
@@ -130,6 +133,7 @@ impl Services {
     pub fn save_all(&self) {
         if self.persist {
             training::save_now(&self.training);
+            fpsruns::save_now(&self.fps);
             if settings().screen_on {
                 screentime::save_now();
             }
@@ -174,6 +178,9 @@ impl Worker {
         }
         offtimer::tick(services, snap, &set);
         alerts::tick(&services.alerts, snap, &set, &events, services.persist);
+        for session in fpsruns::tick(&services.fps, snap, &set, services.persist) {
+            alerts::session_over(&services.alerts, &set, services.persist, &session);
+        }
         crate::sources::command::wake(false);
         if services.persist {
             self.health.tick(snap, info, services, &set);

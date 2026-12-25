@@ -1,5 +1,20 @@
 # What is new
 
+## 0.7.0 - 2026-12-25
+
+Where in the world your data goes, and how every game ran.
+
+### New
+
+- **World map of the internet traffic:** a line from your PC to every place it talks to, with light that runs the way the data goes. Green comes in, blue goes out. Click a line for its programs, servers, speeds, distance and answer time. It is on the Network page, large in the network window, and a tile for the dashboard and the widget. Where a server stands is looked up on your own PC, nobody is asked
+- **History of your games:** while the frame rate is measured, every session is kept with its average, 1 % and 0.1 % lows, stutters, temperatures and its whole curve. See how a game changes over the days, compare two sessions, write down what you changed, and save everything for Excel
+- **A short message when a game is over:** how long, how many frames per second, how evenly. It can be switched off under *Alerts*
+
+### Better
+
+- After *Restart as administrator* the network window comes back on the same page
+- The speeds on the network tile of the dashboard are no longer cut off
+
 ## 0.6.1 - 2026-12-25
 
 Two more ways to install Pulse.

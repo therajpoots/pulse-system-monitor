@@ -18,8 +18,8 @@ const PER_MS: f64 = PER_S as f64 / 1000.0;
 /// A longer gap is a pause of the program, not a slow frame.
 const PAUSE_MS: f32 = 2000.0;
 /// A frame that took this many times the usual time, and at least this long, is a stutter.
-const STUTTER: f32 = 2.5;
-const STUTTER_MS: f32 = 8.0;
+pub const STUTTER: f32 = 2.5;
+pub const STUTTER_MS: f32 = 8.0;
 /// Columns of the picture of how even the frames are, up to three times the usual time.
 const BINS: usize = 36;
 

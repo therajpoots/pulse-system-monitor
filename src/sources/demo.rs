@@ -103,6 +103,14 @@ pub fn folder(real: &str) -> &str {
     }
 }
 
+/// The time zone and the country of a PC in Berlin.
+pub fn whereabouts() -> (String, String) {
+    if std::env::var_os("PULSE_SAMPLE_NOWHERE").is_some() {
+        return ("Etc/UTC".to_owned(), String::new());
+    }
+    ("(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna".to_owned(), "DE".to_owned())
+}
+
 fn address(real: IpAddr, last: u8) -> IpAddr {
     match real {
         IpAddr::V4(v4) if v4.is_loopback() => real,

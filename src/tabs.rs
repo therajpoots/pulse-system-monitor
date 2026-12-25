@@ -215,6 +215,9 @@ pub struct TabState {
     /// Selected section of the settings UI.
     pub settings_view: crate::tabs_settings::View,
     pub network: crate::netwindow::View,
+    /// What goes where in the world, and the map of it on the Network tab.
+    pub world: crate::worldmap::Model,
+    pub world_eyes: std::collections::HashMap<Id, crate::worldmap::Eye>,
     /// Programs that may not use the internet.
     pub blocker: crate::blocklist::Blocker,
     pub sys_report: Option<String>,
@@ -279,6 +282,8 @@ impl Default for TabState {
             board_drag: None,
             settings_view: crate::tabs_settings::View::default(),
             network: Default::default(),
+            world: Default::default(),
+            world_eyes: Default::default(),
             blocker: Default::default(),
             sys_report: None,
             training: Default::default(),
@@ -940,7 +945,7 @@ pub fn show_tab(ui: &mut Ui, tab: Tab, cx: &TabCtx, state: &mut TabState) {
         Tab::Cpu => cpu_tab(ui, cx, state),
         Tab::Memory => memory_tab(ui, cx, state),
         Tab::Storage => storage_tab(ui, cx),
-        Tab::Network => network_tab(ui, cx),
+        Tab::Network => network_tab(ui, cx, state),
         Tab::Power => power_tab(ui, cx, state),
         Tab::Processes => crate::tabs_processes::processes_tab(ui, cx, state),
         Tab::History => crate::tabs_history::history_tab(ui, cx, state),
@@ -2510,7 +2515,7 @@ pub(crate) fn take_open_network(ctx: &egui::Context) -> bool {
     })
 }
 
-fn network_tab(ui: &mut Ui, cx: &TabCtx) {
+fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let mut flow = flow_for(ui, cx);
     let snap = cx.snap;
     let rx: f64 = snap.nets.iter().filter_map(|n| n.rx_bps).sum();
@@ -2538,6 +2543,7 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx) {
             ],
         );
     });
+    flow.card(|ui| crate::worldmap::card(ui, cx, state));
     flow.card(|ui| {
         section(ui, "LINK QUALITY", Some("one ping per second · jitter = change between answers"));
         link_quality(ui, cx, false);
@@ -2937,7 +2943,7 @@ pub(crate) fn relaunch(ctx: &egui::Context, state: &mut TabState, args: &[String
     let mut line: Vec<String> = Vec::new();
     let mut old = args.iter();
     while let Some(arg) = old.next() {
-        if arg == "--tab" {
+        if arg == "--tab" || arg == "--section" && more.contains(&"--section") {
             old.next();
         } else if !more.contains(&arg.as_str()) {
             line.push(arg.clone());

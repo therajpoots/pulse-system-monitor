@@ -23,13 +23,13 @@ use crate::tabs::{self, Tab, TabCtx, TabState};
 use crate::tabs_processes::nothing_to_show;
 use crate::theme::*;
 use crate::widgets::*;
-use crate::{appicon, when, zoom};
+use crate::{appicon, fps_past, when, zoom};
 
 /// One color for each place of the watch list.
 pub(crate) const COLORS: [Color32; FPS_SLOTS] = [GREEN, BLUE, ORANGE, PURPLE, CYAN, PINK];
 /// From this width on the details stand beside the list.
-const SIDE_BY_SIDE: f32 = 900.0;
-const GAP: f32 = 10.0;
+pub(crate) const SIDE_BY_SIDE: f32 = 900.0;
+pub(crate) const GAP: f32 = 10.0;
 /// Height of a line of the list.
 const LINE: f32 = 24.0;
 /// Seconds in the picture of the single frames.
@@ -229,9 +229,17 @@ pub struct View {
     /// Until when the list says that all places are taken.
     full_until: f64,
     over_list: bool,
+    /// The sessions of the past instead of what draws now.
+    history: bool,
+    past: fps_past::View,
 }
 
 impl View {
+    /// `--section History` opens that side of the page.
+    pub fn open(&mut self, section: &str) {
+        self.history |= section.eq_ignore_ascii_case("history");
+    }
+
     /// With nothing watched, the programs that draw get the colors and keep them while they are listed.
     fn seat(&mut self, snap: &Snapshot, settings: &UserSettings) {
         let programs = merged(snap);
@@ -546,7 +554,9 @@ pub fn fps_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     } else {
         crate::tabs::left_in_view(ui).max(420.0)
     };
-    if running {
+    if view.history {
+        fps_past::page(ui, cx, state, &mut view.past, height);
+    } else if running {
         live(ui, cx, state, &mut view, rows, height);
     } else {
         start(ui, cx, state, &mut view, &rows, height);
@@ -702,7 +712,7 @@ fn hero(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, rows: &
                         ui.label(RichText::new("Frame rate").size(18.0).strong().color(TEXT()));
                         status_pill(ui, &words, color, false);
                     });
-                    let text = in_a_sentence(cx, &state.settings, main, watched);
+                    let text = if view.history { fps_past::sentence(ui) } else { in_a_sentence(cx, &state.settings, main, watched) };
                     ui.add(egui::Label::new(RichText::new(text).size(11.5).color(MUTED())).wrap());
                 });
                 for row in shown.iter().take(tiles) {
@@ -749,6 +759,21 @@ fn controls(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, row
     let fps = &cx.snap.fps;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        if etw::AVAILABLE {
+            for (history, icon, name, tip) in [
+                (false, Icon::Fps, "Now", "What draws at this moment"),
+                (true, Icon::Clock, "History", "Every game session so far: frame rate, lows, temperatures and curves, day by day"),
+            ] {
+                if pill_button(ui, Some(icon), name, view.history == history, accent()).on_hover_text(tip).clicked() {
+                    view.history = history;
+                }
+            }
+            ui.add_space(8.0);
+        }
+        if view.history {
+            fps_past::tools(ui, cx, state, &mut view.past);
+            return;
+        }
         if fps.running {
             let draw = rows.iter().filter(|row| row.draws()).count();
             for (quick, name, count, tip) in [
@@ -940,7 +965,7 @@ fn numbers_of(pen: &mut Pen, row: &Row, many_stutters: f32) {
     pen.text(row.program.as_ref().map_or(NOTHING, |p| api(p.source)));
 }
 
-fn milliseconds(ms: f32) -> String {
+pub(crate) fn milliseconds(ms: f32) -> String {
     if ms >= 100.0 {
         format!("{ms:.0} ms")
     } else {
@@ -976,6 +1001,10 @@ fn details(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, row:
             if ghost_button(ui, Some(Icon::Doc), "Copy numbers", MUTED()).clicked() {
                 ui.ctx().copy_text(as_text(row, program, cx.utc_offset));
             }
+        }
+        if fps_past::has(ui, Some(&row.name)) && ghost_button(ui, Some(Icon::Clock), "Its history", MUTED()).on_hover_text("All sessions of this game so far").clicked() {
+            view.past.look_at(&row.name);
+            view.history = true;
         }
     });
     ui.add_space(2.0);
@@ -1341,7 +1370,7 @@ fn frame_times(ui: &mut Ui, id: Id, recent: &Recent, program: &FpsProcess, color
 }
 
 /// How many frames took how long: one narrow hill means even, a long tail means it stutters.
-fn spread(ui: &mut Ui, id: Id, minute: &Minute, height: f32) {
+pub(crate) fn spread(ui: &mut Ui, id: Id, minute: &Minute, height: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 6.0, chart_bg());

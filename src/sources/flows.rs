@@ -376,6 +376,16 @@ pub fn endpoints(pid: u32) -> Vec<(Endpoint, NetBytes)> {
     ends
 }
 
+/// Hands over what every program exchanged with every other end, in no order: its number and name, the end
+/// and the bytes.
+pub fn each_end(mut take: impl FnMut(u32, &str, Endpoint, NetBytes)) {
+    for (pid, flow) in &store().flows {
+        for (end, bytes) in &flow.ends {
+            take(*pid, &flow.name, *end, *bytes);
+        }
+    }
+}
+
 /// What the programs move per second right now, the busiest first.
 #[derive(Default)]
 pub struct Meter {
