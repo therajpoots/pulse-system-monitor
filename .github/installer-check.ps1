@@ -16,6 +16,13 @@ function Check([string] $what, $ok) {
 }
 function Runs { [bool](Get-Process Pulse -ErrorAction SilentlyContinue) }
 function At-Start { (Get-ItemProperty $run -ErrorAction SilentlyContinue).Pulse }
+function Photo([string] $file) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+    [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+    $picture.Save($file)
+}
 
 $setup = (Resolve-Path $Setup).Path
 $done = Start-Process $setup "$quiet /TASKS=startup /LOG=$PWD\setup.log" -Wait -PassThru
@@ -28,6 +35,7 @@ Check 'it starts with Windows' ((At-Start) -like '*Pulse.exe" --tray')
 Start-Process "$folder\Pulse.exe"
 Start-Sleep 15
 Check 'it runs' (Runs)
+try { Photo "$PWD\screen.png" } catch { "no photo of the screen: $_" }
 $done = Start-Process "$folder\Pulse.exe" '--quit' -Wait -PassThru
 Check 'it quits when asked' (($done.ExitCode -eq 0) -and -not (Runs))
 Check 'its data lies with the user' (Test-Path "$data\settings.txt")

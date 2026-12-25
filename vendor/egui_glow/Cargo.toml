@@ -1,0 +1,34 @@
+# egui_glow 0.31.1 with one addition: where OpenGL is older than version 2, as on a Windows without a
+# graphics driver, the processor draws (src/soft.rs). src/card.rs is the original src/painter.rs, and
+# src/painter.rs chooses between the two. Everything else is unchanged.
+[package]
+name = "egui_glow"
+version = "0.31.1"
+edition = "2021"
+rust-version = "1.81"
+authors = ["Emil Ernerfeldt <emil.ernerfeldt@gmail.com>"]
+description = "Bindings for using egui natively using the glow library"
+homepage = "https://github.com/emilk/egui/tree/master/crates/egui_glow"
+repository = "https://github.com/emilk/egui/tree/master/crates/egui_glow"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+ahash = { version = "0.8.11", default-features = false, features = ["no-rng", "std"] }
+bytemuck = "1.7.2"
+egui = { version = "0.31.1", default-features = false, features = ["bytemuck"] }
+egui-winit = { version = "0.31.1", optional = true, default-features = false }
+glow = "0.16"
+log = { version = "0.4", features = ["std"] }
+memoffset = "0.9"
+profiling = { version = "1.0.16", default-features = false }
+winit = { version = "0.30.7", optional = true, default-features = false, features = ["rwh_06"] }
+
+[features]
+default = []
+clipboard = ["egui-winit?/clipboard"]
+links = ["egui-winit?/links"]
+wayland = ["winit?/wayland"]
+winit = ["egui-winit", "dep:winit"]
+x11 = ["winit?/x11"]

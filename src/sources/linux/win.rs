@@ -339,6 +339,11 @@ pub fn local_utc_offset_seconds() -> i64 {
     }
 }
 
+/// Without a window the words go to the terminal.
+pub fn message_box(title: &str, text: &str) {
+    eprintln!("{title}\n{text}");
+}
+
 pub fn pending_reboot() -> bool {
     ["/run/reboot-required", "/var/run/reboot-required"].iter().any(|file| Path::new(file).exists())
 }

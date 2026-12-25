@@ -439,6 +439,10 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
             r.push(Severity::Info, "System", "Long uptime", format!("Up {} — a reboot clears driver/kernel fragmentation and applies pending updates.", fmt_duration(up)));
         }
     }
+    if crate::theme::drawn_by_cpu() {
+        let words = "The graphics driver offers no OpenGL 2, so Pulse draws its windows with the processor and moves less. The newest driver from the maker of the graphics card brings it; over Remote Desktop it is often missing.";
+        r.push(Severity::Info, "System", "Drawn without the graphics card", words);
+    }
     if info.pending_reboot {
         r.push(Severity::Warn, "System", "Reboot pending", here!("Windows Update / servicing has staged changes that need a restart.").to_owned());
     }

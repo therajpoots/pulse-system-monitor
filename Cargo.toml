@@ -84,6 +84,10 @@ dx12 = ["eframe/wgpu"]
 # made-up traffic for looking at the network window without administrator rights; only for tests
 samples = []
 
+# draws on the processor where OpenGL is too old, see vendor/egui_glow/Cargo.toml
+[patch.crates-io]
+egui_glow = { path = "vendor/egui_glow" }
+
 [profile.release]
 opt-level = 3
 lto = "thin"

@@ -16,6 +16,7 @@ Pulse runs on Linux, switches the PC off by plan, and its benchmarks remember.
 
 ### Better
 
+- **Opens on every Windows:** without a graphics driver, in a virtual machine and over Remote Desktop Pulse did not open and did not say why. Now the processor draws there
 - When the server of the internet test refuses, Pulse says why and what helps
 - The power page of a PC without a battery shows only what is there
 - An adapter that does not tell its speed no longer reads "link down"

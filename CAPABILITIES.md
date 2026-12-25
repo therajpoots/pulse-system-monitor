@@ -4,7 +4,7 @@ The complete list for version 0.6. For a first look see the [README](README.md).
 
 Every number is read live from the system, the drivers or the hardware. Nothing is estimated or made up: what a PC does not report is shown as "not reported".
 
-**In short:** one file of about 11 MB, no installer, 0.1 to 0.7 % of the processor and 60 to 110 MB of memory, written in Rust (egui, OpenGL).
+**In short:** one file of about 11 MB, no installer, 0.1 to 0.7 % of the processor and 60 to 110 MB of memory, written in Rust (egui, OpenGL). Without a graphics driver, in a virtual machine or over Remote Desktop the processor draws, with fewer pictures per second.
 
 - [Pages](#pages)
 - [Windows of Pulse](#windows-of-pulse)
@@ -193,6 +193,7 @@ As a notification of Windows, with a sound of your choice, or on the phone throu
 | `--bench-view gpu`, `--pi-seconds 10` | a section of the benchmarks, length of the pi test |
 | `--interval 500`, `--theme dark`, `--size 1100x800`, `--maximized`, `--tray` | pace, theme, size, only the icon |
 | `--screenshot file.png --delay 10` | saves a picture and ends |
+| `--software` | the processor draws instead of the graphics card; Pulse does so by itself where OpenGL is missing |
 | `--quit` | asks the running Pulse to save and quit |
 
 One Pulse runs at a time: a second start brings the first one to the front.

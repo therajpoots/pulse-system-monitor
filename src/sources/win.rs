@@ -33,6 +33,12 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// A plain message of Windows, for the moment when Pulse has no window of its own.
+pub fn message_box(title: &str, text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND};
+    unsafe { MessageBoxW(0, wide(text).as_ptr(), wide(title).as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND) };
+}
+
 fn utf16_until_nul(buf: &[u16]) -> String {
     let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..len])

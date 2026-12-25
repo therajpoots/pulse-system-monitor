@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Makes the package for Debian, Ubuntu and Mint. usage: build-deb.sh <program> <version> <package.deb>
+# Makes the package for Debian, Ubuntu and Mint. usage: build-deb.sh [<program> [<version> [<package.deb>]]]
 set -eu
-program=$1
-version=$2
-package=$3
+program=${1:-target/release/pulse}
+version=${2:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
+package=${3:-pulse-linux-amd64.deb}
 name=pulse-system-monitor
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT

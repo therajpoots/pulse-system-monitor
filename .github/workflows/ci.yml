@@ -57,11 +57,13 @@ jobs:
           ./.github/installer-check.ps1 Pulse-Setup.exe
 
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: Pulse-windows
           path: |
             target/release/pulse.exe
             Pulse-Setup.exe
+            screen.png
           retention-days: 14
 
   # built on an old system, so that it also starts on Linux of the last seven years (glibc 2.28)

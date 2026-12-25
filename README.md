@@ -59,9 +59,41 @@ sudo apt install ./pulse-linux-amd64.deb
 Everywhere else, or without installing anything:
 
 ```
+wget https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64
 chmod +x pulse-linux-x86_64
 ./pulse-linux-x86_64
 ```
+
+### Build it on Linux
+
+First a C compiler, Git and curl, with the line of your distribution:
+
+```
+sudo apt install -y build-essential git curl    # Debian, Ubuntu, Mint
+sudo dnf install -y gcc git curl                # Fedora
+sudo pacman -S --needed base-devel git curl     # Arch, Manjaro
+```
+
+Then [Rust](https://rustup.rs), if it is not there yet, and Pulse:
+
+```
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+. "$HOME/.cargo/env"
+
+git clone https://github.com/therajpoots/pulse-system-monitor
+cd pulse-system-monitor
+cargo build --release
+./target/release/pulse
+```
+
+On Debian, Ubuntu and Mint this makes a package of it and installs it, with an entry in the menu:
+
+```
+.github/build-deb.sh
+sudo apt install ./pulse-linux-amd64.deb
+```
+
+### What to know on Linux
 
 It runs on x86-64 distributions since about 2018 (glibc 2.28 or later) under X11 and Wayland, and needs no root. The pages are the same as on Windows: graphics card, processor, memory, drives, network, history, load monitoring, alerts, processes, screen time, disk map, cleaner, profiles and benchmarks. NVIDIA cards need NVIDIA's own driver; load and temperature of AMD cards come from the kernel.
 
@@ -271,6 +303,8 @@ About 0.1 to 0.7 % of the processor and 60 to 110 MB of memory. *Settings > Gene
 
 Load, memory and programs are read on every graphics card. Temperature, power, clocks, fans and throttle reasons need an NVIDIA card for now (on Linux the temperature of AMD cards is read as well). The charge limit knows HP, Lenovo, ASUS, Acer, MSI, Huawei, LG, Gigabyte, Framework and Dell; it has been tried on real HP hardware only, the others follow what open-source drivers do. Reports are welcome.
 
+Pulse also opens where there is no graphics driver: on a fresh Windows, in a virtual machine, over Remote Desktop. There the processor draws its windows.
+
 ### Is there a version for Linux?
 
 Yes, since 0.6.0. [What it can do and what is missing](#linux). It is tried on GitHub's Ubuntu machines only, so [reports from real desktops](https://github.com/therajpoots/pulse-system-monitor/issues) are very welcome.
@@ -285,7 +319,7 @@ Yes, since 0.6.0. [What it can do and what is missing](#linux). It is tried on G
 
 ## Build it yourself
 
-You need [Rust](https://rustup.rs) and on Windows either Microsoft's build tools or MinGW, on Linux a C compiler for linking.
+On Linux, take [the commands above](#build-it-on-linux). On Windows you need [Rust](https://rustup.rs) and either Microsoft's build tools or MinGW:
 
 ```
 git clone https://github.com/therajpoots/pulse-system-monitor
@@ -293,7 +327,7 @@ cd pulse-system-monitor
 cargo build --release
 ```
 
-The program is then `target/release/pulse.exe`, on Linux `target/release/pulse`. `cargo test` runs the tests. Every change is built and tested on Windows and Linux by GitHub ([ci.yml](.github/workflows/ci.yml)), and a tag like `v0.6.0` makes a release ([release.yml](.github/workflows/release.yml)).
+The program is then `target/release/pulse.exe`. `cargo test` runs the tests. Every change is built and tested on Windows and Linux by GitHub ([ci.yml](.github/workflows/ci.yml)), and a tag like `v0.6.0` makes a release ([release.yml](.github/workflows/release.yml)).
 
 ## Licence
 

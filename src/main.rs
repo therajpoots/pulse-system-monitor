@@ -12,6 +12,7 @@
 //!   pulse --bench cpu,ram,storage,gpu,lan,web | all   start the benchmarks (opens the tab)
 //!   pulse --pi-seconds 10           seconds per π run in the CPU benchmark (10 / 30 / 60)
 //!   pulse --bench-view gpu          open the benchmarks tab on a section without running
+//!   pulse --software                draw with the processor instead of OpenGL (troubleshooting)
 //!   pulse --wgpu                    render with DirectX 12 instead of OpenGL (troubleshooting)
 //!   pulse --fps                     switch the FPS capture on (needs administrator)
 //!   pulse --interval 500            sampling interval in ms
@@ -212,6 +213,7 @@ struct Options {
     /// Section of the settings (by its name on the row of sections).
     section: Option<String>,
     wgpu: bool,
+    software: bool,
     tab: Option<Tab>,
     size: Option<egui::Vec2>,
     theme: Option<String>,
@@ -239,6 +241,7 @@ fn parse_args() -> Options {
         bench_view: None,
         section: None,
         wgpu: false,
+        software: false,
         tab: None,
         size: None,
         theme: None,
@@ -268,6 +271,7 @@ fn parse_args() -> Options {
             "--section" => opts.section = args.next(),
             "--pi-seconds" => opts.pi_seconds = args.next().and_then(|v| v.parse().ok()),
             "--wgpu" => opts.wgpu = true,
+            "--software" => opts.software = true,
             "--widget" | "--full" => opts.mode = Some(Mode::Full),
             "--fps" => opts.fps = true,
             "--size" => {
@@ -476,11 +480,16 @@ fn main() -> eframe::Result {
     if opts.wgpu {
         eprintln!("--wgpu needs a build with `--features dx12`; using OpenGL");
     }
-    eframe::run_native(
-        APP_NAME,
-        native_options,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, opts, store, user, mode)))),
-    )
+    if opts.software {
+        native_options.hardware_acceleration = eframe::HardwareAcceleration::Off;
+    }
+    let result = eframe::run_native(APP_NAME, native_options, Box::new(move |cc| Ok(Box::new(App::new(cc, opts, store, user, mode)))));
+    if let (Err(why), false) = (&result, automation) {
+        // without a window of its own there is no other way to say it
+        let advice = "Usually the driver of the graphics card is missing or broken. Install the newest one from the maker of the card or of the PC, then start Pulse again.";
+        sources::win::message_box("Pulse cannot open its window", &format!("{why}\n\n{advice}"));
+    }
+    result
 }
 
 fn apply_global_settings(user: &UserSettings) {
@@ -597,6 +606,10 @@ struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, opts: Options, store: Store, mut user: UserSettings, mode: Mode) -> Self {
+        if let Some(gl) = &cc.gl {
+            use eframe::glow::HasContext as _;
+            theme::set_drawn_by_cpu(gl.version().major < 2);
+        }
         theme::apply(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(user.ui_scale);
         let mut hwnd = None;
