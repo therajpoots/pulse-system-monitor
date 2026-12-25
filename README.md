@@ -293,7 +293,7 @@ You can check it yourself: every release is built by GitHub from this source, in
 
 ### Does Pulse send anything about me?
 
-No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page, the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Screen time, history and settings stay on your PC.
+No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page, the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Screen time, history and settings stay on your PC. [Every case in detail](PRIVACY.md).
 
 ### Does cleaning log me out of websites or programs?
 

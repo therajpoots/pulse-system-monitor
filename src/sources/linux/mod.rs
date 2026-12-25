@@ -335,3 +335,18 @@ pub mod osd {
 
     pub fn flash(_draw: impl FnOnce(f32) -> egui::ColorImage + Send + 'static) {}
 }
+
+/// Packages of a store that works by its own rules are only there on Windows.
+pub mod package {
+    pub fn packaged() -> bool {
+        false
+    }
+
+    pub fn store_page() -> String {
+        String::new()
+    }
+
+    pub fn examine() -> String {
+        String::new()
+    }
+}

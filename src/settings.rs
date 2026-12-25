@@ -524,7 +524,7 @@ fn resolve_data_dir() -> PathBuf {
         if dir.join("settings.txt").exists() {
             return dir.clone();
         }
-        if !installed() && std::fs::create_dir_all(dir).is_ok() && writable(dir) {
+        if !installed() && !crate::sources::package::packaged() && std::fs::create_dir_all(dir).is_ok() && writable(dir) {
             // first start here: carry an earlier per-user install's settings and history over
             for name in DATA_FILES {
                 let old = appdata.join(name);

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::json::Json;
 use crate::sha256::Sha256;
-use crate::sources::http;
+use crate::sources::{http, package};
 
 /// Where the releases are.
 pub const REPOSITORY: &str = "therajpoots/pulse-system-monitor";
@@ -135,6 +135,9 @@ pub fn give_up(ctx: &egui::Context, why: String) {
 
 /// Called with every frame: looks a while after the start and then once a day.
 pub fn tick(ctx: &egui::Context, wanted: bool, since_start: Duration) {
+    if package::packaged() {
+        return;
+    }
     let due = SHARED.lock().is_ok_and(|s| s.looked.map_or(since_start > FIRST_LOOK, |at| at.elapsed() > NEXT_LOOK));
     if wanted && due {
         look(ctx, false);
@@ -177,7 +180,7 @@ pub fn look(ctx: &egui::Context, by_hand: bool) {
 /// new version comes as a package, too.
 pub fn by_itself() -> bool {
     static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *CAN.get_or_init(|| {
+    !package::packaged() && *CAN.get_or_init(|| {
         let Ok(exe) = own_file() else { return false };
         let trial = beside(&exe, "trial");
         let can = std::fs::write(&trial, b"").is_ok();

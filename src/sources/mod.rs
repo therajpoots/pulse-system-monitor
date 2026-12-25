@@ -46,6 +46,8 @@ pub mod net;
 #[cfg(windows)]
 pub mod osd;
 #[cfg(windows)]
+pub mod package;
+#[cfg(windows)]
 pub mod pdh;
 #[cfg(windows)]
 pub mod picture;
@@ -69,7 +71,7 @@ pub mod win;
 #[cfg(not(windows))]
 pub mod linux;
 #[cfg(not(windows))]
-pub use linux::{bound, cardpower, command, console, devices, display, dxgi, etw, eventlog, fans, firewall, firmware, front, fullscreen, http, icmp, junk, keeper, limit, net, osd, pdh, picture, powermode, proc, rawfile, sleep, startup, stream, win};
+pub use linux::{bound, cardpower, command, console, devices, display, dxgi, etw, eventlog, fans, firewall, firmware, front, fullscreen, http, icmp, junk, keeper, limit, net, osd, package, pdh, picture, powermode, proc, rawfile, sleep, startup, stream, win};
 
 pub mod charge;
 pub mod flows;

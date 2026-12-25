@@ -44,6 +44,10 @@ impl Key {
 
     /// Opens for writing and creates the key when it is not there yet.
     pub fn write(root: HKEY, path: &str) -> Result<Key, String> {
+        if root == USER && super::package::packaged() {
+            // Windows would only write into a copy that nobody else sees
+            return Err("a program from the Microsoft Store may not change this".to_owned());
+        }
         let mut handle: HKEY = 0;
         let code = unsafe {
             RegCreateKeyExW(
