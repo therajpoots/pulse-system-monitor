@@ -112,7 +112,7 @@ All programs, one line per program or per process, with processor, graphics card
 - **Graphics card:** *City at dusk* (a game scene with shadows and reflections), *Studio* (path tracing), *Mountain lake* (ray marching), *City lights* (fill rate), *Two galaxies* (N-body), FP32 and FP64 peak, AI matrix multiply in FP32 and FP16, convolution, memory copy, reduction, video transform
 - **Processor:** digits of pi with one thread and with all, FMA peak, *Flower of mirrors* (ray tracing), *Island* (3D without a graphics card), AI kernels, primes, sorting, video and audio encoding
 - **Memory:** bandwidth and latency from L1 to DRAM
-- **Drive:** 50 MB one after the other and random 4 KiB, without Windows' cache
+- **Drive:** 50 MB one after the other and random 4 KiB, without Windows' cache. Live graphs beside it show whether a drive is busy with something else
 - **Local network and internet:** ping, DNS, connection time, download and upload, also for one chosen adapter
 
 The scene opens large while it is drawn, with the card's temperature, clock and power beside it.

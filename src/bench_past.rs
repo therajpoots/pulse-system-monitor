@@ -371,7 +371,7 @@ pub fn runs_card(ui: &mut Ui, cx: &TabCtx, marks: &Marks, kind: Kind) {
     }
     ui.spacing_mut().item_spacing.y = GAP;
     let count = rows.len() as f32;
-    let high = ((fill_height(ui, count * (LEAST + GAP) - GAP, count * 126.0) + GAP) / count - GAP).max(LEAST).floor();
+    let high = ((fill_height(ui, count * (LEAST + GAP) - GAP, count * 200.0) + GAP) / count - GAP).max(LEAST).floor();
     for (test, on) in &rows {
         run_line(ui, cx, marks, *test, on, high);
     }

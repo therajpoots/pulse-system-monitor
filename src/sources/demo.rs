@@ -131,6 +131,13 @@ pub fn snapshot(snap: &mut Snapshot) {
         gpu.procs.iter_mut().for_each(|p| p.name = program(&p.name));
     }
     snap.net_apps.iter_mut().for_each(|app| app.name = program(&app.name));
+    // the adapter moves what the made-up programs move
+    if std::env::var_os("PULSE_SAMPLE_NET").is_some() {
+        if let Some(adapter) = snap.nets.first_mut() {
+            adapter.rx_bps = Some(snap.net_apps.iter().map(|app| app.down_bps).sum());
+            adapter.tx_bps = Some(snap.net_apps.iter().map(|app| app.up_bps).sum());
+        }
+    }
     for adapter in &mut snap.adapters {
         adapter.mac = "00-15-5D-01-02-03".to_owned();
         adapter.dns_suffix = "home".to_owned();

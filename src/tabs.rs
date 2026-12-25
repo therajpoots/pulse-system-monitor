@@ -1418,10 +1418,6 @@ pub(crate) fn drive_health_row(ui: &mut Ui, d: &DiskSample) {
     });
 }
 
-pub(crate) fn metric_row(ui: &mut Ui, label: &str, value: &str, values: &[f32], max: f32, color: Color32) {
-    metric_row_h(ui, 26.0, label, value, values, max, color);
-}
-
 pub(crate) fn metric_row_h(ui: &mut Ui, height: f32, label: &str, value: &str, values: &[f32], max: f32, color: Color32) {
     ui.horizontal(|ui| {
         let (label_rect, _) = ui.allocate_exact_size(vec2(72.0, height), Sense::hover());
@@ -2525,31 +2521,73 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
 }
 
 fn speed_card(flow: &mut Flow, cx: &TabCtx) {
-    let rx: f64 = cx.snap.nets.iter().filter_map(|n| n.rx_bps).sum();
-    let tx: f64 = cx.snap.nets.iter().filter_map(|n| n.tx_bps).sum();
     flow.card(|ui| {
         section(ui, "SPEED", Some("all interfaces · last 90 s"));
-        let recent = |key: &str| -> Vec<f32> {
-            history::metric_index(key).map(|i| cx.shared.lock().map(|s| s.history.recent(i, 90)).unwrap_or_default()).unwrap_or_default()
-        };
-        let rx_hist = recent("net.rx");
-        let tx_hist = recent("net.tx");
-        let max = rx_hist.iter().chain(tx_hist.iter()).copied().filter(|v| v.is_finite()).fold(0.0f32, f32::max).max(1.0) * 1.1;
-        metric_row(ui, "Download", &fmt_net_rate(rx), &rx_hist, max, GREEN);
-        metric_row(ui, "Upload", &fmt_net_rate(tx), &tx_hist, max, BLUE);
+        let [rx, tx] = traffic_now(cx);
         ui.label(RichText::new(format!("{} down · {} up as bytes", fmt_rate(rx), fmt_rate(tx))).size(10.0).color(DIM()));
-        ui.add_space(4.0);
-        fill_history(
-            ui,
-            cx,
-            &[
-                ("packets", "net.packets", CYAN, None, "/s", 0),
-                ("TCP connections", "net.tcp", PURPLE, None, "", 0),
-                ("GPU PCIe in", "gpu0.pcie_rx", NV_GREEN, None, " MB/s", 1),
-                ("CPU load", "cpu.util", BLUE, Some(100.0), "%", 0),
-            ],
-        );
+        traffic_graphs(ui, cx);
     });
+}
+
+/// Bytes a second of all adapters together: received and sent.
+pub(crate) fn traffic_now(cx: &TabCtx) -> [f64; 2] {
+    let nets = &cx.snap.nets;
+    [nets.iter().filter_map(|n| n.rx_bps).sum(), nets.iter().filter_map(|n| n.tx_bps).sum()]
+}
+
+/// What came and went in the last 90 seconds, on one scale, with the packets and the connections.
+pub(crate) fn traffic_graphs(ui: &mut Ui, cx: &TabCtx) {
+    let [rx, tx] = traffic_now(cx);
+    let top = ["net.rx", "net.tx"].iter().map(|key| highest(&recent(cx, key))).fold(1.0, f32::max) * 1.1;
+    let latest = |key: &str, unit: &str| recent(cx, key).iter().rev().find(|v| v.is_finite()).map(|v| format_value(*v, unit, 0)).unwrap_or_else(dash);
+    live_graphs(ui, cx, &[
+        ("Download", "net.rx", fmt_net_rate(rx), Some(top), GREEN),
+        ("Upload", "net.tx", fmt_net_rate(tx), Some(top), BLUE),
+        ("packets", "net.packets", latest("net.packets", "/s"), None, CYAN),
+        ("TCP connections", "net.tcp", latest("net.tcp", ""), None, PURPLE),
+    ]);
+}
+
+/// What all drives together did in the last 90 seconds.
+pub(crate) fn all_drives_graphs(ui: &mut Ui, cx: &TabCtx) {
+    let all = cx.snap.disks.iter().find(|disk| disk.name == "_Total");
+    let rate = |of: fn(&DiskSample) -> Option<f64>| all.and_then(of).map(fmt_rate).unwrap_or_else(dash);
+    let latency = all.and_then(|disk| [disk.read_latency_ms, disk.write_latency_ms].into_iter().flatten().reduce(f32::max));
+    live_graphs(ui, cx, &[
+        ("read", "disk.read", rate(|disk| disk.read_bps), None, GREEN),
+        ("write", "disk.write", rate(|disk| disk.write_bps), None, ORANGE),
+        ("busy", "disk.busy", opt_pct(all.and_then(|disk| disk.busy_pct).map(|busy| busy.min(100.0))), Some(100.0), AMBER),
+        ("latency", "disk.latency", latency.map(|ms| format!("{ms:.1} ms")).unwrap_or_else(dash), None, RED),
+    ]);
+}
+
+/// The last 90 seconds of a value of the history.
+fn recent(cx: &TabCtx, key: &str) -> Vec<f32> {
+    let known = history::metric_index(key).and_then(|at| cx.shared.lock().ok().map(|shared| shared.history.recent(at, 90)));
+    known.unwrap_or_default()
+}
+
+fn highest(values: &[f32]) -> f32 {
+    values.iter().copied().filter(|v| v.is_finite()).fold(0.0, f32::max)
+}
+
+/// Name, value and the last 90 seconds in rows of the same height: they share the card where it has
+/// a height of its own. Each is a label, a key of the history, the value now, the top of the graph
+/// (or as high as it goes) and a colour.
+pub(crate) fn live_graphs(ui: &mut Ui, cx: &TabCtx, rows: &[(&str, &str, String, Option<f32>, Color32)]) {
+    const LEAST: f32 = 22.0;
+    const MOST: f32 = 180.0;
+    let gap = ui.spacing().item_spacing.y;
+    let count = rows.len().max(1) as f32;
+    let height = room_left(ui).map_or(26.0, |room| {
+        flow_flex(ui, ui.min_rect().height() + count * (LEAST + gap));
+        ((room - 2.0 + gap) / count - gap).clamp(16.0, MOST)
+    });
+    for (label, key, value, top, color) in rows {
+        let values = recent(cx, key);
+        let top = top.unwrap_or_else(|| highest(&values) * 1.1);
+        metric_row_h(ui, height, label, value, &values, top.max(1e-6), *color);
+    }
 }
 
 fn quality_card(flow: &mut Flow, cx: &TabCtx) {

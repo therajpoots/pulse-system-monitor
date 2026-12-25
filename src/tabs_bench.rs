@@ -20,7 +20,8 @@ use crate::widgets::*;
 #[allow(clippy::too_many_arguments)]
 fn result_bar(ui: &mut Ui, id: &str, label: &str, value: f64, max: f64, text: &str, color: Color32, prev: Option<f64>, from: Option<Origin>) {
     let sense = if from.is_some() { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), sense);
+    let more = air(ui, 14.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0 + more), sense);
     let value_font = FontId::monospace(11.5);
     let label_font = FontId::proportional(11.0);
     let sign = from.as_ref().and_then(|from| from.sign.as_ref());
@@ -39,7 +40,8 @@ fn result_bar(ui: &mut Ui, id: &str, label: &str, value: f64, max: f64, text: &s
     if let Some(sign) = sign {
         sign.draw(painter, pos2(end + 6.0, rect.center().y));
     }
-    let bar = Rect::from_min_max(pos2(rect.left() + label_w, rect.top() + 6.0), pos2((rect.right() - text_w).max(rect.left() + label_w + 20.0), rect.bottom() - 6.0));
+    let inset = 6.0 + more * 0.36;
+    let bar = Rect::from_min_max(pos2(rect.left() + label_w, rect.top() + inset), pos2((rect.right() - text_w).max(rect.left() + label_w + 20.0), rect.bottom() - inset));
     painter.rect_filled(bar, 4.0, TRACK());
     let frac = if max > 0.0 { (value / max).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let f = anim(ui, Id::new(id).with("bar"), frac);
@@ -429,6 +431,8 @@ fn headline_row(ui: &mut Ui, items: &[(String, String, Color32)], signs: &[Optio
     let needs = items.iter().map(|(value, caption, _)| wide(value, FontId::monospace(16.0)).max(wide(caption, FontId::proportional(8.0)))).fold(90.0, f32::max) + 16.0;
     let per_row = (((width + GAP) / (needs + GAP)) as usize).clamp(1, items.len().max(1));
     let rows = items.len().div_ceil(per_row);
+    let more = air_for(ui, rows, 18.0);
+    air_taken(ui, more * rows as f32);
     let mut signs = signs.iter();
     let mut sign: &Option<Sign> = &None;
     let mut rest = items;
@@ -440,14 +444,15 @@ fn headline_row(ui: &mut Ui, items: &[(String, String, Color32)], signs: &[Optio
             ui.spacing_mut().item_spacing.x = GAP;
             for (value, caption, color) in chunk {
                 sign = signs.next().unwrap_or(sign);
-                let (rect, _) = ui.allocate_exact_size(vec2(item_w, 46.0), Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(vec2(item_w, 46.0 + more), Sense::hover());
                 let painter = ui.painter();
                 painter.rect_filled(rect, 6.0, color.gamma_multiply(0.08));
                 painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 2.0, *color);
-                let (text, font) = fit_mono(painter, value, 19.0, 11.0, rect.width() - 16.0, TEXT());
-                painter.text(pos2(rect.left() + 10.0, rect.top() + 17.0), Align2::LEFT_CENTER, text, FontId::monospace(font.size), TEXT());
-                let (cap, cap_font) = fit_text(painter, caption, 9.5, 8.0, rect.width() - 16.0, MUTED());
-                painter.text(pos2(rect.left() + 10.0, rect.top() + 35.0), Align2::LEFT_CENTER, cap, cap_font, MUTED());
+                let middle = rect.center().y;
+                let (text, font) = fit_mono(painter, value, 19.0 + more * 0.25, 11.0, rect.width() - 16.0, TEXT());
+                painter.text(pos2(rect.left() + 10.0, middle - 6.0 - more * 0.15), Align2::LEFT_CENTER, text, FontId::monospace(font.size), TEXT());
+                let (cap, cap_font) = fit_text(painter, caption, 9.5 + more * 0.06, 8.0, rect.width() - 16.0, MUTED());
+                painter.text(pos2(rect.left() + 10.0, middle + 12.0 + more * 0.15), Align2::LEFT_CENTER, cap, cap_font, MUTED());
                 // on the corner, where the number never reaches
                 if let Some(sign @ Sign::New(_)) = sign {
                     let end = (rect.right() + 3.0).min(ui.clip_rect().right() - 1.0);
@@ -1169,6 +1174,12 @@ fn storage_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, prev
     }
     storage_spec_card(&mut flow, cx, volumes);
     runs_card(&mut flow, cx, marks, Kind::Storage);
+    flow.card(|ui| {
+        section(ui, "LIVE DRIVES", Some("all drives together · last 90 s"));
+        ui.label(RichText::new("A drive that is busy with something else measures slower.").size(10.0).color(MUTED()));
+        ui.add_space(4.0);
+        crate::tabs::all_drives_graphs(ui, cx);
+    });
 }
 
 // ---- GPU -------------------------------------------------------------------------
@@ -1235,8 +1246,20 @@ fn picture_rows(count: usize, width: f32, between: f32, room: Option<f32>) -> Ve
     }
 }
 
+/// The shape of the pictures, height to width.
+const PICTURE_SHAPE: f32 = 9.0 / 16.0;
+
 fn pictures_height(rows: &[(usize, f32)], between: f32) -> f32 {
-    rows.iter().map(|(_, wide)| wide * 9.0 / 16.0 + PICTURE_NAME).sum::<f32>() + between * (rows.len() as f32 - 1.0)
+    rows.iter().map(|(_, wide)| wide * PICTURE_SHAPE + PICTURE_NAME).sum::<f32>() + between * (rows.len() as f32 - 1.0)
+}
+
+/// How high the pictures of each row are drawn: a little higher than they are where the card has
+/// height to spare, their sides are left out then.
+fn picture_heights(rows: &[(usize, f32)], between: f32, room: Option<f32>) -> Vec<f32> {
+    const MORE: f32 = 0.75 - PICTURE_SHAPE;
+    let most: f32 = rows.iter().map(|(_, wide)| wide * MORE).sum();
+    let spare = room.map_or(0.0, |room| room - pictures_height(rows, between) - 1.0).clamp(0.0, most);
+    rows.iter().map(|(_, wide)| wide * (PICTURE_SHAPE + MORE * spare / most.max(1.0))).collect()
 }
 
 /// What a benchmark is drawing: the picture of the moment while it runs, the kept ones afterwards.
@@ -1268,27 +1291,29 @@ fn scene_card_for(ui: &mut Ui, state: &mut TabState, live: &Live, running: bool,
         return;
     }
     let between = ui.spacing().item_spacing.y;
-    if let Some(room) = room_left(ui) {
+    if room_left(ui).is_some() {
         // small pictures need this much; the card gets what its column has to spare
         let small = picture_rows(previews.len(), width, between, Some(0.0));
-        flow_flex(ui, ui.min_rect().height() + pictures_height(&small, between).min(room));
+        flow_flex(ui, ui.min_rect().height() + pictures_height(&small, between));
     }
     let rows = picture_rows(previews.len(), width, between, room_left(ui));
+    let heights = picture_heights(&rows, between, room_left(ui));
     let mut rest = previews;
-    for (count, thumb_w) in rows {
+    for ((count, thumb_w), thumb_h) in rows.into_iter().zip(heights) {
         let (row, others) = rest.split_at(count);
         rest = others;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = PICTURE_GAP;
             for (file, path) in row {
                 let title = benchmarks::scene_title(file);
-                let (rect, response) = ui.allocate_exact_size(vec2(thumb_w, thumb_w * 9.0 / 16.0 + PICTURE_NAME), Sense::click());
+                let (rect, response) = ui.allocate_exact_size(vec2(thumb_w, thumb_h + PICTURE_NAME), Sense::click());
                 let response = named(response, title);
-                let picture = Rect::from_min_size(rect.min, vec2(thumb_w, thumb_w * 9.0 / 16.0));
+                let picture = Rect::from_min_size(rect.min, vec2(thumb_w, thumb_h));
                 match preview_texture(ui, state, path, path) {
                     Some(texture) => {
-                        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                        ui.painter().add(egui::epaint::RectShape::filled(picture, 6.0, Color32::WHITE).with_texture(texture.id(), whole));
+                        let part = (thumb_w * PICTURE_SHAPE / thumb_h).min(1.0);
+                        let seen = Rect::from_center_size(pos2(0.5, 0.5), vec2(part, 1.0));
+                        ui.painter().add(egui::epaint::RectShape::filled(picture, 6.0, Color32::WHITE).with_texture(texture.id(), seen));
                     }
                     None => {
                         ui.painter().rect_filled(picture, 6.0, TRACK());
@@ -1358,9 +1383,9 @@ fn gpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
             ui.add_space(4.0);
             let traced = |r: &benchmarks::GpuResult| benchmarks::extra(&r.extras, "trace_fps").unwrap_or(0.0);
             let fmax = r.game_fps.max(r.render_fps).max(traced(r)).max(1.0);
-            result_bar(ui, &format!("gg{}", r.name), "city, 1920×1080", r.game_fps, fmax, &format!("{:.0} fps, {:.0} M tri/s", r.game_fps, r.game_mtris_s), BLUE, p.map(|p| p.game_fps), ages.of(Test::GpuGame));
-            result_bar(ui, &format!("gt{}", r.name), "studio, ray tracing, 1280×720", traced(r), fmax, &format!("{:.0} fps", traced(r)), PURPLE, p.map(traced), ages.of(Test::GpuTrace));
-            result_bar(ui, &format!("gr{}", r.name), "mountain lake, 1280×720", r.render_fps, fmax, &format!("{:.0} fps", r.render_fps), CYAN, p.map(|p| p.render_fps), ages.of(Test::GpuRender));
+            result_bar(ui, &format!("gg{}", r.name), "city · 1920×1080", r.game_fps, fmax, &format!("{:.0} fps, {:.0} M tri/s", r.game_fps, r.game_mtris_s), BLUE, p.map(|p| p.game_fps), ages.of(Test::GpuGame));
+            result_bar(ui, &format!("gt{}", r.name), "studio, ray tracing · 1280×720", traced(r), fmax, &format!("{:.0} fps", traced(r)), PURPLE, p.map(traced), ages.of(Test::GpuTrace));
+            result_bar(ui, &format!("gr{}", r.name), "mountain lake · 1280×720", r.render_fps, fmax, &format!("{:.0} fps", r.render_fps), CYAN, p.map(|p| p.render_fps), ages.of(Test::GpuRender));
             ui.add_space(4.0);
             let bmax = r.vram_gbs.max(r.fill_gpix_s * 4.0).max(1.0);
             result_bar(ui, &format!("gv{}", r.name), "VRAM copy bandwidth", r.vram_gbs, bmax, &format!("{:.0} GB/s", r.vram_gbs), AMBER, p.map(|p| p.vram_gbs), ages.of(Test::GpuVram));
@@ -1471,21 +1496,11 @@ fn lan_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
     flow.card(|ui| {
         section(ui, "LIVE LINK", Some("all interfaces · last 90 s"));
         let snap = cx.snap;
-        let rx: f64 = snap.nets.iter().filter_map(|n| n.rx_bps).sum();
-        let tx: f64 = snap.nets.iter().filter_map(|n| n.tx_bps).sum();
-        let recent = |key: &str| -> Vec<f32> {
-            crate::history::metric_index(key).map(|i| cx.shared.lock().map(|s| s.history.recent(i, 90)).unwrap_or_default()).unwrap_or_default()
-        };
-        let rx_hist = recent("net.rx");
-        let tx_hist = recent("net.tx");
-        let max = rx_hist.iter().chain(tx_hist.iter()).copied().filter(|v| v.is_finite()).fold(0.0f32, f32::max).max(0.1) * 1.1;
-        crate::tabs::metric_row(ui, "Download", &fmt_net_rate(rx), &rx_hist, max, GREEN);
-        crate::tabs::metric_row(ui, "Upload", &fmt_net_rate(tx), &tx_hist, max, BLUE);
         if let Some(q) = snap.net_quality.iter().find(|q| q.label.to_ascii_lowercase().contains("gateway")).or_else(|| snap.net_quality.get(1)) {
             ui.label(RichText::new(format!("live gateway ping {} · loss {:.0} %", q.last_ms.map(|v| format!("{v:.0} ms")).unwrap_or_else(|| "lost".to_owned()), q.loss_pct)).size(10.0).color(MUTED()));
         }
         ui.add_space(4.0);
-        crate::tabs::fill_history(ui, cx, &[("packets", "net.packets", CYAN, None, "/s", 0), ("TCP connections", "net.tcp", PURPLE, None, "", 0)]);
+        crate::tabs::traffic_graphs(ui, cx);
     });
     adapter_spec_card(&mut flow, cx);
     runs_card(&mut flow, cx, marks, Kind::Lan);
@@ -1497,8 +1512,6 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
     let r = results.web.as_ref();
     let p = previous.web.as_ref();
     let snap = cx.snap;
-    let rx: f64 = snap.nets.iter().filter_map(|n| n.rx_bps).sum();
-    let tx: f64 = snap.nets.iter().filter_map(|n| n.tx_bps).sum();
     let active = snap.nets.iter().filter(|n| n.bandwidth_bps.is_none_or(|l| l > 0.0 && l < 1e15)).max_by(|a, b| {
         (a.rx_bps.unwrap_or(0.0) + a.tx_bps.unwrap_or(0.0)).partial_cmp(&(b.rx_bps.unwrap_or(0.0) + b.tx_bps.unwrap_or(0.0))).unwrap()
     });
@@ -1576,14 +1589,6 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
     // ---- live activity ----
     flow.card(|ui| {
         section(ui, "LIVE NETWORK ACTIVITY", Some("all interfaces · last 90 s"));
-        let recent = |key: &str| -> Vec<f32> {
-            crate::history::metric_index(key).map(|i| cx.shared.lock().map(|s| s.history.recent(i, 90)).unwrap_or_default()).unwrap_or_default()
-        };
-        let rx_hist = recent("net.rx");
-        let tx_hist = recent("net.tx");
-        let max = rx_hist.iter().chain(tx_hist.iter()).copied().filter(|v| v.is_finite()).fold(0.0f32, f32::max).max(0.1) * 1.1;
-        crate::tabs::metric_row(ui, "Download", &fmt_net_rate(rx), &rx_hist, max, GREEN);
-        crate::tabs::metric_row(ui, "Upload", &fmt_net_rate(tx), &tx_hist, max, BLUE);
         if let Some(a) = active {
             ui.label(RichText::new(format!("{} · {}", a.name, link_words(a.bandwidth_bps))).size(10.0).color(MUTED()));
         }
@@ -1591,7 +1596,7 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
             ui.label(RichText::new(format!("live ping {} · loss {:.0} % (background probe every second)", q.last_ms.map(|v| format!("{v:.0} ms")).unwrap_or_else(|| "lost".to_owned()), q.loss_pct)).size(10.0).color(MUTED()));
         }
         ui.add_space(4.0);
-        crate::tabs::fill_history(ui, cx, &[("packets", "net.packets", CYAN, None, "/s", 0), ("TCP connections", "net.tcp", PURPLE, None, "", 0)]);
+        crate::tabs::traffic_graphs(ui, cx);
     });
     // ---- how ----
     flow.yielding(150.0).card(|ui| {
@@ -1605,7 +1610,7 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
         ] {
             ui.label(RichText::new(title).size(11.5).strong());
             ui.add(egui::Label::new(RichText::new(body).size(10.5).color(MUTED())).wrap());
-            ui.add_space(4.0);
+            ui.add_space(4.0 + air(ui, 16.0));
         }
     });
     runs_card(&mut flow, cx, marks, Kind::Web);
@@ -1746,7 +1751,9 @@ pub fn cache_spec_card(flow: &mut Flow, cx: &TabCtx) {
         } else {
             // a narrow card leaves out the sums; the view of the firmware below has them
             let wide = ui.available_width() >= 430.0;
-            egui::Grid::new("spec_caches").num_columns(4).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
+            let more = air_for(ui, t.caches.len(), 9.0);
+            air_taken(ui, more * t.caches.len() as f32);
+            egui::Grid::new("spec_caches").num_columns(4).striped(true).spacing([10.0, 3.0 + more]).show(ui, |ui| {
                 for name in ["Level", "Size", "Ways · line", if wide { "Shared by" } else { "Threads" }] {
                     th(ui, name);
                 }
@@ -1844,7 +1851,7 @@ pub fn memory_spec_card(flow: &mut Flow, cx: &TabCtx) {
             if !maker.is_empty() {
                 ui.add(egui::Label::new(RichText::new(maker).size(10.5).color(DIM())).wrap());
             }
-            ui.add_space(2.0);
+            ui.add_space(2.0 + air(ui, 12.0));
         }
     });
 }
@@ -1957,6 +1964,7 @@ pub fn adapter_spec_card(flow: &mut Flow, cx: &TabCtx) {
                 tag(ui, if a.up { "UP" } else { "DOWN" }, if a.up { GREEN } else { DIM() });
                 ui.label(RichText::new(format!("{} · {} · {} · {}", a.name, a.kind, link, a.mac)).size(11.0).color(if a.up { TEXT() } else { DIM() }));
             });
+            ui.add_space(air(ui, 12.0));
         }
         if let Some(w) = &cx.snap.wifi {
             ui.label(RichText::new(format!("Wi-Fi: {} · signal {} % · {} · rx {:.0} / tx {:.0} Mb/s · {}", w.ssid, w.signal_pct, w.phy, w.rx_rate_mbps, w.tx_rate_mbps, w.security)).size(10.5).color(MUTED()));
@@ -1984,5 +1992,20 @@ mod tests {
         assert_eq!(counts(rows.clone()), [2, 2, 1]);
         assert_eq!((rows[0].1, rows[2].1), (172.0, 172.0));
         assert!(picture_rows(0, 352.0, 4.0, None).is_empty());
+    }
+
+    #[test]
+    fn pictures_grow_into_the_room_below_them() {
+        let rows = [(1, 346.0), (2, 169.0), (2, 169.0)];
+        let own = pictures_height(&rows, 4.0);
+        // no height of its own, or none to spare: as they are
+        for room in [None, Some(own - 20.0), Some(own)] {
+            assert_eq!(picture_heights(&rows, 4.0, room), [346.0 * PICTURE_SHAPE, 169.0 * PICTURE_SHAPE, 169.0 * PICTURE_SHAPE]);
+        }
+        let filled = picture_heights(&rows, 4.0, Some(own + 101.0));
+        assert!((filled.iter().sum::<f32>() + 3.0 * PICTURE_NAME + 8.0 - own - 100.0).abs() < 0.1, "{filled:?}");
+        // but not beyond 4:3
+        assert!((picture_heights(&rows, 4.0, Some(own + 900.0))[1] - 169.0 * 0.75).abs() < 0.01);
+        assert!(picture_heights(&[], 4.0, Some(100.0)).is_empty());
     }
 }

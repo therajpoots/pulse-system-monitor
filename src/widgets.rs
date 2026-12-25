@@ -343,12 +343,14 @@ pub fn sparkline_in(painter: &egui::Painter, rect: Rect, values: &[f32], max: f3
 
 /// Label + value on one line with a thin progress bar underneath.
 pub fn hbar(ui: &mut Ui, label: &str, value: &str, frac: Option<f32>, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HBAR), Sense::hover());
+    let height = HBAR + air(ui, HBAR_AIR);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     hbar_in(ui.painter(), rect, label, value, frac, color);
 }
 
-/// Height of an `hbar`.
+/// Height of an `hbar`, and what it can use beyond.
 const HBAR: f32 = 26.0;
+const HBAR_AIR: f32 = 10.0;
 
 /// Several `hbar`s, two beside each other where there is room for the words of both. `widest` is
 /// the longest value there can be, so that the number of columns does not follow the numbers.
@@ -360,19 +362,25 @@ pub fn hbars(ui: &mut Ui, widest: &str, bars: &[(&str, String, Option<f32>, Colo
     let width = ui.available_width();
     let columns = if width >= 2.0 * (name + long(widest, FontId::monospace(11.5)) + 10.0) + GAP { 2 } else { 1 };
     let bar_w = (width - GAP * (columns as f32 - 1.0)) / columns as f32;
-    let (area, _) = ui.allocate_exact_size(vec2(width, HBAR * bars.len().div_ceil(columns) as f32), Sense::hover());
     // down the first column, then down the second
     let rows = bars.len().div_ceil(columns).max(1);
+    let more = air_for(ui, rows, HBAR_AIR);
+    air_taken(ui, more * rows as f32);
+    let high = HBAR + more;
+    let (area, _) = ui.allocate_exact_size(vec2(width, high * bars.len().div_ceil(columns) as f32), Sense::hover());
     for (i, (label, value, frac, color)) in bars.iter().enumerate() {
-        let corner = area.min + vec2((i / rows) as f32 * (bar_w + GAP), (i % rows) as f32 * HBAR);
-        hbar_in(ui.painter(), Rect::from_min_size(corner, vec2(bar_w, HBAR)), label, value, *frac, *color);
+        let corner = area.min + vec2((i / rows) as f32 * (bar_w + GAP), (i % rows) as f32 * high);
+        hbar_in(ui.painter(), Rect::from_min_size(corner, vec2(bar_w, high)), label, value, *frac, *color);
     }
 }
 
 fn hbar_in(painter: &egui::Painter, rect: Rect, label: &str, value: &str, frac: Option<f32>, color: Color32) {
-    painter.text(pos2(rect.left(), rect.top() + 6.0), Align2::LEFT_CENTER, label, FontId::proportional(11.5), MUTED());
-    painter.text(pos2(rect.right(), rect.top() + 6.0), Align2::RIGHT_CENTER, value, FontId::monospace(11.5), TEXT());
-    let bar = Rect::from_min_max(pos2(rect.left(), rect.top() + 17.0), pos2(rect.right(), rect.top() + 22.0));
+    // a higher one has a thicker bar and more room around it
+    let more = (rect.height() - HBAR).max(0.0);
+    let top = rect.top() + more * 0.25;
+    painter.text(pos2(rect.left(), top + 6.0), Align2::LEFT_CENTER, label, FontId::proportional(11.5), MUTED());
+    painter.text(pos2(rect.right(), top + 6.0), Align2::RIGHT_CENTER, value, FontId::monospace(11.5), TEXT());
+    let bar = Rect::from_min_max(pos2(rect.left(), top + 17.0 + more * 0.1), pos2(rect.right(), top + 22.0 + more * 0.3));
     painter.rect_filled(bar, 3.0, TRACK());
     if let Some(f) = frac {
         let f = f.clamp(0.0, 1.0);
@@ -488,9 +496,12 @@ pub fn stat_rows(ui: &mut Ui, id: &str, columns: usize, items: &[(String, String
 
     let row_h = ui.fonts(|f| (f.row_height(&FontId::proportional(STAT_VALUE[0])) + f.row_height(&FontId::proportional(STAT_NAME[0])) + 1.0).ceil());
     let rows = rows.min(most_rows);
-    let (area, _) = ui.allocate_exact_size(vec2(width, (row_h + GAP.y) * rows as f32 - GAP.y), Sense::hover());
+    let more = air_for(ui, rows, 12.0);
+    air_taken(ui, more * rows as f32);
+    let step = row_h + GAP.y + more;
+    let (area, _) = ui.allocate_exact_size(vec2(width, step * rows as f32 - GAP.y), Sense::hover());
     for (i, (((row, column), span), (label, value))) in places.into_iter().zip(&spans).zip(&items).enumerate() {
-        let corner = area.min + vec2(column as f32 * (cell_w + GAP.x), row as f32 * (row_h + GAP.y));
+        let corner = area.min + vec2(column as f32 * (cell_w + GAP.x), row as f32 * step + more * 0.5);
         let place = Rect::from_min_size(corner, vec2(cell_w * *span as f32 + GAP.x * (*span as f32 - 1.0), row_h));
         if row < rows && ui.is_rect_visible(place) {
             let mut cell = ui.new_child(UiBuilder::new().id_salt((id, i)).max_rect(place).layout(Layout::top_down(Align::Min)));
@@ -644,12 +655,15 @@ pub fn kv_list(ui: &mut Ui, id: &str, rows: &[(String, String)]) {
         }
     };
 
-    let (area, _) = ui.allocate_exact_size(vec2(width, layout.height), Sense::hover());
+    let more = air_for(ui, layout.columns.iter().map(|column| column.rows.len()).max().unwrap_or(0), 9.0);
+    let height = layout.columns.iter().map(|column| column.rows.iter().map(|row| row + more).sum::<f32>()).fold(0.0, f32::max);
+    air_taken(ui, height - layout.height);
+    let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     for (c, column) in layout.columns.iter().enumerate() {
         let left = area.left() + c as f32 * (layout.column_w + PAIR_GAP);
         let mut top = area.top();
-        for (i, height) in column.rows.iter().enumerate() {
-            let place = Rect::from_min_size(pos2(left, top), vec2(layout.column_w, *height));
+        for (i, height) in column.rows.iter().map(|height| height + more).enumerate() {
+            let place = Rect::from_min_size(pos2(left, top), vec2(layout.column_w, height));
             top += height;
             if !ui.is_rect_visible(place) {
                 continue;
@@ -660,7 +674,7 @@ pub fn kv_list(ui: &mut Ui, id: &str, rows: &[(String, String)]) {
                 ui.painter().rect_filled(place, 4.0, faint(5));
             }
             // the name sits on the first line of the value
-            let first_line = place.top() + PAIR_ROW / 2.0;
+            let first_line = place.top() + (PAIR_ROW + more) / 2.0;
             let (shown, font) = fit_text(ui.painter(), name, 11.0, 10.0, column.name_w + 0.5, MUTED());
             let name_at = ui.painter().text(pos2(place.left() + PAIR_PAD, first_line), Align2::LEFT_CENTER, &shown, font, MUTED());
             if shown != *name {
