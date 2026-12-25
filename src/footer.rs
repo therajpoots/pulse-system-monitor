@@ -213,10 +213,10 @@ fn findings_list(ui: &mut Ui, findings: &[Finding], close: &mut bool) -> bool {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("FINDINGS · {}", findings.len())).size(11.5).strong().color(MUTED()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("close").clicked() {
+                    if word_button(ui, "Close", MUTED()).clicked() {
                         *close = true;
                     }
-                    if ui.small_button("Diagnosis tab").on_hover_text("the rules, thresholds and live readings behind these").clicked() {
+                    if word_button(ui, "Open the Diagnosis tab", accent()).on_hover_text("the rules, thresholds and live readings behind these").clicked() {
                         open_tab = true;
                     }
                 });

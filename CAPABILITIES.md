@@ -118,7 +118,7 @@ All programs, one line per program or per process, with processor, graphics card
 The scene opens large while it is drawn, with the card's temperature, clock and power beside it.
 
 - **What is new:** the results of the last run carry a NEW badge, the sections with new results a counter, and older results say how old they are. A row on top shows the new numbers with their change
-- **History:** 200 runs of each test on each device, with a curve, the best, the average and the first number. Only runs with the same settings are compared
+- **History:** 200 runs of each test on each device, with a curve, the best, the average and the first number. Only runs with the same settings are compared. On a full screen the curves stand beside the results of memory, drives and network
 - **Picture:** all results with the scenes and the hardware as a PNG file or in the clipboard, without names or addresses
 
 ### System
@@ -173,6 +173,8 @@ The limits can be changed under *Settings > Warnings*.
 GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready, scheduled cleaning done, a game is over with its frame rate, planned shutdown in one minute.
 
 As a notification of Windows, with a sound of your choice, or on the phone through ntfy, Telegram or Discord. With quiet hours, and every message can be tried.
+
+The page shows how near every value is to the limit you gave it: graphics memory, temperatures, memory in use and the free space of each drive.
 
 ## Settings
 

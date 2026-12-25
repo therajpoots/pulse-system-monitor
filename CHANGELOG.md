@@ -1,5 +1,31 @@
 # What is new
 
+## 0.7.1 - 2026-12-25
+
+Every page looked at again, in every size of the window: what was cut has room now, and what stood half empty is filled.
+
+### New
+
+- **Now and your limits:** the page Alerts shows how near the temperatures, the memory and the free space of every drive are to the limits you gave them
+- **All runs so far:** on a full screen the curves of all runs stand beside the benchmark results of memory, drives and network
+
+### Better
+
+- **The world map is twice as wide** on a full screen, so that the whole world fits in
+- **A larger window keeps the page that is open;** only the overview becomes the dashboard, and back
+- **Full screen:** where the cards of a page do not all fit, only the longest one scrolls and the others stay whole. Cards move to the column with room before anything is cut
+- **Cleaner:** the page shows what Pulse looks for as tiles that light up during a scan, the folders it finds are called by their program ("Edge: Code Cache"), and the tools of Windows say what they do
+- **Benchmarks:** numbers and pictures fill their cards, and the results come before the facts about the hardware
+- A line that is too long loses whole statements, not half a word, and a long value gets more room instead of dots
+- The GPU page has its engines and clocks in two columns, and graphs below them
+- What was said twice is said once: the modules on the Memory page, the cards on the System page, the sum of all drives beside a single one
+- A narrow widget keeps its name clear of its buttons
+
+### Fixed
+
+- The memory benchmark showed 0.0 GB/s when only the latency had been measured
+- The lists of the heaviest programs scrolled inside a page that scrolls itself
+
 ## 0.7.0 - 2026-12-25
 
 Where in the world your data goes, and how every game ran.

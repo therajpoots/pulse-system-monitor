@@ -511,7 +511,7 @@ impl Card {
                 Some(format!("{} files from {}", group_thousands(view.list.files.len() as u64), fmt_bytes(least)))
             }
             Card::Kinds => Some("click for one of them".to_owned()),
-            Card::Full => Some("at the pace of the last weeks".to_owned()),
+            Card::Full => Some("at the pace so far".to_owned()),
         }
     }
 

@@ -464,7 +464,7 @@ pub(crate) fn cpu_panel(ui: &mut Ui, rect: Rect, cx: &TabCtx) {
             ("C1 / C2 / C3".to_owned(), format!("{} / {} / {}", opt_pct(cpu.c1), opt_pct(cpu.c2), opt_pct(cpu.c3))),
         ];
         let rows = ((ui.available_height()) / 34.0).floor().clamp(0.0, 2.0) as usize;
-        stat_grid(ui, "dash_cpu_stats", 4, &items[..(rows * 4).min(items.len())]);
+        stat_rows(ui, "dash_cpu_stats", 4, &items, rows);
         crate::tabs::fill_history(
             ui,
             cx,

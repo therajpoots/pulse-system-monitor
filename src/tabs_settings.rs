@@ -692,7 +692,7 @@ fn data(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
         ui.label(RichText::new(format!("Pulse {}", env!("CARGO_PKG_VERSION"))).size(16.0).strong().color(TEXT()));
         small(ui, here!("Written in Rust. Every value is measured on this PC: Windows performance counters, graphics driver (NVML, DXGI), event tracing, battery and drive controllers, firmware tables."));
         ui.add_space(2.0);
-        small(ui, "Pulse sends nothing by itself. Only the internet check, the internet benchmark and the phone messages you switch on use the network.");
+        small(ui, "Pulse sends nothing about you or this PC. The internet check, the world map, looking for new versions, the internet benchmark and the messages to your phone use the network, each of them only if you want it.");
         ui.add_space(4.0);
         let pulse = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover()).0;
         heartbeat(ui, pulse);

@@ -924,8 +924,13 @@ fn tip(ui: &mut Ui, route: &Route) {
 pub fn card(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     state.world.follow(cx.snap, cx.settings);
     section_icon(ui, Icon::Globe, "WORLD MAP", Some(&state.world.sentence()));
-    // the shape of the world, or whatever a card on a full screen has left for it
-    let high = fill_height(ui, (ui.available_width() * shape()).max(150.0), 1200.0);
+    // the shape of the world; on a full screen what the card has left for it, but not so high that
+    // half of the world is outside of the picture
+    let natural = (ui.available_width() * shape()).max(150.0);
+    let high = room_left(ui).map_or(natural, |room| {
+        flow_flex(ui, ui.min_rect().height() + natural * 0.6);
+        room.min(natural * 1.45)
+    });
     picture(ui, state, "card", high);
 }
 
@@ -934,8 +939,7 @@ pub fn tile(ui: &mut Ui, rect: Rect, cx: &TabCtx, state: &mut TabState) {
     state.world.follow(cx.snap, cx.settings);
     let words = state.world.sentence();
     crate::dashboard::panel(ui, rect, "WORLD MAP", Some(&words), |ui| {
-        let left = ui.available_height();
-        let high = if left.is_finite() && left < 1.0e5 { left } else { ui.available_width() * shape() };
+        let high = room_left(ui).unwrap_or(ui.available_width() * shape());
         picture(ui, state, "tile", high);
     });
 }

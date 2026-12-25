@@ -886,7 +886,7 @@ fn drives_card(ui: &mut Ui, drives: &[Drive]) {
 }
 
 fn space_card(ui: &mut Ui, cx: &TabCtx, trends: &Trends) {
-    section_icon(ui, Icon::Calendar, "WHEN IS IT FULL", Some("at the pace of the last weeks"));
+    section_icon(ui, Icon::Calendar, "WHEN IS IT FULL", Some("at the pace so far"));
     space_rows(ui, &trends.volumes, trends.notes, cx.utc_offset, true);
 }
 

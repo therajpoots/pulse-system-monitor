@@ -279,11 +279,17 @@ fn digits_ticker(ui: &mut Ui, text: &str, running: bool) {
     painter.rect_filled(rect, 6.0, faint(6));
     painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, CARD_BORDER()), egui::StrokeKind::Inside);
     let font = FontId::monospace(13.0);
-    let char_w = 8.0;
-    let per_line = ((rect.width() - 16.0) / char_w).max(8.0) as usize;
-    let total = per_line * 2;
-    let shown: String = if text.len() > total { text[text.len() - total..].to_owned() } else { text.to_owned() };
-    let prefix = if text.len() > total { "…" } else { "3." };
+    let char_w = painter.layout_no_wrap("0".repeat(40), font.clone(), TEXT()).size().x / 40.0;
+    // both lines begin behind the "3.", and the caret has a place at the end
+    let per_line = (((rect.width() - 16.0) / char_w) as usize).saturating_sub(2).max(8);
+    let total = per_line * 2 - 1;
+    // the newest digits while they come, the first ones afterwards
+    let shown = match text.len() {
+        long if long <= total => text,
+        long if running => &text[long - total..],
+        _ => &text[..total],
+    };
+    let prefix = if running && text.len() > total { "… " } else { "3." };
     let line1: String = shown.chars().take(per_line).collect();
     let line2: String = shown.chars().skip(per_line).collect();
     let clip = painter.with_clip_rect(rect.shrink(4.0));
@@ -416,14 +422,22 @@ fn sweep_bar(ui: &mut Ui, color: Color32, fraction: f32) {
 /// Row of large numbers with captions; wraps into as many lines as needed. `signs` say which are new;
 /// one sign counts for all that follow.
 fn headline_row(ui: &mut Ui, items: &[(String, String, Color32)], signs: &[Option<Sign>]) {
-    let max_w = ui.available_width();
-    let item_w = 150.0f32.min(max_w);
-    let per_row = ((max_w + 10.0) / (item_w + 10.0)).floor().max(1.0) as usize;
+    const GAP: f32 = 8.0;
+    let width = ui.available_width();
+    // as many beside each other as can be read well, and every row filled to the end
+    let wide = |text: &str, font: FontId| ui.painter().layout_no_wrap(text.to_owned(), font, TEXT()).size().x;
+    let needs = items.iter().map(|(value, caption, _)| wide(value, FontId::monospace(16.0)).max(wide(caption, FontId::proportional(8.0)))).fold(90.0, f32::max) + 16.0;
+    let per_row = (((width + GAP) / (needs + GAP)) as usize).clamp(1, items.len().max(1));
+    let rows = items.len().div_ceil(per_row);
     let mut signs = signs.iter();
     let mut sign: &Option<Sign> = &None;
-    for chunk in items.chunks(per_row) {
+    let mut rest = items;
+    for row in 0..rows {
+        let (chunk, others) = rest.split_at(items.len() / rows + (row < items.len() % rows) as usize);
+        rest = others;
+        let item_w = (width - GAP * (chunk.len() as f32 - 1.0)) / chunk.len() as f32;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.spacing_mut().item_spacing.x = GAP;
             for (value, caption, color) in chunk {
                 sign = signs.next().unwrap_or(sign);
                 let (rect, _) = ui.allocate_exact_size(vec2(item_w, 46.0), Sense::hover());
@@ -436,7 +450,8 @@ fn headline_row(ui: &mut Ui, items: &[(String, String, Color32)], signs: &[Optio
                 painter.text(pos2(rect.left() + 10.0, rect.top() + 35.0), Align2::LEFT_CENTER, cap, cap_font, MUTED());
                 // on the corner, where the number never reaches
                 if let Some(sign @ Sign::New(_)) = sign {
-                    sign.draw(painter, pos2(rect.right() - badge_size(painter, sign.words()).x + 3.0, rect.top()));
+                    let end = (rect.right() + 3.0).min(ui.clip_rect().right() - 1.0);
+                    sign.draw(painter, pos2(end - badge_size(painter, sign.words()).x, rect.top()));
                 }
             }
         });
@@ -523,9 +538,11 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let t = ui.input(|i| i.time);
 
     // ---- section strip ----
+    let wide = ui.available_width() >= 1180.0;
     card(ui, |ui| {
         // the counters reach over the upper edge of the buttons
         ui.add_space(4.0);
+        let active = running && live.kind == Some(kind);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             for (i, (k, label, _)) in SECTIONS.iter().enumerate() {
@@ -554,18 +571,31 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                     resp.on_hover_text(format!("New: {names}"));
                 }
             }
+            if wide {
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_size_before_wrap().x, 34.0), Sense::hover());
+                let painter = ui.painter();
+                painter.line_segment([rect.left_top() + vec2(8.0, 4.0), rect.left_bottom() + vec2(8.0, -4.0)], Stroke::new(1.0_f32, CARD_BORDER()));
+                let left = rect.left() + 24.0;
+                painter.text(pos2(left, rect.top() + 9.0), Align2::LEFT_CENTER, name, FontId::proportional(15.0), TEXT());
+                let (words, font) = fit_text(painter, blurb, 11.0, 9.5, rect.right() - left, MUTED());
+                painter.text(pos2(left, rect.bottom() - 6.0), Align2::LEFT_CENTER, words, font, MUTED());
+            }
         });
         ui.add_space(6.0);
         // ---- hero: icon, title, blurb, controls ----
         ui.horizontal(|ui| {
-            let (icon_rect, _) = ui.allocate_exact_size(vec2(54.0, 54.0), Sense::hover());
-            ui.painter().rect_filled(icon_rect, 10.0, color.gamma_multiply(0.14));
-            section_icon(ui.painter(), icon_rect.shrink(8.0), kind, color, t, running && live.kind == Some(kind));
-            ui.add_space(6.0);
+            if !wide {
+                let (icon_rect, _) = ui.allocate_exact_size(vec2(54.0, 54.0), Sense::hover());
+                ui.painter().rect_filled(icon_rect, 10.0, color.gamma_multiply(0.14));
+                section_icon(ui.painter(), icon_rect.shrink(8.0), kind, color, t, active);
+                ui.add_space(6.0);
+            }
             ui.vertical(|ui| {
-                ui.label(RichText::new(name).size(18.0).strong());
-                ui.add(egui::Label::new(RichText::new(blurb).size(10.5).color(MUTED())).wrap());
-                ui.add_space(2.0);
+                if !wide {
+                    ui.label(RichText::new(name).size(18.0).strong());
+                    ui.add(egui::Label::new(RichText::new(blurb).size(10.5).color(MUTED())).wrap());
+                    ui.add_space(2.0);
+                }
                 let options = hub.lock().map(|s| s.options).unwrap_or_else(|_| benchmarks::Options::from_settings(&state.settings));
                 let gpu_count = adapters.len().max(1);
                 let selected_in = |k: Kind| k.tests().iter().filter(|t| options.has(**t)).count();
@@ -637,14 +667,15 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                             let picked: Vec<Kind> = Kind::ALL.iter().enumerate().filter(|(i, k)| state.bench_pick & (1 << i) != 0 && selected_in(**k) > 0).map(|(_, k)| *k).collect();
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
-                                if ui.add_enabled(!picked.is_empty(), egui::Button::new(RichText::new(format!("Start {} section{} · ≈ {}", picked.len(), if picked.len() == 1 { "" } else { "s" }, fmt_est(est(&picked)))).size(11.5).strong().color(Color32::BLACK)).fill(color)).clicked() {
+                                let words = format!("Start {} section{} · ≈ {}", picked.len(), if picked.len() == 1 { "" } else { "s" }, fmt_est(est(&picked)));
+                                if action_button(ui, Some(crate::icons::Icon::Play), &words, color, !picked.is_empty()).clicked() {
                                     launch(picked.clone());
                                     ui.close_menu();
                                 }
-                                if ui.small_button("all").clicked() {
+                                if word_button(ui, "all", color).clicked() {
                                     state.bench_pick = 0x3F;
                                 }
-                                if ui.small_button("none").clicked() {
+                                if word_button(ui, "none", color).clicked() {
                                     state.bench_pick = 0;
                                 }
                             });
@@ -727,12 +758,12 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                             mask ^= t.bit();
                         }
                     }
-                    if ui.small_button("all").clicked() && !running {
+                    if word_button(ui, "all", color).clicked() && !running {
                         for t in kind.tests() {
                             mask |= t.bit();
                         }
                     }
-                    if ui.small_button("none").clicked() && !running {
+                    if word_button(ui, "none", color).clicked() && !running {
                         for t in kind.tests() {
                             mask &= !t.bit();
                         }
@@ -1012,6 +1043,8 @@ fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
             _ => idle_card(ui, Kind::Cpu, "", "The transform stages of a video encoder on 1920×1080 frames and of a transform audio coder on 48 kHz stereo, written in plain Rust: how fast this CPU would encode in software."),
         }
     });
+    // the results come first: where room is short, the facts scroll
+    flow.yielding(170.0);
     cpu_spec_card(&mut flow, cx);
     cache_spec_card(&mut flow, cx);
 }
@@ -1026,7 +1059,7 @@ fn ram_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
     let theoretical = memory_theoretical_gbs(cx);
     flow.card(|ui| {
         ages.title(ui, "BANDWIDTH", &[Test::RamBandwidth], None);
-        match r {
+        match r.filter(|r| r.read_gbs > 0.0) {
             Some(r) => {
                 let dram = r.latency.last().map(|(_, v)| *v).unwrap_or(0.0);
                 headline_row(ui, &[
@@ -1070,6 +1103,14 @@ fn ram_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
         }
     });
     memory_spec_card(&mut flow, cx);
+    runs_card(&mut flow, cx, marks, Kind::Ram);
+}
+
+/// All runs of a section, on a full screen where the results leave room for them.
+fn runs_card(flow: &mut Flow, cx: &TabCtx, marks: &Marks, kind: Kind) {
+    if cx.fit {
+        flow.card(|ui| crate::bench_past::runs_card(ui, cx, marks, kind));
+    }
 }
 
 fn memory_theoretical_gbs(cx: &TabCtx) -> f64 {
@@ -1127,6 +1168,7 @@ fn storage_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, prev
         });
     }
     storage_spec_card(&mut flow, cx, volumes);
+    runs_card(&mut flow, cx, marks, Kind::Storage);
 }
 
 // ---- GPU -------------------------------------------------------------------------
@@ -1168,6 +1210,35 @@ fn scene_card(ui: &mut Ui, state: &mut TabState, live: &Live, running: bool, res
     scene_card_for(ui, state, live, running, Kind::Gpu, "WHAT THE GPU IS DRAWING", previews, &all.on(on));
 }
 
+const PICTURE_GAP: f32 = 8.0;
+/// The name under a picture.
+const PICTURE_NAME: f32 = 18.0;
+
+/// How many pictures stand in each row, and how wide they are: every row is filled, and with a
+/// limited height they are as large as it allows. Where even small ones find no room, all of them
+/// have the same size.
+fn picture_rows(count: usize, width: f32, between: f32, room: Option<f32>) -> Vec<(usize, f32)> {
+    let wide = |in_row: usize| (width - PICTURE_GAP * (in_row as f32 - 1.0)) / in_row as f32;
+    let most = (((width + PICTURE_GAP) / (150.0 + PICTURE_GAP)) as usize).clamp(1, count.max(1));
+    // rows with fewer and larger pictures come first
+    let filled = |per_row: usize| -> Vec<(usize, f32)> {
+        let rows = count.div_ceil(per_row);
+        (0..rows).map(|row| count / rows + (row >= rows - count % rows) as usize).map(|n| (n, wide(n).min(620.0))).collect()
+    };
+    match room {
+        None => filled(most),
+        Some(room) => (1..=most).map(filled).find(|rows| pictures_height(rows, between) <= room).unwrap_or_else(|| {
+            let full = count / most;
+            let last = count % most;
+            std::iter::repeat_n(most, full).chain((last > 0).then_some(last)).map(|n| (n, wide(most))).collect()
+        }),
+    }
+}
+
+fn pictures_height(rows: &[(usize, f32)], between: f32) -> f32 {
+    rows.iter().map(|(_, wide)| wide * 9.0 / 16.0 + PICTURE_NAME).sum::<f32>() + between * (rows.len() as f32 - 1.0)
+}
+
 /// What a benchmark is drawing: the picture of the moment while it runs, the kept ones afterwards.
 /// A click opens the large view.
 #[allow(clippy::too_many_arguments)]
@@ -1196,15 +1267,22 @@ fn scene_card_for(ui: &mut Ui, state: &mut TabState, live: &Live, running: bool,
         ui.label(RichText::new("The scenes appear here while the test runs, and stay as pictures afterwards.").size(10.5).color(DIM()));
         return;
     }
-    let gap = 8.0;
-    let columns = ((width + gap) / (150.0 + gap)).floor().clamp(1.0, previews.len() as f32);
-    let thumb_w = ((width - gap * (columns - 1.0)) / columns).min(420.0);
-    for row in previews.chunks(columns as usize) {
+    let between = ui.spacing().item_spacing.y;
+    if let Some(room) = room_left(ui) {
+        // small pictures need this much; the card gets what its column has to spare
+        let small = picture_rows(previews.len(), width, between, Some(0.0));
+        flow_flex(ui, ui.min_rect().height() + pictures_height(&small, between).min(room));
+    }
+    let rows = picture_rows(previews.len(), width, between, room_left(ui));
+    let mut rest = previews;
+    for (count, thumb_w) in rows {
+        let (row, others) = rest.split_at(count);
+        rest = others;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
+            ui.spacing_mut().item_spacing.x = PICTURE_GAP;
             for (file, path) in row {
                 let title = benchmarks::scene_title(file);
-                let (rect, response) = ui.allocate_exact_size(vec2(thumb_w, thumb_w * 9.0 / 16.0 + 18.0), Sense::click());
+                let (rect, response) = ui.allocate_exact_size(vec2(thumb_w, thumb_w * 9.0 / 16.0 + PICTURE_NAME), Sense::click());
                 let response = named(response, title);
                 let picture = Rect::from_min_size(rect.min, vec2(thumb_w, thumb_w * 9.0 / 16.0));
                 match preview_texture(ui, state, path, path) {
@@ -1313,12 +1391,15 @@ fn gpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
                 if let Some(gbs) = x("reduce_gbs") {
                     let m = gbs.max(r.vram_gbs).max(1.0);
                     result_bar(ui, &format!("grd{}", r.name), &format!("parallel reduction · 16 M values · {:.1} G values/s", x("reduce_gelem").unwrap_or(0.0)), gbs, m, &format!("{gbs:.0} GB/s"), CYAN, px("reduce_gbs"), ages.of(Test::GpuReduce));
-                    result_bar(ui, &format!("gvr{}", r.name), "VRAM copy (for scale)", r.vram_gbs, m, &format!("{:.0} GB/s", r.vram_gbs), DIM(), None, None);
                 }
-                ui.label(RichText::new("Compute shaders through Direct3D 11, timed with GPU timestamp queries. The video number is the DCT/quantisation stage on the shader cores, not the NVENC/AMF/QuickSync hardware encoder.").size(10.0).color(DIM()));
+                // a full screen with several cards has no room for it
+                if !cx.fit || results.gpu.len() < 2 {
+                    ui.label(RichText::new("Compute shaders through Direct3D 11, timed with GPU timestamp queries. The video number is the DCT/quantisation stage on the shader cores, not the NVENC/AMF/QuickSync hardware encoder.").size(10.0).color(DIM()));
+                }
             });
         }
     }
+    flow.yielding(150.0);
     gpu_spec_card(&mut flow, cx);
 }
 
@@ -1407,6 +1488,7 @@ fn lan_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
         crate::tabs::fill_history(ui, cx, &[("packets", "net.packets", CYAN, None, "/s", 0), ("TCP connections", "net.tcp", PURPLE, None, "", 0)]);
     });
     adapter_spec_card(&mut flow, cx);
+    runs_card(&mut flow, cx, marks, Kind::Lan);
 }
 
 fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results, marks: &Marks) {
@@ -1512,7 +1594,7 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
         crate::tabs::fill_history(ui, cx, &[("packets", "net.packets", CYAN, None, "/s", 0), ("TCP connections", "net.tcp", PURPLE, None, "", 0)]);
     });
     // ---- how ----
-    flow.card(|ui| {
+    flow.yielding(150.0).card(|ui| {
         section(ui, "HOW THE INTERNET TEST WORKS", None);
         for (title, body) in [
             ("Measured, not estimated", here!("Every number comes from this PC during the run: the Windows HTTP stack (WinHTTP) talks to speed.cloudflare.com, ICMP echoes go to 1.1.1.1, the lookups use the configured resolver.")),
@@ -1526,6 +1608,7 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
             ui.add_space(4.0);
         }
     });
+    runs_card(&mut flow, cx, marks, Kind::Web);
 }
 
 // ---- CPU-Z style specification cards (shared with the System tab) -----------------
@@ -1661,25 +1744,19 @@ pub fn cache_spec_card(flow: &mut Flow, cx: &TabCtx) {
         if t.caches.is_empty() {
             ui.label(RichText::new("no cache topology reported").size(10.5).color(DIM()));
         } else {
-            // narrow cards fold the sharing into the ways column
+            // a narrow card leaves out the sums; the view of the firmware below has them
             let wide = ui.available_width() >= 430.0;
-            egui::Grid::new("spec_caches").num_columns(if wide { 5 } else { 4 }).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
-                for (h, on) in [("Level", true), ("Size", true), ("Count", true), ("Ways · line", true), ("Shared by", wide)] {
-                    if on {
-                        th(ui, h);
-                    }
+            egui::Grid::new("spec_caches").num_columns(4).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
+                for name in ["Level", "Size", "Ways · line", if wide { "Shared by" } else { "Threads" }] {
+                    th(ui, name);
                 }
                 ui.end_row();
                 for c in &t.caches {
                     mono(ui, &format!("L{} {}", c.level, c.kind));
-                    mono(ui, &fmt_bytes(c.size));
-                    mono(ui, &format!("× {} = {}", c.count, fmt_bytes(c.size * c.count as u64)));
-                    if wide {
-                        mono(ui, &format!("{}-way · {} B", c.associativity, c.line));
-                        mono(ui, &format!("{} threads", c.shared_by));
-                    } else {
-                        mono(ui, &format!("{}-way · {} B · {} thr", c.associativity, c.line, c.shared_by));
-                    }
+                    let sum = if wide && c.count > 1 { format!(" = {}", fmt_bytes(c.size * c.count as u64)) } else { String::new() };
+                    mono(ui, &format!("{} × {}{sum}", c.count, fmt_bytes(c.size)));
+                    mono(ui, &format!("{}-way · {} B", c.associativity, c.line));
+                    mono(ui, &if wide { format!("{} threads", c.shared_by) } else { c.shared_by.to_string() });
                     ui.end_row();
                 }
             });
@@ -1844,7 +1921,7 @@ pub fn gpu_spec_card(flow: &mut Flow, cx: &TabCtx) {
 
 pub fn gpu_spec_rows(gpu: &GpuSample, specs: &crate::specs::Specs) -> Vec<(String, String)> {
     let mut rows = vec![
-        ("Vendor · IDs".to_owned(), format!("{} · vendor 0x{:04X} · device 0x{:04X}", gpu.vendor, gpu.vendor_id, gpu.device_id)),
+        ("Vendor · IDs".to_owned(), format!("{} · vendor 0x{:04X} · device 0x{:04X}{}", gpu.vendor, gpu.vendor_id, gpu.device_id, if cfg!(windows) { format!(" · LUID {}", gpu.luid) } else { String::new() })),
         ("Memory".to_owned(), format!("dedicated {} · shared {}", fmt_gib(gpu.dedicated_total), fmt_gib(gpu.shared_total))),
     ];
     if let Some(pci) = specs.gpu_link(gpu.vendor_id, gpu.device_id) {
@@ -1885,4 +1962,27 @@ pub fn adapter_spec_card(flow: &mut Flow, cx: &TabCtx) {
             ui.label(RichText::new(format!("Wi-Fi: {} · signal {} % · {} · rx {:.0} / tx {:.0} Mb/s · {}", w.ssid, w.signal_pct, w.phy, w.rx_rate_mbps, w.tx_rate_mbps, w.security)).size(10.5).color(MUTED()));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_fill_their_rows() {
+        let counts = |rows: Vec<(usize, f32)>| rows.into_iter().map(|(count, _)| count).collect::<Vec<_>>();
+        // in a page that scrolls: small ones, those in a row with fewer are larger
+        let rows = picture_rows(5, 520.0, 4.0, None);
+        assert_eq!(counts(rows.clone()), [2, 3]);
+        assert_eq!(rows[0].1, 256.0);
+        // in a card with a height: as large as it allows
+        assert_eq!(counts(picture_rows(5, 352.0, 4.0, Some(508.0))), [1, 2, 2]);
+        assert_eq!(counts(picture_rows(2, 352.0, 4.0, Some(480.0))), [1, 1]);
+        assert_eq!(counts(picture_rows(2, 352.0, 4.0, Some(130.0))), [2]);
+        // no room even for small ones: all of the same size
+        let rows = picture_rows(5, 352.0, 4.0, Some(100.0));
+        assert_eq!(counts(rows.clone()), [2, 2, 1]);
+        assert_eq!((rows[0].1, rows[2].1), (172.0, 172.0));
+        assert!(picture_rows(0, 352.0, 4.0, None).is_empty());
+    }
 }

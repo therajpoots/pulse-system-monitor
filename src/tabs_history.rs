@@ -966,7 +966,7 @@ fn title_row(ui: &mut Ui, line: &Curve, now: f32, pointed: Option<f64>, compared
 // ---- choosing values --------------------------------------------------------------------------
 
 fn values(ui: &mut Ui, state: &mut TabState, view: &mut View) {
-    let inside = ui.available_height() < 1.0e5;
+    let inside = room_left(ui).is_some();
     let metrics = history::metrics();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -1216,8 +1216,7 @@ fn pattern(ui: &mut Ui, cx: &TabCtx, state: &TabState, view: &mut View) {
 
     const HOURS_W: f32 = 20.0;
     const DATES_H: f32 = 13.0;
-    let room = ui.available_height();
-    let height = if room < 1.0e5 { room.max(60.0) } else { 170.0 };
+    let height = room_left(ui).map_or(170.0, |room| room.max(60.0));
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let map = Rect::from_min_max(rect.min + vec2(HOURS_W, 1.0), rect.max - vec2(1.0, DATES_H));
     let painter = ui.painter_at(rect);
