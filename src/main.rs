@@ -39,6 +39,20 @@ macro_rules! system {
     };
 }
 
+/// A text in the words of this system (`words`).
+#[cfg(windows)]
+macro_rules! here {
+    ($text:literal) => {
+        $text
+    };
+}
+#[cfg(not(windows))]
+macro_rules! here {
+    ($text:literal) => {
+        crate::words::shown($text)
+    };
+}
+
 mod alerts;
 mod appicon;
 mod awake;
@@ -598,7 +612,10 @@ impl App {
         let act = services.persist || cfg!(feature = "samples") && std::env::var_os("PULSE_RECORD").is_some();
         limits::begin(&user.program_limits, act, services.persist.then(|| settings::data_dir().join("limits-active.txt")));
         // start with Windows: only the icon, or the widget when that is all that was left open
-        let hidden = opts.tray && mode != Mode::Board;
+        let hidden = opts.tray && tray::AVAILABLE && mode != Mode::Board;
+        if opts.tray && !tray::AVAILABLE && mode != Mode::Board {
+            cc.egui_ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        }
         if let (true, Some(hwnd)) = (hidden, hwnd) {
             sources::win::cloak(hwnd, true);
         }
@@ -752,6 +769,11 @@ impl App {
     /// composed and the switch is seamless. The shell is told it is full screen
     /// so the taskbar drops below it.
     fn enter_fullscreen(&mut self, ctx: &egui::Context) {
+        if !cfg!(windows) {
+            // the desktops of Linux place windows themselves
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
+            return;
+        }
         let ppp = ctx.pixels_per_point().max(0.1);
         let (origin, size) = match self.hwnd.and_then(sources::win::window_monitor_rect) {
             Some((l, t, r, b)) => (pos2(l as f32 / ppp, t as f32 / ppp), vec2((r - l) as f32 / ppp, (b - t) as f32 / ppp)),
@@ -767,7 +789,10 @@ impl App {
         }
     }
 
-    fn leave_fullscreen(&mut self) {
+    fn leave_fullscreen(&mut self, ctx: &egui::Context) {
+        if !cfg!(windows) {
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+        }
         if let Some(h) = self.hwnd {
             sources::win::mark_fullscreen(h, false);
         }
@@ -787,7 +812,7 @@ impl App {
         self.tab_state.board_edit = false;
         self.tab_state.board_drag = None;
         if was == Mode::Dashboard {
-            self.leave_fullscreen();
+            self.leave_fullscreen(ctx);
         }
         match mode {
             Mode::Dashboard => self.enter_fullscreen(ctx),
@@ -1160,7 +1185,7 @@ impl App {
         let editable = matches!(self.mode, Mode::Board | Mode::Dashboard | Mode::Bar);
         // where the row of buttons at the right begins; the clock stands before it
         const CLOCK_W: f32 = 66.0;
-        let buttons_left = rect.right() - 21.0 - 26.0 * if editable { 10.0 } else { 9.0 };
+        let buttons_left = rect.right() - 21.0 - 26.0 * (8 + editable as u8 + sources::osd::AVAILABLE as u8) as f32;
         let mut clock_fits = true;
         let gpu_load = snap
             .gpus
@@ -1261,7 +1286,7 @@ impl App {
         let (board_rect, board_btn) = next(ui, "Widget");
         let (dash_rect, dash_btn) = next(ui, "Full screen");
         let edit = editable.then(|| next(ui, "Edit layout"));
-        let (ovl_rect, ovl_btn) = next(ui, "Overlay");
+        let overlay = sources::osd::AVAILABLE.then(|| next(ui, "Overlay"));
         let (pin_rect, pin) = next(ui, "Always on top");
         let (gear_rect, gear) = next(ui, "Settings");
         let painter = ui.painter();
@@ -1307,10 +1332,12 @@ impl App {
             painter.circle_filled(e + vec2(4.5, -4.5), 1.6, es.color);
         }
         // overlay: screen with an OSD box
-        let o = ovl_rect.center();
         let on = self.settings().overlay_visible;
-        painter.rect_stroke(Rect::from_center_size(o, vec2(13.0, 10.0)), 1.5, stroke(1.5, if on { accent() } else { MUTED() }), egui::StrokeKind::Middle);
-        painter.rect_filled(Rect::from_min_size(o + vec2(-4.5, -3.0), vec2(5.0, 3.0)), 0.5, if on { accent() } else { MUTED() });
+        if let Some((at, _)) = &overlay {
+            let o = at.center();
+            painter.rect_stroke(Rect::from_center_size(o, vec2(13.0, 10.0)), 1.5, stroke(1.5, if on { accent() } else { MUTED() }), egui::StrokeKind::Middle);
+            painter.rect_filled(Rect::from_min_size(o + vec2(-4.5, -3.0), vec2(5.0, 3.0)), 0.5, if on { accent() } else { MUTED() });
+        }
         let p = pin_rect.center();
         if self.settings().always_on_top {
             painter.circle_filled(p, 4.0, accent());
@@ -1354,9 +1381,12 @@ impl App {
             }
             edit_btn.clone().on_hover_text(if self.tab_state.board_edit { "Finish editing the layout" } else { "Edit the layout: add, remove, drag and resize tiles" });
         }
-        if ovl_btn.clicked() {
-            self.toggle_overlay();
-            self.save_settings();
+        if let Some((_, button)) = overlay {
+            if button.clicked() {
+                self.toggle_overlay();
+                self.save_settings();
+            }
+            button.on_hover_text(if on { "Hide the gaming overlay (Ctrl+Shift+O)" } else { "Show the gaming overlay window (Ctrl+Shift+O)" });
         }
         if pin.clicked() {
             self.tab_state.settings.always_on_top = !self.tab_state.settings.always_on_top;
@@ -1368,7 +1398,6 @@ impl App {
         dash_btn.on_hover_text(if dashboard { "Leave full screen (Esc)" } else { "Full-screen dashboard (F11)" });
         board_btn.on_hover_text(if widget_on { "Widget window: on — click to hide it" } else { "Widget window: show your own tile layout as a separate window (its pencil arranges it)" });
         mode_btn.on_hover_text(if compact { "Full view" } else { "Bar mode (overview strip only)" });
-        ovl_btn.on_hover_text(if on { "Hide the gaming overlay (Ctrl+Shift+O)" } else { "Show the gaming overlay window (Ctrl+Shift+O)" });
         maximise.on_hover_text(if maximized { "Restore" } else { "Maximise" });
         minimise.on_hover_text("Minimise");
         close.on_hover_text("Close");
@@ -1381,7 +1410,11 @@ impl App {
                 ui.painter().text(pos2(right, cy), Align2::RIGHT_CENTER, clock, FontId::proportional(15.0), TEXT());
             }
             if dashboard {
-                ui.painter().text(pos2(right, rect.top() + 42.0), Align2::RIGHT_CENTER, "double-click a card to open it · F11 / Esc leave full screen · pencil = edit layout · Ctrl+Shift+O overlay", FontId::proportional(9.5), DIM());
+                let mut keys = "double-click a card to open it · F11 / Esc leave full screen · pencil = edit layout".to_owned();
+                if sources::osd::AVAILABLE {
+                    keys += " · Ctrl+Shift+O overlay";
+                }
+                ui.painter().text(pos2(right, rect.top() + 42.0), Align2::RIGHT_CENTER, keys, FontId::proportional(9.5), DIM());
             }
             response.on_hover_text("Drag to move");
         }
@@ -1397,7 +1430,7 @@ impl App {
             None => (0, false),
         };
         let shown = if full_screen { self.dash_tab } else { Some(self.tab) };
-        let mut items = Vec::with_capacity(Tab::ALL.len() + 1);
+        let mut items = Vec::with_capacity(Tab::shown().len() + 1);
         if full_screen {
             items.push(strip::Item {
                 icon: icons::Icon::Home,
@@ -1409,7 +1442,7 @@ impl App {
                 group: false,
             });
         }
-        for tab in Tab::ALL {
+        for tab in Tab::shown() {
             items.push(strip::Item {
                 icon: tab_icon(*tab),
                 label: tab.label(),
@@ -1421,7 +1454,7 @@ impl App {
             });
         }
         let Some(index) = strip::show(ui, &items) else { return };
-        let tab = index.checked_sub(full_screen as usize).and_then(|i| Tab::ALL.get(i).copied());
+        let tab = index.checked_sub(full_screen as usize).and_then(|i| Tab::shown().get(i).copied());
         if full_screen {
             self.dash_tab = tab;
         } else if let Some(tab) = tab {

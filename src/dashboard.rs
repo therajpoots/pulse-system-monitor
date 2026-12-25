@@ -148,7 +148,7 @@ pub(crate) fn fps_panel(ui: &mut Ui, rect: Rect, cx: &TabCtx, state: &mut TabSta
 pub(crate) fn gpu_panel(ui: &mut Ui, rect: Rect, gpu: &GpuSample, index: usize, cx: &TabCtx) {
     let note = match &gpu.nvml {
         Some(n) => format!("{} · driver {} · CUDA {} · {}", gpu.vendor, n.driver, n.cuda, n.pstate.clone().unwrap_or_default()),
-        None => format!("{} · Windows GPU scheduler counters", gpu.vendor),
+        None => format!("{} · {}", gpu.vendor, if cfg!(windows) { "Windows GPU scheduler counters" } else { "counters of the driver" }),
     };
     panel(ui, rect, &gpu.name.to_uppercase(), Some(&note), |ui| {
         // the row of rings shrinks with the tile so the captions under them stay inside it
@@ -166,7 +166,7 @@ pub(crate) fn gpu_panel(ui: &mut Ui, rect: Rect, gpu: &GpuSample, index: usize, 
         let rows = (((ui.available_height() - reserved) / 26.0).floor() as usize).clamp(0, 6);
         if rows > 0 {
             if gpu.engines.is_empty() {
-                ui.label(RichText::new("no engine activity on the Windows scheduler").size(10.5).color(DIM()));
+                ui.label(RichText::new("no engine activity").size(10.5).color(DIM()));
             }
             for (name, pct) in gpu.engines.iter().take(rows) {
                 hbar(ui, &format!("engine {name}"), &format!("{pct:.1}%"), Some(pct / 100.0), engine_color(name));

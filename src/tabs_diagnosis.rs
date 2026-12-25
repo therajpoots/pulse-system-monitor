@@ -20,7 +20,7 @@ const EVERY_S: f32 = 2.0;
 const BETWEEN: f32 = 10.0;
 
 /// The areas, how many rules look after each, and what they look at.
-const AREAS: [(&str, usize, &str); 9] = [
+const AREAS: &[(&str, usize, &str)] = &[
     ("GPU", 12, "Heat, clocks that were cut, the power limit, full memory, a card that waits for the processor, the link to the board."),
     ("CPU", 6, "Load, heat, a clock below its base, time lost to interrupts and drivers, programs waiting for a free core."),
     ("Thermal", 2, "Every temperature sensor of the PC, and whether the firmware slows something down to cool it."),
@@ -28,6 +28,7 @@ const AREAS: [(&str, usize, &str); 9] = [
     ("Storage", 10, "Delay, heat, wear and errors of the drives, and the free space on them."),
     ("Network", 9, "Lost packets, delay, an unsteady connection, a full link, errors of the adapter."),
     ("Power", 5, "Battery wear and heat, the draw on battery, and an energy saver that holds the PC back."),
+    #[cfg(windows)]
     ("FPS", 4, "Stutters, uneven frames, and which part limits the frame rate. Only while the frame rate is measured."),
     ("System", 5, "A waiting restart, blue screens of the last month, a very long time without a restart."),
 ];
@@ -244,7 +245,7 @@ fn checks(ui: &mut Ui, state: &mut TabState) {
     ui.spacing_mut().item_spacing.y = 1.0;
     let width = ui.available_width();
     let mut picked = None;
-    for (area, rules, about) in AREAS {
+    for &(area, rules, about) in AREAS {
         let found: Vec<&Finding> = state.findings.iter().filter(|f| f.area == area).collect();
         let worst = found.iter().map(|f| f.severity).max();
         let (rect, response) = ui.allocate_exact_size(vec2(width, 25.0), Sense::click());
@@ -311,8 +312,8 @@ fn evidence(ui: &mut Ui, cx: &TabCtx) {
         Some((_, t)) => format!("{}, latest {}", info.minidumps.len(), ago(*t)),
     };
     let facts = [
-        ("Restart waiting", if info.pending_reboot { "yes" } else { "no" }.to_owned(), "Windows Update has changes that need a restart."),
-        ("Blue screens kept", dumps, "Small memory dumps Windows writes after a blue screen, in the folder Minidump."),
+        ("Restart waiting", if info.pending_reboot { "yes" } else { "no" }.to_owned(), here!("Windows Update has changes that need a restart.")),
+        ("Blue screens kept", dumps, here!("Small memory dumps Windows writes after a blue screen, in the folder Minidump.")),
         ("Full memory dump", info.memory_dmp_unix.map(ago).unwrap_or_else(|| "none".to_owned()), "MEMORY.DMP, the large record of the last blue screen."),
     ];
     let width = (ui.available_width() - 2.0 * 8.0) / 3.0;

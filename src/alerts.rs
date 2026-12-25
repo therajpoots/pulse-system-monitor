@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::settings::UserSettings;
 use crate::snapshot::Snapshot;
 use crate::sources::http::{self, json_string};
-use crate::sources::win;
+use crate::sources::{eventlog, win};
 use crate::theme::fmt_temp;
 use crate::training::{self, Event, Outcome, Record};
 use crate::when;
@@ -64,6 +64,12 @@ pub const RULES: &[Rule] = &[
     Rule { key: "net_down", group: "System", title: "Internet connection lost", what: "No answer from the ping target for longer than your limit, and once more when it is back." },
     Rule { key: "health_report", group: "System", title: "Weekly health report is ready", what: "The report about battery, SSD and temperatures was written." },
 ];
+
+/// The rules that can come true on this PC: the ones about crashes live from the log of Windows.
+pub fn rules() -> impl Iterator<Item = &'static Rule> + Clone {
+    let from_log = |key: &str| matches!(key, "gpu_reset" | "hw_error" | "crash" | "health_report");
+    RULES.iter().filter(move |rule| eventlog::AVAILABLE || !from_log(rule.key))
+}
 
 pub fn default_rules() -> Vec<String> {
     RULES.iter().map(|r| r.key.to_owned()).collect()
@@ -317,11 +323,12 @@ fn from_training(st: &mut State, snap: &Snapshot, set: &UserSettings, events: &[
                         entry(now, "train_fail", Level::Bad, title, format!("{} {why}", summary(r, now)).trim().to_owned())
                     }
                     Outcome::Stopped => entry(now, "train_done", Level::Info, "GPU job stopped by hand", summary(r, now)),
+                    Outcome::Ended => entry(now, "train_done", Level::Info, "GPU job has ended", format!("{} Its log tells how it went.", summary(r, now))),
                     Outcome::Unseen | Outcome::Running => entry(now, "train_done", Level::Info, "GPU job ended while Pulse was closed", summary(r, now)),
                 };
                 e.told = match r.outcome {
                     Outcome::Failed => in_script || r.seconds(now) >= SHORT_S,
-                    Outcome::Finished | Outcome::WentIdle => !in_script && r.seconds(now) >= SHORT_S,
+                    Outcome::Finished | Outcome::WentIdle | Outcome::Ended => !in_script && r.seconds(now) >= SHORT_S,
                     _ => false,
                 };
                 out.push(e);
@@ -621,7 +628,7 @@ fn courier(inbox: Receiver<Job>, hub: Hub) {
             if wanted(Channel::Sound) {
                 let kind = if set.alert_sound == "off" { "chime" } else { set.alert_sound.as_str() };
                 let played = crate::chime::play(kind, job.entry.level, set.alert_volume);
-                let result = if played { Ok(()) } else { Err("Windows could not play the sound".to_owned()) };
+                let result = if played { Ok(()) } else { Err(here!("Windows could not play the sound").to_owned()) };
                 note(Channel::Sound, &|d| *d = Delivery { at: unix_now(), result: Some(result.clone()), ..Default::default() });
             }
             post.extend([Channel::Ntfy, Channel::Telegram, Channel::Discord].into_iter().filter(|c| wanted(*c)).map(|c| (c, job.entry.clone())));
@@ -707,6 +714,8 @@ pub fn random_topic() -> String {
 mod tests {
     use super::*;
     use crate::snapshot::{GpuSample, NvmlSample, VolumeSample};
+
+    const DRIVE: &str = if cfg!(windows) { "C:" } else { "/" };
     use crate::sources::ping::ProbeStats;
 
     #[test]
@@ -730,7 +739,7 @@ mod tests {
         let nvml = NvmlSample { mem_used: Some(4050 << 20), mem_total: 4096 << 20, temp: Some(70), ..Default::default() };
         snap.gpus.push(GpuSample { name: "NVIDIA T1200 Laptop GPU".into(), nvml: Some(nvml), dedicated_total: 4096 << 20, ..Default::default() });
         snap.volumes = vec![
-            VolumeSample { name: "C:".into(), free_pct: Some(5.0), free_mb: Some(3000.0) },
+            VolumeSample { name: DRIVE.into(), free_pct: Some(5.0), free_mb: Some(3000.0) },
             VolumeSample { name: "HarddiskVolume1".into(), free_pct: Some(5.0), free_mb: Some(30.0) },
         ];
         snap.net_quality.push(ProbeStats { label: "internet".into(), target: "1.1.1.1".into(), last_ms: Some(20.0), sent: 30, ..Default::default() });
@@ -747,7 +756,7 @@ mod tests {
         }
         let rules: Vec<&str> = out.iter().map(|e| e.rule.as_str()).collect();
         assert_eq!(rules, ["disk_low", "vram"]);
-        assert!(out[0].title.contains("C:") && out[0].text.contains("2.9 GB"), "{:?}", out[0]);
+        assert!(out[0].title.contains(DRIVE) && out[0].text.contains("2.9 GB"), "{:?}", out[0]);
         assert!(out[1].text.contains("(99 %)"), "{:?}", out[1]);
     }
 

@@ -700,7 +700,7 @@ fn controls(ui: &mut Ui, cx: &TabCtx, view: &mut View) {
         }
         ui.add_space(6.0);
         let events = pill_button(ui, Some(Icon::Bell), "Events", view.events, accent());
-        if events.on_hover_text("Crashes, driver resets and errors from the log of Windows, and when the PC was off or asleep").clicked() {
+        if events.on_hover_text(here!("Crashes, driver resets and errors from the log of Windows, and when the PC was off or asleep")).clicked() {
             view.events = !view.events;
         }
         let name = match view.range {

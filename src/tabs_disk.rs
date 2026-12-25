@@ -139,9 +139,9 @@ impl View {
                 map.version += 1;
             }
             let text = if done {
-                format!("{} is in the Recycle Bin. The room comes back when the bin is emptied.", file.name)
+                crate::words::here(format!("{} is in the Recycle Bin. The room comes back when the bin is emptied.", file.name))
             } else {
-                format!("{} could not be moved: a program has it open, or Windows does not allow it.", file.name)
+                crate::words::here(format!("{} could not be moved: a program has it open, or Windows does not allow it.", file.name))
             };
             self.said = Some((done, text, time));
         }
@@ -401,7 +401,7 @@ fn head(ui: &mut Ui, cx: &TabCtx, view: &mut View, seen: &Seen, found: u64, fail
             (fmt_bytes(free), "free", free_color(free_share), format!("{} of {} are used", fmt_bytes(size.saturating_sub(free)), fmt_bytes(size))),
             (counted(group_thousands(top.map_or(0, |f| f.files as u64))), "files", BLUE, format!("In {} folders. A file with several names counts once.", group_thousands(top.map_or(0, |f| f.folders as u64)))),
             (counted(fmt_bytes(top.map_or(0, |f| f.fresh))), "new in 30 days", TEAL, "Files that came to this drive in the last 30 days.".to_owned()),
-            (hidden, "not readable", if unread > 0 { AMBER } else { GREEN }, format!("Room that is taken but that Pulse may not look at: {} folders, restore points and what Windows keeps for itself.", group_thousands(unread as u64))),
+            (hidden, "not readable", if unread > 0 { AMBER } else { GREEN }, crate::words::here(format!("Room that is taken but that Pulse may not look at: {} folders, restore points and what Windows keeps for itself.", group_thousands(unread as u64)))),
         ],
     };
     let mut wish = None;
@@ -436,12 +436,12 @@ fn head(ui: &mut Ui, cx: &TabCtx, view: &mut View, seen: &Seen, found: u64, fail
                 wish = Some(Wish::Read(root.clone()));
             }
             if unread > 0 && !seen.elevated {
-                let button = ghost_button(ui, Some(Icon::Shield), "Restart as administrator", AMBER);
-                if button.on_hover_text(format!("{} folders belong to Windows or to other users and stay closed without administrator rights", group_thousands(unread as u64))).clicked() {
+                let button = ghost_button(ui, Some(Icon::Shield), here!("Restart as administrator"), AMBER);
+                if button.on_hover_text(crate::words::here(format!("{} folders belong to Windows or to other users and stay closed without administrator rights", group_thousands(unread as u64)))).clicked() {
                     wish = Some(Wish::Elevate);
                 }
                 if failed {
-                    small(ui, "The Windows question was answered with No.");
+                    small(ui, here!("The Windows question was answered with No."));
                 }
             }
         },
@@ -705,8 +705,8 @@ fn about_tile(ui: &mut Ui, size: egui::Vec2, open: u32, tile: Option<&Tile>, fil
                 Of::Files(id, _) => (name, seen.size(tile.bytes), format!("Directly in {}, each too small to be listed.", tree.path(id))),
                 Of::More(id, _) => (name, seen.size(tile.bytes), format!("In {}: too small for tiles of their own. Open the folder to see them.", tree.path(id))),
                 _ => {
-                    let how = if seen.elevated { "" } else { " Restart Pulse as administrator to see most of it." };
-                    (name, seen.size(tile.bytes), format!("Folders of other users, restore points and what Windows keeps for itself.{how}"))
+                    let how = if seen.elevated { "" } else { here!(" Restart Pulse as administrator to see most of it.") };
+                    (name, seen.size(tile.bytes), crate::words::here(format!("Folders of other users, restore points and what Windows keeps for itself.{how}")))
                 }
             }
         }
@@ -755,7 +755,7 @@ fn way_row(ui: &mut Ui, folder: u32, tree: &Tree) -> Option<u32> {
     }
     rest.min.x += 6.0;
     let open = Rect::from_min_max(pos2(rest.right() - 24.0, rest.top()), rest.max);
-    if sign(ui, open, "disk_open", Icon::Folder, "Show in Explorer") {
+    if sign(ui, open, "disk_open", Icon::Folder, here!("Show in Explorer")) {
         win::shell_open(&tree.path(folder));
     }
     rest.max.x -= 30.0;
@@ -857,7 +857,7 @@ fn menu(ui: &mut Ui, view: &mut View, seen: &Seen) -> Option<u32> {
     if menu_row(ui, Icon::Grid, accent(), folder != view.folder, if matches!(subject, Subject::Folder(_)) { "Open here" } else { "Open its folder here" }) {
         (go, done) = (Some(folder), true);
     }
-    if menu_row(ui, Icon::Folder, accent(), true, "Show in Explorer") {
+    if menu_row(ui, Icon::Folder, accent(), true, here!("Show in Explorer")) {
         match &subject {
             Subject::Folder(_) => win::shell_open(&path),
             Subject::File(_) => win::show_in_folder(Path::new(&path)),
@@ -870,7 +870,7 @@ fn menu(ui: &mut Ui, view: &mut View, seen: &Seen) -> Option<u32> {
     }
     if let Subject::File(file) = subject {
         menu_line(ui);
-        if menu_row(ui, Icon::Trash, RED, diskmap::may_move(&path) && !view.moving, "Move to the Recycle Bin…") {
+        if menu_row(ui, Icon::Trash, RED, diskmap::may_move(&path) && !view.moving, here!("Move to the Recycle Bin…")) {
             view.ask = Some(file);
             done = true;
         }
@@ -935,13 +935,13 @@ fn files_card(ui: &mut Ui, cx: &TabCtx, view: &mut View, seen: &Seen) {
         pen.text(&seen.date(file.changed));
         if let Some(cell) = pen.cell() {
             let (left, right) = cell.split_left_right_at_fraction(0.5);
-            if sign(pen.ui, left, ("disk_show", file.folder, &file.name), Icon::Folder, "Show in Explorer") {
+            if sign(pen.ui, left, ("disk_show", file.folder, &file.name), Icon::Folder, here!("Show in Explorer")) {
                 opened = Some(line);
             }
             let path = tree.file_path(file);
             if !diskmap::may_move(&path) {
                 icons::draw(pen.ui.painter(), Rect::from_center_size(right.center(), vec2(12.0, 12.0)), Icon::Shield, DIM().gamma_multiply(0.5));
-            } else if sign(pen.ui, right, ("disk_drop", file.folder, &file.name), Icon::Trash, "Move to the Recycle Bin …") {
+            } else if sign(pen.ui, right, ("disk_drop", file.folder, &file.name), Icon::Trash, here!("Move to the Recycle Bin …")) {
                 wanted = Some(line);
             }
         }
@@ -1012,7 +1012,7 @@ fn question(ctx: &Context, view: &mut View, seen: &Seen) {
         }
         ui.add_space(6.0);
         let text = "The room comes back when the bin is emptied. Until then it can be put back.";
-        if choice_row(ui, Icon::Trash, "Move to the Recycle Bin", text, AMBER).clicked() {
+        if choice_row(ui, Icon::Trash, here!("Move to the Recycle Bin"), text, AMBER).clicked() {
             answer = Some(true);
         }
         if choice_row(ui, Icon::Check, "Leave it where it is", "Nothing changes.", accent()).clicked() {

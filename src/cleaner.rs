@@ -15,7 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::sources::junk::{describe, downloads, empty_recycle_bin, is_installer, is_ours, is_reparse, recycle_bin, roots, system_owned, system_root, user_folders};
-pub use crate::sources::junk::{open_tool, recycle};
+#[cfg(windows)]
+pub use crate::sources::junk::open_tool;
+pub use crate::sources::junk::recycle;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Risk {

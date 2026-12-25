@@ -271,7 +271,7 @@ mod tests {
     fn a_signal_arrives() {
         let mut child = Command::new("sleep").arg("60").spawn().unwrap();
         let pid = child.id();
-        assert_eq!(answers(&[pid]).unwrap(), "It runs and waits for something to do.");
+        soon("at rest", || answers(&[pid]).is_ok_and(|words| words == "It runs and waits for something to do."));
         signal(pid, "sleep", libc::SIGUSR1).unwrap();
         assert_eq!(std::os::unix::process::ExitStatusExt::signal(&child.wait().unwrap()), Some(libc::SIGUSR1));
         assert!(answers(&[pid]).is_err());

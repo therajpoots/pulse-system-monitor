@@ -129,7 +129,7 @@ fn tab_of(rule: &str) -> Option<(Tab, &'static str)> {
 fn ways(set: &UserSettings) -> String {
     let mut on: Vec<&str> = Vec::new();
     if set.alert_notify {
-        on.push("a Windows notification");
+        on.push(here!("a Windows notification"));
     }
     if set.alert_sound != "off" {
         on.push("a sound");
@@ -399,10 +399,10 @@ fn alert_row(ui: &mut Ui, e: &Entry, new: bool, cx: &TabCtx) -> egui::Response {
 pub fn rules_card(flow: &mut Flow, state: &mut TabState) {
     let set = &mut state.settings;
     flow.card(|ui| {
-        let on = RULES.iter().filter(|r| set.alert_rules.iter().any(|k| k == r.key)).count();
-        section(ui, "WHAT TO TELL ME", Some(&format!("{on} of {} on", RULES.len())));
+        let on = alerts::rules().filter(|r| set.alert_rules.iter().any(|k| k == r.key)).count();
+        section(ui, "WHAT TO TELL ME", Some(&format!("{on} of {} on", alerts::rules().count())));
         // Spare height goes between the lines, so the card has no empty end.
-        let rows = RULES.len() as f32;
+        let rows = alerts::rules().count() as f32;
         let natural = rows * 25.0 + GROUPS.len() as f32 * 19.0 + 26.0;
         let extra = (fill_height(ui, natural, natural + rows * 11.0) - natural) / rows;
         ui.spacing_mut().item_spacing.y = 2.0 + extra.clamp(0.0, 11.0);
@@ -411,11 +411,11 @@ pub fn rules_card(flow: &mut Flow, state: &mut TabState) {
                 ui.add_space(5.0);
             }
             ui.label(RichText::new(group.to_uppercase()).size(9.5).color(accent()));
-            for rule in RULES.iter().filter(|r| r.group == *group) {
+            for rule in alerts::rules().filter(|r| r.group == *group) {
                 let mut on = set.alert_rules.iter().any(|k| k == rule.key);
                 let has_limit = matches!(rule.key, "vram" | "gpu_hot" | "cpu_hot" | "ram" | "disk_low" | "net_down" | "train_stall");
                 let space = if has_limit { 74.0 } else { 0.0 };
-                if switch_row_with(ui, &mut on, rule.title, "", rule.what, space, |ui| limit(ui, set, rule.key)) {
+                if switch_row_with(ui, &mut on, rule.title, "", crate::words::shown(rule.what), space, |ui| limit(ui, set, rule.key)) {
                     if on {
                         set.alert_rules.push(rule.key.to_owned());
                     } else {
@@ -493,8 +493,8 @@ pub fn this_pc_card(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
     let now = cx.snap.t_unix;
     flow.card(|ui| {
         section(ui, "ON THIS PC", None);
-        let hint = "Windows keeps notifications back while a game or a film fills the screen and while \"Do not disturb\" is on; they are in the notification list then.";
-        switch_row_with(ui, &mut set.alert_notify, "Windows notification", "In the corner of the screen and in the notification list", hint, 58.0, |ui| {
+        let hint = here!("Windows keeps notifications back while a game or a film fills the screen and while \"Do not disturb\" is on; they are in the notification list then.");
+        switch_row_with(ui, &mut set.alert_notify, here!("Windows notification"), "In the corner of the screen and in the notification list", hint, 58.0, |ui| {
             if ghost_button(ui, None, "Test", accent()).clicked() {
                 alerts::test(&services.alerts, Channel::Windows, now);
             }
@@ -713,7 +713,7 @@ fn telegram(ui: &mut Ui, cx: &TabCtx, services: &Services, set: &mut UserSetting
     }
     switch_row(ui, &mut set.telegram_on, "Send alerts here", "");
     delivery_line(ui, services, Channel::Telegram, cx, "Nothing sent since Pulse was started.");
-    small(ui, "The token is kept as plain text in Pulse-data\\settings.txt next to Pulse.exe. Do not share that file.");
+    small(ui, here!("The token is kept as plain text in Pulse-data\\settings.txt next to Pulse.exe. Do not share that file."));
 }
 
 fn discord(ui: &mut Ui, cx: &TabCtx, services: &Services, set: &mut UserSettings) {
@@ -727,5 +727,5 @@ fn discord(ui: &mut Ui, cx: &TabCtx, services: &Services, set: &mut UserSettings
     }
     switch_row(ui, &mut set.discord_on, "Send alerts here", "");
     delivery_line(ui, services, Channel::Discord, cx, "Nothing sent since Pulse was started.");
-    small(ui, "Everybody in that channel sees the messages. The address is kept as plain text in Pulse-data\\settings.txt next to Pulse.exe.");
+    small(ui, here!("Everybody in that channel sees the messages. The address is kept as plain text in Pulse-data\\settings.txt next to Pulse.exe."));
 }

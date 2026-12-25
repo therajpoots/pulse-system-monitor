@@ -114,6 +114,8 @@ pub mod display {
 
 /// Messages of the kernel and of programs live in the journal; the page about them is not here yet.
 pub mod eventlog {
+    pub const AVAILABLE: bool = false;
+
     pub struct Want {
         pub source: &'static str,
         pub ids: &'static [u32],
@@ -318,6 +320,8 @@ pub mod osd {
 
     use crate::overlay::Row;
     use crate::settings::UserSettings;
+
+    pub const AVAILABLE: bool = false;
 
     pub type Feed = Box<dyn Fn() -> Option<(Vec<Row>, Arc<UserSettings>)> + Send>;
 

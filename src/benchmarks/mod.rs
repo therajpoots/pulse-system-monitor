@@ -259,7 +259,7 @@ impl Test {
             Test::CpuAudio => "Analysis stage of a transform audio coder: 2048-point FFTs of 48 kHz stereo and band bit allocation.",
             Test::RamBandwidth => "Streaming read, write and copy over buffers far larger than the caches, all threads and one thread.",
             Test::RamLatency => "Dependent loads over a random cycle in 16 KiB … 512 MiB working sets: L1, L2, L3 and DRAM latency.",
-            Test::StorageSeq => "Sequential write then read of the test file in 1 MiB blocks with the Windows cache bypassed. (The file is written in any case — the random tests need it.)",
+            Test::StorageSeq => here!("Sequential write then read of the test file in 1 MiB blocks with the Windows cache bypassed. (The file is written in any case — the random tests need it.)"),
             Test::StorageRandom => "Random 4 KiB reads and writes at queue depth 1 for one second each: IOPS and latency.",
             Test::GpuPeak => "FP32 FMA peak of the shader cores from timestamp queries.",
             Test::GpuAi => "2048×2048 FP32 and FP16 matrix multiplies — the AI training / inference load.",

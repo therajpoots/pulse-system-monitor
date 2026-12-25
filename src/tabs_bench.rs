@@ -472,7 +472,7 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                             let current = if usable.iter().any(|a| a.name == st.bench_adapter) { st.bench_adapter.clone() } else { String::new() };
                             let shown = |name: &str| -> String {
                                 if name.is_empty() {
-                                    return "Automatic (Windows route)".to_owned();
+                                    return here!("Automatic (Windows route)").to_owned();
                                 }
                                 match usable.iter().find(|a| a.name == name) {
                                     Some(a) => format!("{} · {}", a.name, a.addresses.iter().find(|ip| ip.is_ipv4()).map(|ip| ip.to_string()).unwrap_or_default()),
@@ -490,7 +490,7 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                             if pick != current {
                                 st.bench_adapter = pick;
                             }
-                            let tip = "Automatic: Windows picks the route (HTTPS through WinHTTP, proxy-aware). A specific adapter: every socket is bound to that adapter's address, so ping, DNS and the speed test all go out through it (plain HTTP to the same Cloudflare endpoint). Lets you compare Wi-Fi with Ethernet, or test a VPN / USB tether.";
+                            let tip = here!("Automatic: Windows picks the route (HTTPS through WinHTTP, proxy-aware). A specific adapter: every socket is bound to that adapter's address, so ping, DNS and the speed test all go out through it (plain HTTP to the same Cloudflare endpoint). Lets you compare Wi-Fi with Ethernet, or test a VPN / USB tether.");
                             ui.label(RichText::new("?").size(10.5).color(DIM())).on_hover_text(tip);
                         }
                         _ => {}
@@ -842,7 +842,7 @@ fn storage_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, prev
     let mut flow = flow_salted(ui, cx, 3);
     if results.storage.is_empty() {
         flow.card(|ui| {
-            idle_card(ui, Kind::Storage, "SEQUENTIAL · RANDOM", "A 50 MB file (size in Settings) written and read in 1 MiB blocks with the Windows cache bypassed, then one second each of random 4 KiB reads and writes at queue depth 1. Pick the volume in the header.");
+            idle_card(ui, Kind::Storage, "SEQUENTIAL · RANDOM", here!("A 50 MB file (size in Settings) written and read in 1 MiB blocks with the Windows cache bypassed, then one second each of random 4 KiB reads and writes at queue depth 1. Pick the volume in the header."));
         });
     }
     for r in &results.storage {
@@ -1177,7 +1177,7 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
                     ui.label(RichText::new(&r.error).size(10.5).color(RED));
                 }
                 let route = if r.adapter.is_empty() {
-                    format!("Windows' own route · {}", if r.protocol.is_empty() { "HTTPS · WinHTTP" } else { r.protocol.as_str() })
+                    crate::words::here(format!("Windows' own route · {}", if r.protocol.is_empty() { "HTTPS · WinHTTP" } else { r.protocol.as_str() }))
                 } else {
                     format!("through {} · {}", r.adapter, r.protocol)
                 };
@@ -1263,10 +1263,10 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
     flow.card(|ui| {
         section(ui, "HOW THE INTERNET TEST WORKS", None);
         for (title, body) in [
-            ("Measured, not estimated", "Every number comes from this PC during the run: the Windows HTTP stack (WinHTTP) talks to speed.cloudflare.com, ICMP echoes go to 1.1.1.1, the lookups use the configured resolver."),
+            ("Measured, not estimated", here!("Every number comes from this PC during the run: the Windows HTTP stack (WinHTTP) talks to speed.cloudflare.com, ICMP echoes go to 1.1.1.1, the lookups use the configured resolver.")),
             ("Download / upload", "Several parallel HTTPS streams each fetch or post 25 MB chunks for the configured seconds; the rate is bytes moved over the wall-clock time of the whole phase, like a browser speed test."),
             ("Why it can differ from the plan", "Wi-Fi link rate, the router, the ISP route to Cloudflare and anything else using the line at that moment all cap the result; run it twice at a quiet moment for the best figure."),
-            ("Choosing an adapter", "With \"Automatic\" Windows picks the route and the HTTPS stack is used. Pick an adapter and every socket is bound to its address: the echoes leave from it, the DNS queries go to its resolver and the speed test runs as plain HTTP to the same endpoint through that interface - so Wi-Fi and Ethernet, a VPN or a phone tether can be measured one at a time. An adapter without a gateway reports \"unreachable network\"."),
+            ("Choosing an adapter", here!("With \"Automatic\" Windows picks the route and the HTTPS stack is used. Pick an adapter and every socket is bound to its address: the echoes leave from it, the DNS queries go to its resolver and the speed test runs as plain HTTP to the same endpoint through that interface - so Wi-Fi and Ethernet, a VPN or a phone tether can be measured one at a time. An adapter without a gateway reports \"unreachable network\".")),
             ("Safe to repeat", "Nothing is stored on disk; the only cost is the data moved (up to a few hundred MB on fast links), which matters on metered connections."),
         ] {
             ui.label(RichText::new(title).size(11.5).strong());
@@ -1283,7 +1283,7 @@ pub fn cpu_spec_card(flow: &mut Flow, cx: &TabCtx) {
     let t = &cx.info.specs.topology;
     let sm = &cx.info.smbios;
     flow.card(|ui| {
-        section(ui, "PROCESSOR", Some("CPUID · SMBIOS · Windows topology"));
+        section(ui, "PROCESSOR", Some(here!("CPUID · SMBIOS · Windows topology")));
         let classes = if t.classes.len() > 1 {
             t.classes.iter().map(|(class, n)| format!("{n} {}", if *class == t.classes[0].0 { "performance" } else { "efficient" })).collect::<Vec<_>>().join(" + ")
         } else {
@@ -1345,7 +1345,7 @@ pub fn isa_help(name: &str) -> &'static str {
     match name {
         "MMX" => "1997 64-bit integer SIMD. Legacy; still used by some old codecs.",
         "SSE" => "128-bit single-precision float SIMD (1999). Baseline for every modern program.",
-        "SSE2" => "128-bit double-precision and integer SIMD. Required by 64-bit Windows itself.",
+        "SSE2" => here!("128-bit double-precision and integer SIMD. Required by 64-bit Windows itself."),
         "SSE3" => "Horizontal adds and a few extra SIMD ops; used in codecs and physics.",
         "SSSE3" => "Byte shuffles and absolute values in SIMD; video encoders (x264 / x265) lean on it.",
         "SSE4.1" => "Dot products, rounding, blends and packed min/max for SIMD; image and video filters.",
@@ -1396,7 +1396,7 @@ pub fn isa_help(name: &str) -> &'static str {
         "VMX" | "SVM" | "VT-x" | "AMD-V" => "Hardware virtualisation: Hyper-V, WSL2, Docker and VirtualBox need it.",
         "AVX-VNNI" => "INT8 / INT16 dot products on 256-bit registers for AI inference without AVX-512.",
         "SSE4A" => "AMD's SSE4 subset: streaming stores and bit extraction.",
-        "hypervisor" => "A hypervisor is present (Hyper-V / VBS): Windows itself runs as a guest, which slightly changes timing and counters.",
+        "hypervisor" => here!("A hypervisor is present (Hyper-V / VBS): Windows itself runs as a guest, which slightly changes timing and counters."),
         _ => "",
     }
 }
@@ -1405,7 +1405,7 @@ pub fn cache_spec_card(flow: &mut Flow, cx: &TabCtx) {
     let t = &cx.info.specs.topology;
     let sm = &cx.info.smbios;
     flow.card(|ui| {
-        section(ui, "CACHES", Some("Windows processor topology"));
+        section(ui, "CACHES", Some(here!("Windows processor topology")));
         if t.caches.is_empty() {
             ui.label(RichText::new("no cache topology reported").size(10.5).color(DIM()));
         } else {
@@ -1442,6 +1442,9 @@ pub fn cache_spec_card(flow: &mut Flow, cx: &TabCtx) {
 pub fn memory_spec_card(flow: &mut Flow, cx: &TabCtx) {
     let sm = &cx.info.smbios;
     let modules = &sm.memory;
+    if modules.is_empty() {
+        return;
+    }
     flow.card(|ui| {
         section(ui, "MEMORY", Some("SMBIOS type 16 / 17"));
         let total: u64 = modules.iter().map(|m| m.size_bytes).sum();
@@ -1476,9 +1479,6 @@ pub fn memory_spec_card(flow: &mut Flow, cx: &TabCtx) {
         }
         rows.push(("Timings (CL-tRCD-tRP-tRAS)".to_owned(), "not readable without SPD access (needs a kernel driver)".to_owned()));
         kv_list(ui, "spec_mem", &rows);
-        if modules.is_empty() {
-            return;
-        }
         ui.add_space(4.0);
         // one compact line per module (CPU-Z SPD style), wrapping inside the card instead of scrolling sideways
         for m in modules {

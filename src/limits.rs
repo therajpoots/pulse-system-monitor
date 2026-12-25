@@ -321,7 +321,7 @@ pub fn finish() {
 /// Why this process is never limited, if so.
 pub fn off_limits(pid: u32, name: &str) -> Option<String> {
     if pid <= 4 || proc::protected_name(name) {
-        return Some(format!("{name} is part of Windows. Holding it back would slow down or stop the whole PC, so Pulse does not limit it."));
+        return Some(crate::words::here(format!("{name} is part of Windows. Holding it back would slow down or stop the whole PC, so Pulse does not limit it.")));
     }
     if pid == std::process::id() {
         return Some("That is Pulse itself.".to_owned());
@@ -1159,7 +1159,7 @@ impl Keeper {
             }
             let made = Group::new(family).and_then(|group| match group.add(&member.grip) {
                 Ok(()) => Ok(group),
-                Err(5) => Err("Windows does not let this program be grouped, so its processor, its internet speed and its memory requests cannot be limited.".to_owned()),
+                Err(5) => Err(here!("Windows does not let this program be grouped, so its processor, its internet speed and its memory requests cannot be limited.").to_owned()),
                 Err(code) => Err(proc::explain(code)),
             });
             match made {
@@ -1578,13 +1578,16 @@ mod tests {
         assert!(!duty.at_work());
     }
 
+    /// A program the system cannot do without.
+    const PART: &str = if cfg!(windows) { "svchost" } else { "systemd" };
+
     fn row(pid: u32, parent_pid: u32, name: &str, created_unix: f64) -> ProcRow {
         ProcRow { pid, parent_pid, name: name.into(), created_unix, ..Default::default() }
     }
 
     #[test]
     fn every_process_has_one_rule() {
-        let rows = [row(10, 1, "game", 100.0), row(11, 10, "helper", 101.0), row(12, 1, "game", 102.0), row(13, 11, "svchost", 103.0), row(14, 1, "other", 104.0)];
+        let rows = [row(10, 1, "game", 100.0), row(11, 10, "helper", 101.0), row(12, 1, "game", 102.0), row(13, 11, PART, 103.0), row(14, 1, "other", 104.0)];
         let mut path_of = |r: &ProcRow| Some(format!(r"C:\{}\{}.exe", if r.pid == 12 { "copy" } else { "games" }, r.name));
         let mut program = Rule::new(Target::Program(r"c:\games\GAME.exe".into()), "game");
         program.id = 1;
@@ -1617,8 +1620,8 @@ mod tests {
         assert_eq!(owner, [Some(0), Some(1), Some(0), None], "a rule for the file comes first");
         let kept = Rule { id: 0, cpu: Some(29.0), keep: true, ..named };
         assert_eq!(Rule::parse(&kept.text().unwrap()).unwrap(), kept);
-        let windows = Rule { id: 3, ..Rule::new(Target::Program("svchost".into()), "svchost") };
-        assert_eq!(owners(&[windows], &[row(20, 1, "svchost", 1.0)], &HashMap::new(), &mut path_of), [None]);
+        let windows = Rule { id: 3, ..Rule::new(Target::Program(PART.into()), PART) };
+        assert_eq!(owners(&[windows], &[row(20, 1, PART, 1.0)], &HashMap::new(), &mut path_of), [None]);
     }
 
     #[test]

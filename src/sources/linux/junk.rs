@@ -4,7 +4,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use super::{start, told};
+use super::told;
 use crate::cleaner::Kind;
 
 /// A folder from the environment, when it is there.
@@ -259,11 +259,19 @@ fn into(trash: &Path, path: &Path) -> bool {
     false
 }
 
-/// What the desktop has of its own for this.
-pub fn open_tool(which: &str) {
-    if which == "usage" && !start("baobab", &[]) && !start("filelight", &[]) {
-        super::win::shell_open("/");
-    }
+/// What the system can clean itself, and only root may start: the command and what it does.
+pub fn commands() -> &'static [(&'static str, &'static str)] {
+    static KNOWN: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+    const ALL: [(&str, &str, &str); 7] = [
+        ("apt-get", "sudo apt-get clean", "Packages that were loaded and are installed by now"),
+        ("apt-get", "sudo apt-get autoremove --purge", "Programs and kernels that nothing needs any more; it asks first"),
+        ("dnf", "sudo dnf clean all", "Packages and lists that were loaded"),
+        ("pacman", "sudo pacman -Sc", "Packages of versions that are no longer installed; it asks first"),
+        ("journalctl", "sudo journalctl --vacuum-size=200M", "Old messages of the system's log"),
+        ("flatpak", "flatpak uninstall --unused", "Parts of flatpaks that nothing needs any more; it asks first"),
+        ("fstrim", "sudo fstrim -av", "Tells the SSD which places are free, as most systems do once a week"),
+    ];
+    KNOWN.get_or_init(|| ALL.iter().filter(|(program, ..)| super::has(program)).map(|(_, command, what)| (*command, *what)).collect())
 }
 
 #[cfg(test)]

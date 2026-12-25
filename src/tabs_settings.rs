@@ -6,11 +6,11 @@ use egui::{pos2, vec2, Color32, RichText, Sense, Ui};
 use crate::icons::Icon;
 use crate::settings::{self, UserSettings};
 use crate::snapshot::AdapterInfo;
-use crate::sources::startup;
+use crate::sources::{osd, startup};
 use crate::tabs::{self, Tab, TabCtx, TabState};
 use crate::theme::*;
 use crate::widgets::*;
-use crate::{tabs_alerts, tabs_training, update_panel};
+use crate::{tabs_alerts, tabs_training, tray, update_panel};
 
 const SECTIONS: &[(&str, Icon)] = &[
     ("General", Icon::Gear),
@@ -24,6 +24,11 @@ const SECTIONS: &[(&str, Icon)] = &[
     ("Warnings", Icon::Thermo),
     ("Data", Icon::Database),
 ];
+
+/// The sections of this PC: there is no overlay on Linux yet.
+fn sections() -> impl Iterator<Item = (usize, &'static (&'static str, Icon))> {
+    SECTIONS.iter().enumerate().filter(|(_, (name, _))| osd::AVAILABLE || *name != "Overlay")
+}
 
 /// What the settings remember between frames.
 #[derive(Default)]
@@ -46,7 +51,7 @@ pub fn settings_panel(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let mut view = std::mem::take(&mut state.settings_view);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
-        for (i, (name, icon)) in SECTIONS.iter().enumerate() {
+        for (i, (name, icon)) in sections() {
             if pill_button(ui, Some(*icon), name, view.section == i, accent()).clicked() {
                 view.section = i;
             }
@@ -130,7 +135,7 @@ fn general(flow: &mut Flow, cx: &TabCtx, state: &mut TabState, view: &mut View) 
         heading(ui, "WHAT PULSE ITSELF COSTS NOW");
         let own = cx.snap.processes.iter().find(|p| p.pid == std::process::id());
         let tiles = [
-            (own.map(|p| format!("{:.1} %", p.cpu_pct)).unwrap_or_else(dash), "processor", BLUE, "Share of the whole processor, as in Task Manager".to_owned()),
+            (own.map(|p| format!("{:.1} %", p.cpu_pct)).unwrap_or_else(dash), "processor", BLUE, here!("Share of the whole processor, as in Task Manager").to_owned()),
             (own.map(|p| fmt_mib(p.ws_private)).unwrap_or_else(dash), "memory", PURPLE, "Memory only Pulse uses".to_owned()),
             (format!("{:.0} ms", cx.snap.sample_ms), "per reading", GREEN, "How long the last reading took".to_owned()),
         ];
@@ -155,7 +160,7 @@ fn general(flow: &mut Flow, cx: &TabCtx, state: &mut TabState, view: &mut View) 
             if ghost_button(ui, Some(Icon::Grid), if st.widget_visible { "Hide the widget" } else { "Show the widget" }, accent()).clicked() {
                 actions.toggle_widget = true;
             }
-            if ghost_button(ui, Some(Icon::Fps), if st.overlay_visible { "Hide the overlay" } else { "Show the overlay" }, accent()).clicked() {
+            if osd::AVAILABLE && ghost_button(ui, Some(Icon::Fps), if st.overlay_visible { "Hide the overlay" } else { "Show the overlay" }, accent()).clicked() {
                 actions.toggle_overlay = true;
             }
         });
@@ -167,7 +172,7 @@ fn general(flow: &mut Flow, cx: &TabCtx, state: &mut TabState, view: &mut View) 
             ("Double-click on the title", "largest window and back"),
             ("Pencil in the title", "move, add and remove tiles"),
         ];
-        for (key, text) in keys {
+        for (key, text) in keys.into_iter().filter(|(_, text)| osd::AVAILABLE || !text.contains("overlay")) {
             ui.horizontal(|ui| {
                 let left = ui.cursor().left();
                 ui.label(RichText::new(key).size(11.0).color(TEXT()));
@@ -186,7 +191,12 @@ fn start_and_close(ui: &mut Ui, st: &mut UserSettings, view: &mut View) {
         view.start = Some((startup::own_start(), now));
     }
     let mut with_windows = view.start.is_some_and(|(on, _)| on);
-    if switch_row(ui, &mut with_windows, "Start with Windows", "Next to the clock, without a window: load monitoring, alerts and history run from the start") {
+    let (title, text) = if tray::AVAILABLE {
+        ("Start with Windows", "Next to the clock, without a window: load monitoring, alerts and history run from the start")
+    } else {
+        ("Start with the desktop", "In the task bar, or with only the widget: load monitoring, alerts and history run from the start")
+    };
+    if switch_row(ui, &mut with_windows, title, text) {
         view.start_error = startup::set_own_start(with_windows).err();
         view.start = Some((startup::own_start(), now));
         if with_windows {
@@ -196,12 +206,10 @@ fn start_and_close(ui: &mut Ui, st: &mut UserSettings, view: &mut View) {
     if let Some(error) = &view.start_error {
         ui.label(RichText::new(error).size(10.5).color(RED));
     }
-    switch_row(
-        ui,
-        &mut st.start_admin,
-        "Always open as administrator",
-        "For games' FPS and the data use of each app. Windows asks at every start; a start with Windows stays without it.",
-    );
+    if crate::words::CAN_RAISE {
+        let text = "For games' FPS and the data use of each app. Windows asks at every start; a start with Windows stays without it.";
+        switch_row(ui, &mut st.start_admin, "Always open as administrator", text);
+    }
     let modes = [
         ("full", "Window", ""),
         ("dashboard", "Full screen", ""),
@@ -215,7 +223,7 @@ fn start_and_close(ui: &mut Ui, st: &mut UserSettings, view: &mut View) {
     ui.add_space(4.0);
     let closing = [
         ("ask", "Ask me", ""),
-        ("tray", "Hide next to the clock", "The window goes, Pulse keeps watching"),
+        if tray::AVAILABLE { ("tray", "Hide next to the clock", "The window goes, Pulse keeps watching") } else { ("tray", "Minimise it", "The window goes, Pulse keeps watching") },
         ("widget", "Keep the widget", "The window goes, the widget stays on the desktop"),
         ("close", "Close Pulse", ""),
     ];
@@ -226,8 +234,10 @@ fn start_and_close(ui: &mut Ui, st: &mut UserSettings, view: &mut View) {
         }
     }
     ui.add_space(4.0);
-    switch_row(ui, &mut st.tray_icon, "Icon next to the clock", "A click opens Pulse, a right click the menu");
-    if st.tray_icon {
+    if tray::AVAILABLE {
+        switch_row(ui, &mut st.tray_icon, "Icon next to the clock", "A click opens Pulse, a right click the menu");
+    }
+    if tray::AVAILABLE && st.tray_icon {
         let numbers = [
             ("gpu", "GPU load", ""),
             ("vram", "GPU memory", ""),
@@ -249,7 +259,8 @@ fn look(flow: &mut Flow, state: &mut TabState) {
     let st = &mut state.settings;
     flow.card(|ui| {
         section_icon(ui, Icon::Sliders, "COLOURS", None);
-        let themes = [("dark", "Dark", ""), ("light", "Light", ""), ("system", "Like Windows", "Changes together with the Windows colour mode")];
+        let system = if cfg!(windows) { ("system", "Like Windows", "Changes together with the Windows colour mode") } else { ("system", "Like the desktop", "Changes together with the colours of the desktop") };
+        let themes = [("dark", "Dark", ""), ("light", "Light", ""), system];
         if let Some(key) = choice_field(ui, "Theme", "", &st.theme, &themes) {
             st.theme = key.to_owned();
         }
@@ -317,7 +328,7 @@ fn layouts(flow: &mut Flow, state: &mut TabState) {
     let TabState { settings: st, actions, .. } = state;
     flow.card(|ui| {
         section_icon(ui, Icon::Grid, "TILES ON TOP OF THE WINDOW", None);
-        for (key, label) in settings::CHIP_KEYS {
+        for (key, label) in settings::CHIP_KEYS.iter().filter(|(key, _)| settings::measured(key)) {
             let mut on = st.chip_on(key);
             if switch_row(ui, &mut on, label, "") {
                 settings::toggle(&mut st.chips, key, on);
@@ -436,12 +447,20 @@ fn overlay(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
 // ---- readings -------------------------------------------------------------------------------
 
 fn readings(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
+    // both come from the event tracing of Windows
+    if !crate::sources::etw::AVAILABLE {
+        return more_readings(flow, state);
+    }
     flow.card(|ui| {
         section_icon(ui, Icon::Fps, "FPS AND DATA USE PER APP", None);
         tabs::fps_controls(ui, cx, state);
         crate::tabs_fps::watched_pills(ui, state);
         small(ui, "One switch for both: the frames of every game and how much each program sends and receives.");
     });
+    more_readings(flow, state);
+}
+
+fn more_readings(flow: &mut Flow, state: &mut TabState) {
     let st = &mut state.settings;
     flow.card(|ui| {
         section(ui, "INTERNET CHECK", None);
@@ -490,8 +509,10 @@ fn benchmarks(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
     });
     flow.card(|ui| {
         section_icon(ui, Icon::Gauge, "GRAPHICS", None);
-        slider_row(ui, "Time per test", "", &mut st.bench_gpu_seconds, 1.0..=8.0, 0.5, " s");
-        small(ui, "The scenes take a little more than twice as long. Longer runs give steadier numbers; the card is never pushed past its own limits.");
+        if cfg!(windows) {
+            slider_row(ui, "Time per test", "", &mut st.bench_gpu_seconds, 1.0..=8.0, 0.5, " s");
+            small(ui, "The scenes take a little more than twice as long. Longer runs give steadier numbers; the card is never pushed past its own limits.");
+        }
         switch_row(ui, &mut st.bench_show, "Show the scenes large", "They open by themselves when a test of the processor or the graphics card begins.");
     });
     flow.card(|ui| {
@@ -502,9 +523,10 @@ fn benchmarks(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
         }
         let volumes = crate::benchmarks::storage::volumes_cached();
         field_row(ui, "Drive to test", |ui| {
-            let current = if st.bench_volume.is_empty() { "Windows drive".to_owned() } else { st.bench_volume.clone() };
+            const FIRST: &str = if cfg!(windows) { "Windows drive" } else { "Drive with your folders" };
+            let current = if st.bench_volume.is_empty() { FIRST.to_owned() } else { st.bench_volume.clone() };
             egui::ComboBox::from_id_salt("bench_volume_setting").selected_text(current).show_ui(ui, |ui| {
-                ui.selectable_value(&mut st.bench_volume, String::new(), "Windows drive");
+                ui.selectable_value(&mut st.bench_volume, String::new(), FIRST);
                 for v in &volumes {
                     ui.selectable_value(&mut st.bench_volume, v.letter.clone(), format!("{} {} \u{b7} {} free", v.letter, v.label, fmt_gib(v.free)));
                 }
@@ -580,7 +602,7 @@ fn limits(flow: &mut Flow, state: &mut TabState) {
     flow.card(|ui| {
         section_icon(ui, Icon::Ram, "MEMORY", None);
         slider_row(ui, "Nearly full from", "", &mut t.mem_warn_pct, 50.0..=99.0, 1.0, " %");
-        slider_row(ui, "Commit nearly full from", "Memory promised to programs, including the page file", &mut t.commit_warn_pct, 50.0..=99.0, 1.0, " %");
+        slider_row(ui, "Commit nearly full from", here!("Memory promised to programs, including the page file"), &mut t.commit_warn_pct, 50.0..=99.0, 1.0, " %");
         slider_row(ui, "Heavy paging from", "Pages read back from the disk per second", &mut t.hard_faults_ps, 20.0..=2000.0, 10.0, " /s");
         slider_row(ui, "Leak suspected from", "Growth of one program within ten minutes", &mut t.leak_mb_per_10min, 64.0..=4096.0, 16.0, " MB");
     });
@@ -617,9 +639,9 @@ fn data(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
         small(
             ui,
             if settings::is_portable() {
-                "Everything Pulse remembers is in this folder next to Pulse.exe. Move or copy the two together to any PC; delete the folder to start fresh."
+                here!("Everything Pulse remembers is in this folder next to Pulse.exe. Move or copy the two together to any PC; delete the folder to start fresh.")
             } else {
-                "The folder next to Pulse.exe cannot be written, so everything is kept in this user's AppData."
+                here!("The folder next to Pulse.exe cannot be written, so everything is kept in this user's AppData.")
             },
         );
         ui.add_space(4.0);
@@ -659,7 +681,7 @@ fn data(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
     flow.card(|ui| {
         section_icon(ui, Icon::Pulse, "ABOUT", None);
         ui.label(RichText::new(format!("Pulse {}", env!("CARGO_PKG_VERSION"))).size(16.0).strong().color(TEXT()));
-        small(ui, "Written in Rust. Every value is measured on this PC: Windows performance counters, graphics driver (NVML, DXGI), event tracing, battery and drive controllers, firmware tables.");
+        small(ui, here!("Written in Rust. Every value is measured on this PC: Windows performance counters, graphics driver (NVML, DXGI), event tracing, battery and drive controllers, firmware tables."));
         ui.add_space(2.0);
         small(ui, "Pulse sends nothing by itself. Only the internet check, the internet benchmark and the phone messages you switch on use the network.");
         ui.add_space(4.0);

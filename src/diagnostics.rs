@@ -185,9 +185,9 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
             let (severity, cause) = if hot {
                 (Severity::Warn, "Heat is the reason: clean the fans and let air in from below.")
             } else if snap.power.ac_online == Some(false) {
-                (Severity::Info, "On battery Windows saves power this way: plug the charger in for full speed.")
+                (Severity::Info, here!("On battery Windows saves power this way: plug the charger in for full speed."))
             } else if snap.power.energy_saver {
-                (Severity::Warn, "Windows' energy saver is on and holds the clock down: switch it off for full speed.")
+                (Severity::Warn, here!("Windows' energy saver is on and holds the clock down: switch it off for full speed."))
             } else {
                 (Severity::Warn, "It is not hot, so this is a power limit: choose the \"Best performance\" power mode, use the original charger, and expect less while the graphics card draws from the same power budget.")
             };
@@ -255,7 +255,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
             let number = group_thousands(p.handles as u64);
             // process 4 is the kernel with its drivers
             let (title, detail) = if p.pid == 4 {
-                ("A driver does not give its handles back".to_owned(), format!("Windows itself holds {number} handles; a few thousand are normal. A restart of the PC frees them. If the number climbs again afterwards, update the drivers, those of the graphics card, the network and any antivirus or anti-cheat first."))
+                ("A driver does not give its handles back".to_owned(), crate::words::here(format!("Windows itself holds {number} handles; a few thousand are normal. A restart of the PC frees them. If the number climbs again afterwards, update the drivers, those of the graphics card, the network and any antivirus or anti-cheat first.")))
             } else {
                 (format!("{} holds very many handles", p.name), format!("{number} of them; a few thousand are normal. It opens files or other things and does not close them. Restarting the program frees them."))
             };
@@ -389,7 +389,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
             severity,
             "Power",
             "Energy saver is on while plugged in",
-            format!("Windows holds the processor back, and {mode} has no effect. Switch it off: Settings > System > Power & battery > Energy saver."),
+            crate::words::here(format!("Windows holds the processor back, and {mode} has no effect. Switch it off: Settings > System > Power & battery > Energy saver.")),
         );
     }
     if pw.ac_online == Some(false) {
@@ -440,7 +440,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
         }
     }
     if info.pending_reboot {
-        r.push(Severity::Warn, "System", "Reboot pending", "Windows Update / servicing has staged changes that need a restart.".to_owned());
+        r.push(Severity::Warn, "System", "Reboot pending", here!("Windows Update / servicing has staged changes that need a restart.").to_owned());
     }
     let recent_dumps: Vec<&(String, f64)> = info.minidumps.iter().filter(|(_, t)| snap.t_unix - t < 30.0 * 86_400.0).collect();
     if !recent_dumps.is_empty() {

@@ -14,6 +14,11 @@ use windows::Win32::UI::Accessibility::*;
 use super::proc::file_version_text;
 use super::win::wide;
 
+/// Windows always tells which program is in front.
+pub fn possible() -> bool {
+    true
+}
+
 pub const CAN_SEE_SITES: bool = true;
 
 /// What is in front.

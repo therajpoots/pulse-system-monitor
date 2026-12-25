@@ -465,7 +465,8 @@ pub fn newest_report() -> Option<(PathBuf, f64)> {
 /// A week of notes is there and the last report is a week old.
 fn report_due(now: f64) -> bool {
     let week = 6.5 * DAY_S;
-    read_days().first().is_some_and(|d| now - d.t > week) && newest_report().is_none_or(|(_, t)| now - t > week)
+    // half of it is what Windows wrote down
+    crate::sources::eventlog::AVAILABLE && read_days().first().is_some_and(|d| now - d.t > week) && newest_report().is_none_or(|(_, t)| now - t > week)
 }
 
 /// Writes the report on a thread; asked for by hand it answers in `hub`, else with an alert.

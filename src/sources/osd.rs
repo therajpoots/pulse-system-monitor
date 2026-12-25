@@ -41,6 +41,9 @@ const STYLE: u32 = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOAC
 const LETTERS: usize = 1024;
 
 /// Gives the rows to show and the settings they were made with.
+/// There is an overlay here.
+pub const AVAILABLE: bool = true;
+
 pub type Feed = Box<dyn Fn() -> Option<(Vec<Row>, Arc<UserSettings>)> + Send>;
 
 /// Whether there is to be an overlay, and whether its thread is there.

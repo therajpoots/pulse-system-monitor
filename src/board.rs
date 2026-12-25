@@ -140,7 +140,7 @@ fn tile(kind: &str, x: usize, y: usize, w: usize, h: usize) -> Tile {
 /// Overview chips for this machine: the second-GPU chip only exists when there are
 /// two adapters (iGPU + dGPU laptops, multi-GPU workstations).
 fn chips_for(gpus: usize) -> Vec<&'static str> {
-    BAR_CHIPS.iter().copied().filter(|k| *k != "chip/gpu1" || gpus >= 2).collect()
+    BAR_CHIPS.iter().copied().filter(|k| crate::settings::measured(k) && (*k != "chip/gpu1" || gpus >= 2)).collect()
 }
 
 /// Built-in layouts. `preset`: "full" (default), "compact" (portrait), "bar" (one row of chips).
@@ -163,7 +163,7 @@ pub fn default_layout(board: BoardKind, preset: &str, gpus: usize) -> Vec<Tile> 
             tiles.extend([
                 tile("components", 0, 1, 12, 1),
                 tile("gpu", 0, 2, 4, 4),
-                tile("fps", 0, 6, 4, 2),
+                tile(if crate::settings::measured("fps") { "fps" } else { "drives" }, 0, 6, 4, 2),
                 tile("heavy", 0, 8, 4, 4),
                 tile("cpu", 4, 2, 4, 3),
                 tile("memory", 4, 5, 4, 2),
@@ -514,7 +514,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, kind: BoardKind, state: &mut TabState, gpus: 
         ui.set_min_width(260.0);
         egui::ScrollArea::vertical().id_salt("add_tile_menu").max_height(menu_h).auto_shrink([false, true]).show(ui, |ui| {
             ui.set_min_width(240.0);
-            for (key, name, _, _) in KINDS {
+            for (key, name, _, _) in KINDS.iter().filter(|(key, ..)| crate::settings::measured(key)) {
                 if ui.button(*name).clicked() {
                     let (w, h) = default_size(key, kind);
                     let text = kind.layout_text(&state.settings);

@@ -668,7 +668,7 @@ pub fn run_web(reporter: &Reporter, o: &Options, adapter: Option<&AdapterInfo>, 
         None => {
             r.adapter.clear();
             r.protocol = "HTTPS · WinHTTP".to_owned();
-            reporter.note(&format!("DNS lookups, ICMP to 1.1.1.1, then HTTPS to Cloudflare's speed-test endpoint through the Windows HTTP stack: first byte, {down_streams}-stream download, {up_streams}-stream upload ({secs:.0} s each)."));
+            reporter.note(&crate::words::here(format!("DNS lookups, ICMP to 1.1.1.1, then HTTPS to Cloudflare's speed-test endpoint through the Windows HTTP stack: first byte, {down_streams}-stream download, {up_streams}-stream upload ({secs:.0} s each).")));
         }
     }
     let mut slots = Slots::new(&Kind::Web.tests(), o, o.tests);

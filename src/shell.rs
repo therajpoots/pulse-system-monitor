@@ -186,7 +186,7 @@ impl App {
             self.asked_to_hold = true;
             hold::ask(ctx, set, info);
         } else if !std::mem::replace(&mut self.keeper_announced, true) {
-            tray::notify("The charge limit waits for you", "Open Pulse and say yes to Windows' question. Until then the laptop charges as usual.", Level::Info);
+            tray::notify("The charge limit waits for you", here!("Open Pulse and say yes to Windows' question. Until then the laptop charges as usual."), Level::Info);
         }
     }
 
@@ -305,6 +305,11 @@ impl App {
         self.close_dialog = false;
         self.tab_state.board_edit = false;
         self.tab_state.board_drag = None;
+        if !tray::AVAILABLE {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+            self.save_settings();
+            return;
+        }
         // without the icon there would be no way back
         self.tab_state.settings.tray_icon = true;
         if !self.tab_state.settings.tray_hint {
@@ -316,7 +321,7 @@ impl App {
             );
         }
         if self.mode == Mode::Dashboard {
-            self.leave_fullscreen();
+            self.leave_fullscreen(ctx);
         }
         if let Some(hwnd) = self.hwnd {
             win::park_window(hwnd, true);
@@ -349,7 +354,12 @@ impl App {
             if !widget_only && choice_row(ui, Icon::Grid, "Keep the widget", "This window turns into the small widget. Everything else rests.", accent()).clicked() {
                 answer = Some(Answer::Widget);
             }
-            if choice_row(ui, Icon::Tray, "Hide next to the clock", "No window at all. Alerts, load monitoring and the history go on; the icon opens Pulse again.", BLUE).clicked() {
+            let (title, text) = if tray::AVAILABLE {
+                ("Hide next to the clock", "No window at all. Alerts, load monitoring and the history go on; the icon opens Pulse again.")
+            } else {
+                ("Minimise it", "The window goes into the task bar. Alerts, load monitoring and the history go on.")
+            };
+            if choice_row(ui, Icon::Tray, title, text, BLUE).clicked() {
                 answer = Some(Answer::Tray);
             }
             if choice_row(ui, Icon::Power, "Quit Pulse", "Stops everything. Nothing is watched or recorded until you start it again.", RED).clicked() {

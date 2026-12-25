@@ -11,6 +11,7 @@ use crate::plot;
 use crate::sampler::Shared;
 use crate::settings::UserSettings;
 use crate::snapshot::*;
+use crate::sources;
 use crate::table::{numbers, unless_zero, words, Column, Table};
 use crate::theme::*;
 use crate::widgets::*;
@@ -151,10 +152,10 @@ impl Tab {
             Tab::Alerts => "What Pulse told you, what it watches for, and how it reaches you.",
             Tab::Processes => "Every program with its CPU, GPU, memory and disk use.",
             Tab::Clean => "Junk files, the biggest folders, and cleaning on a schedule.",
-            Tab::Control => "Profiles for heavy load, gaming and quiet, and what starts with Windows.",
+            Tab::Control => here!("Profiles for heavy load, gaming and quiet, and what starts with Windows."),
             Tab::Bench => "Tests for CPU, memory, drive, GPU and network, compared with earlier results.",
-            Tab::System => "Everything about the hardware and Windows.",
-            Tab::Settings => "Look, refresh rate, widget, overlay, limits and data.",
+            Tab::System => here!("Everything about the hardware and Windows."),
+            Tab::Settings => "Look, refresh rate, widget, limits and data.",
             Tab::Raw => "Every counter Pulse reads, as text.",
         }
     }
@@ -162,8 +163,20 @@ impl Tab {
     pub fn starts_group(self) -> bool {
         matches!(self, Tab::Gpu | Tab::Training | Tab::Processes | Tab::System)
     }
+    /// The tabs of this PC. Linux measures no frames, its log is not read here, and only some of its
+    /// desktops tell which program is in front.
+    pub fn shown() -> &'static [Tab] {
+        static SHOWN: std::sync::OnceLock<Vec<Tab>> = std::sync::OnceLock::new();
+        let here = |tab: &Tab| match tab {
+            Tab::Fps => sources::etw::AVAILABLE,
+            Tab::Reliability => sources::eventlog::AVAILABLE,
+            Tab::Screen => sources::front::possible(),
+            _ => true,
+        };
+        SHOWN.get_or_init(|| Tab::ALL.iter().copied().filter(here).collect())
+    }
     pub fn from_key(key: &str) -> Option<Tab> {
-        Tab::ALL.iter().copied().find(|t| t.key() == key.trim().to_ascii_lowercase())
+        Tab::shown().iter().copied().find(|t| t.key() == key.trim().to_ascii_lowercase())
     }
 }
 
@@ -1479,7 +1492,7 @@ fn gpu_card(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
     );
     if gpu.asleep {
         ui.label(
-            RichText::new("Windows has switched this card off to save power. Pulse leaves it asleep; its readings come back as soon as a program uses it.")
+            RichText::new(here!("Windows has switched this card off to save power. Pulse leaves it asleep; its readings come back as soon as a program uses it."))
                 .size(11.0)
                 .color(BLUE),
         );
@@ -1512,7 +1525,7 @@ fn gpu_card(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
 }
 
 fn gpu_engines(ui: &mut Ui, gpu: &GpuSample) {
-    section(ui, "ENGINES", Some("Windows' own counters"));
+    section(ui, "ENGINES", Some(if cfg!(windows) { "Windows' own counters" } else { "as the driver counts them" }));
     if gpu.engines.is_empty() {
         ui.label(RichText::new("no engine activity reported").size(11.0).color(DIM()));
     }
@@ -1528,15 +1541,15 @@ fn gpu_engines(ui: &mut Ui, gpu: &GpuSample) {
         };
         hbar(ui, name, &format!("{pct:.1}%"), Some(pct / 100.0), color);
     }
-    if let Some(n) = &gpu.nvml {
+    if let Some(n) = gpu.nvml.as_ref().filter(|_| cfg!(windows)) {
         // always there, so that nothing below moves when the load comes and goes
         let seen = gpu.engines.iter().map(|(_, v)| *v).fold(0.0, f32::max);
         let hidden = n.gpu_util.is_some_and(|u| u as f32 > seen + 20.0);
         let text = if hidden { "Working now, but not counted here: trust the LOAD ring" } else { "CUDA work is not counted here: trust the LOAD ring" };
-        ui.add(egui::Label::new(RichText::new(text).size(10.5).color(if hidden { AMBER } else { DIM() })).truncate()).on_hover_text(format!(
+        ui.add(egui::Label::new(RichText::new(text).size(10.5).color(if hidden { AMBER } else { DIM() })).truncate()).on_hover_text(crate::words::here(format!(
             "The driver reports {} % work on the compute cores, Windows' counters see at most {seen:.0} %. With this driver, training and other CUDA programs do not reach the counters that Task Manager shows.",
             n.gpu_util.unwrap_or(0)
-        ));
+        )));
     }
     ui.add_space(4.0);
 }
@@ -1803,16 +1816,21 @@ fn cpu_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     flops_card(&mut flow, cx, state);
     let sm = &cx.info.smbios;
     flow.card(|ui| {
-        section(ui, "PROCESSOR (SMBIOS)", None);
-        let rows = vec![
+        section(ui, if sm.cpu_cores > 0 { "PROCESSOR (SMBIOS)" } else { "PROCESSOR" }, None);
+        let topology = &cx.info.specs.topology;
+        let (cores, threads) = if sm.cpu_cores > 0 { (sm.cpu_cores, sm.cpu_threads) } else { (topology.physical_cores, topology.logical) };
+        let mhz = |value: u32| if value > 0 { format!("{value} MHz") } else { String::new() };
+        let mut rows = vec![
             ("Model".to_owned(), if sm.cpu_version.is_empty() { cx.info.cpu_name.clone() } else { sm.cpu_version.clone() }),
             ("Socket".to_owned(), sm.cpu_socket.clone()),
-            ("Cores / threads".to_owned(), format!("{} / {}", sm.cpu_cores, sm.cpu_threads)),
+            ("Cores / threads".to_owned(), format!("{cores} / {threads}")),
             ("Logical processors (OS)".to_owned(), cx.info.logical_cpus.to_string()),
-            ("Max speed (SMBIOS)".to_owned(), format!("{} MHz", sm.cpu_max_mhz)),
-            ("Current speed (SMBIOS)".to_owned(), format!("{} MHz", sm.cpu_current_mhz)),
+            ("Max speed (SMBIOS)".to_owned(), mhz(sm.cpu_max_mhz)),
+            ("Current speed (SMBIOS)".to_owned(), mhz(sm.cpu_current_mhz)),
             ("Base frequency (OS)".to_owned(), cpu.base_mhz.map(|b| format!("{b:.0} MHz")).unwrap_or_else(dash)),
         ];
+        // what the firmware does not tell is left out
+        rows.retain(|(_, value)| !value.is_empty());
         kv_list(ui, "cpu_static", &rows);
     });
     thermal_card(&mut flow, cx);
@@ -1831,7 +1849,8 @@ const ZONE_COLORS: [Color32; 10] = [AMBER, BLUE, RED, NV_GREEN, PURPLE, CYAN, PI
 fn thermal_card(flow: &mut Flow, cx: &TabCtx) {
     let zones = &cx.snap.thermal;
     flow.card(|ui| {
-        section(ui, "ACPI THERMAL ZONES", Some(&format!("{} zones", zones.len())));
+        let title = if cfg!(windows) { "ACPI THERMAL ZONES" } else { "TEMPERATURES" };
+        section(ui, title, Some(&format!("{} zones", zones.len())));
         if let Some(turns) = cx.snap.fan_turns {
             fans_row(ui, turns);
         }
@@ -2087,7 +2106,8 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     flow.card(|ui| {
         section(ui, "MEMORY MODULES (SMBIOS)", Some(&format!("{} populated", modules.len())));
         if modules.is_empty() {
-            ui.label(RichText::new("no module information from firmware").size(11.0).color(DIM()));
+            let why = if cfg!(windows) { "no module information from firmware" } else { "This Linux shows them only to root: sudo dmidecode -t memory" };
+            ui.label(RichText::new(why).size(11.0).color(DIM()));
             return;
         }
         let width = ui.available_width();
@@ -2317,8 +2337,8 @@ pub(crate) fn link_quality(ui: &mut Ui, cx: &TabCtx, compact: bool) {
 pub(crate) fn top_net_apps(ui: &mut Ui, cx: &TabCtx, n: usize, compact: bool) -> Option<(u32, String)> {
     let snap = cx.snap;
     if !snap.net_apps_available {
-        let why = if snap.fps.needs_admin || !cx.elevated {
-            "How much each program moves is known when Pulse runs as administrator."
+        let why = if snap.fps.needs_admin || !cx.elevated || !sources::etw::AVAILABLE {
+            crate::words::TRAFFIC_UNKNOWN
         } else {
             "How much each program moves is measured together with the FPS. Switch that on in the FPS tab."
         };
@@ -2505,7 +2525,7 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx) {
         crate::netwindow::answer_times(ui, cx);
     });
     flow.card(|ui| {
-        section(ui, "APPS USING BANDWIDTH", Some("measured by Windows · per program"));
+        section(ui, "APPS USING BANDWIDTH", cfg!(windows).then_some("measured by Windows · per program"));
         if let Some((pid, name)) = top_net_apps(ui, cx, 5, false) {
             open_network_at(ui, pid, name);
         }
@@ -2741,21 +2761,25 @@ fn system_tab(ui: &mut Ui, cx: &TabCtx) {
     });
     flow.card(|ui| {
         section(ui, "HARDWARE (SMBIOS)", None);
+        let topology = &info.specs.topology;
+        let (cores, threads) = if sm.cpu_cores > 0 { (sm.cpu_cores, sm.cpu_threads) } else { (topology.physical_cores, topology.logical) };
+        let memory = if sm.memory.is_empty() {
+            format!("{} in use by the system", fmt_gib(cx.snap.mem.total))
+        } else {
+            format!(
+                "{} in {} module(s){}",
+                fmt_gib(sm.memory.iter().map(|m| m.size_bytes).sum()),
+                sm.memory.len(),
+                sm.memory.first().map(|m| format!(" · {} {} MT/s", m.type_name, m.speed_mts)).unwrap_or_default()
+            )
+        };
         let rows = vec![
             ("System".to_owned(), format!("{} {}", sm.machine(), sm.sys_version).trim().to_owned()),
             ("Mainboard".to_owned(), format!("{} {}", sm.board_manufacturer, sm.board_product).trim().to_owned()),
             ("BIOS".to_owned(), format!("{} {} ({})", sm.bios_vendor, sm.bios_version, sm.bios_date).trim().to_owned()),
             ("Processor".to_owned(), if sm.cpu_version.is_empty() { info.cpu_name.clone() } else { sm.cpu_version.clone() }),
-            ("Cores / threads".to_owned(), format!("{} / {} (OS sees {} logical)", sm.cpu_cores, sm.cpu_threads, info.logical_cpus)),
-            (
-                "Memory".to_owned(),
-                format!(
-                    "{} in {} module(s){}",
-                    fmt_gib(sm.memory.iter().map(|m| m.size_bytes).sum()),
-                    sm.memory.len(),
-                    sm.memory.first().map(|m| format!(" · {} {} MT/s", m.type_name, m.speed_mts)).unwrap_or_default()
-                ),
-            ),
+            ("Cores / threads".to_owned(), format!("{cores} / {threads} (OS sees {} logical)", info.logical_cpus)),
+            ("Memory".to_owned(), memory),
         ];
         kv_list(ui, "sys_hw", &rows);
     });
@@ -2894,19 +2918,19 @@ pub(crate) fn fps_controls(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let fps = &cx.snap.fps;
     let want = cx.want_fps.load(Relaxed);
     let (pill, color, text, button) = if fps.running {
-        ("On", GREEN, "Every DirectX, Vulkan and OpenGL program is measured from Windows' own events; nothing is put into the games.".to_owned(), "Switch off")
+        ("On", GREEN, here!("Every DirectX, Vulkan and OpenGL program is measured from Windows' own events; nothing is put into the games.").to_owned(), "Switch off")
     } else if want && fps.needs_admin {
-        ("Needs administrator", AMBER, "Windows shows these events to administrators only. Pulse closes and opens again at the same place.".to_owned(), "Restart as administrator")
+        (here!("Needs administrator"), AMBER, here!("Windows shows these events to administrators only. Pulse closes and opens again at the same place.").to_owned(), here!("Restart as administrator"))
     } else if want {
         match fps.error {
-            Some(code) => ("Not possible", RED, format!("Windows refused the measurement (error {code})."), "Switch off"),
+            Some(code) => ("Not possible", RED, crate::words::here(format!("Windows refused the measurement (error {code}).")), "Switch off"),
             None => ("Starting", MUTED(), "One moment.".to_owned(), "Switch off"),
         }
     } else {
         let text = if cx.elevated {
             "Off keeps Pulse at its lightest."
         } else {
-            "Off keeps Pulse at its lightest. To switch it on, Pulse opens again as administrator; Windows asks first."
+            here!("Off keeps Pulse at its lightest. To switch it on, Pulse opens again as administrator; Windows asks first.")
         };
         ("Off", DIM(), text.to_owned(), "Switch on")
     };
@@ -2933,7 +2957,7 @@ pub(crate) fn fps_controls(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             }
         }
         if state.relaunch_failed {
-            ui.label(RichText::new("The Windows question was answered with No.").size(10.5).color(RED));
+            ui.label(RichText::new(here!("The Windows question was answered with No.")).size(10.5).color(RED));
         }
     });
     if ui.available_height() >= 30.0 {

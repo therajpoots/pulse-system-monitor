@@ -924,11 +924,16 @@ impl UserSettings {
     }
 
     pub fn chip_on(&self, key: &str) -> bool {
-        self.chips.iter().any(|c| c == key)
+        measured(key) && self.chips.iter().any(|c| c == key)
     }
     pub fn overlay_on(&self, key: &str) -> bool {
         self.overlay_items.iter().any(|c| c == key)
     }
+}
+
+/// Whether there is anything to show for a tile: Linux measures no frames.
+pub fn measured(key: &str) -> bool {
+    crate::sources::etw::AVAILABLE || !matches!(key, "fps" | "chip/fps")
 }
 
 pub fn toggle(list: &mut Vec<String>, key: &str, on: bool) {

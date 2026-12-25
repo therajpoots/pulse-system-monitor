@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::{has, names, number, read, start, told};
-use crate::snapshot::{BatterySample, BatteryStatic, DriveHealth, SmbiosInfo};
+use crate::snapshot::{BatterySample, BatteryStatic, DriveHealth, MemModule, SmbiosInfo};
 
 // ---- memory -------------------------------------------------------------------------------------
 
@@ -212,10 +212,47 @@ impl Battery {
 
 // ---- the computer -------------------------------------------------------------------------------
 
-/// What the firmware tells everybody. Memory modules and slots are for root only.
+/// The memory modules as the device manager has noted them down when the PC started (systemd 249 and
+/// later); the tables of the firmware themselves are for root only.
+fn note_modules(info: &mut SmbiosInfo, notes: &str) {
+    let known: HashMap<&str, &str> = notes.lines().filter_map(|line| line.strip_prefix("E:")?.split_once('=')).collect();
+    let text = |key: &str| known.get(key).map(|value| value.trim().to_owned()).unwrap_or_default();
+    info.mem_slots = text("MEMORY_ARRAY_NUM_DEVICES").parse().unwrap_or(0);
+    info.mem_max_capacity = text("MEMORY_ARRAY_MAX_CAPACITY").parse().unwrap_or(0);
+    info.mem_error_correction = text("MEMORY_ARRAY_EC_TYPE");
+    for number in 0..64 {
+        let device = |key: &str| text(&format!("MEMORY_DEVICE_{number}_{key}"));
+        let size_bytes: u64 = device("SIZE").parse().unwrap_or(0);
+        if size_bytes == 0 {
+            continue;
+        }
+        let millivolts = |key: &str| (device(key).parse::<f32>().unwrap_or(0.0) * 1000.0).round() as u32;
+        info.memory.push(MemModule {
+            locator: device("LOCATOR"),
+            bank: device("BANK_LOCATOR"),
+            size_bytes,
+            type_name: device("TYPE"),
+            form_factor: device("FORM_FACTOR"),
+            speed_mts: device("SPEED_MTS").parse().unwrap_or(0),
+            configured_mts: device("CONFIGURED_SPEED_MTS").parse().unwrap_or(0),
+            configured_mv: millivolts("CONFIGURED_VOLTAGE"),
+            min_mv: millivolts("MINIMUM_VOLTAGE"),
+            max_mv: millivolts("MAXIMUM_VOLTAGE"),
+            manufacturer: device("MANUFACTURER"),
+            part_number: device("PART_NUMBER"),
+            serial: device("SERIAL_NUMBER"),
+            technology: device("MEMORY_TECHNOLOGY"),
+            data_width: device("DATA_WIDTH").parse().unwrap_or(0),
+            total_width: device("TOTAL_WIDTH").parse().unwrap_or(0),
+            ranks: device("RANK").parse().unwrap_or(0),
+        });
+    }
+}
+
+/// What the firmware tells everybody.
 pub fn smbios_info() -> SmbiosInfo {
     let text = |name: &str| read(format!("/sys/class/dmi/id/{name}")).map(|t| t.trim().to_owned()).unwrap_or_default();
-    SmbiosInfo {
+    let mut info = SmbiosInfo {
         bios_vendor: text("bios_vendor"),
         bios_version: text("bios_version"),
         bios_date: text("bios_date"),
@@ -226,7 +263,9 @@ pub fn smbios_info() -> SmbiosInfo {
         board_product: text("board_name"),
         cpu_version: cpu_name(),
         ..SmbiosInfo::default()
-    }
+    };
+    note_modules(&mut info, &read("/run/udev/data/+dmi:id").unwrap_or_default());
+    info
 }
 
 /// Name, version and build of the system.
@@ -736,6 +775,17 @@ mod tests {
         assert!((crate::when::now() - me.created_unix).abs() < 3600.0);
         assert!(process_image_name(me.pid).is_some());
         assert!(rows.iter().any(|row| row.pid == me.parent_pid));
+    }
+
+    #[test]
+    fn memory_modules_are_read_from_the_notes() {
+        let notes = "E:MEMORY_ARRAY_NUM_DEVICES=2\nE:MEMORY_ARRAY_MAX_CAPACITY=68719476736\nE:MEMORY_DEVICE_0_SIZE=17179869184\nE:MEMORY_DEVICE_0_LOCATOR=DIMM A\n\
+E:MEMORY_DEVICE_0_TYPE=DDR4\nE:MEMORY_DEVICE_0_SPEED_MTS=3200\nE:MEMORY_DEVICE_0_CONFIGURED_SPEED_MTS=2933\nE:MEMORY_DEVICE_0_CONFIGURED_VOLTAGE=1.2\nE:MEMORY_DEVICE_1_PRESENT=0\n";
+        let mut info = SmbiosInfo::default();
+        note_modules(&mut info, notes);
+        assert_eq!((info.mem_slots, info.mem_max_capacity, info.memory.len()), (2, 64 << 30, 1));
+        let module = &info.memory[0];
+        assert_eq!((module.locator.as_str(), module.type_name.as_str(), module.speed_mts, module.configured_mts, module.configured_mv), ("DIMM A", "DDR4", 3200, 2933, 1200));
     }
 
     #[test]
