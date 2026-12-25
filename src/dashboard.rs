@@ -753,14 +753,18 @@ pub(crate) fn network_panel(ui: &mut Ui, rect: Rect, cx: &TabCtx) {
         });
         crate::tabs::link_quality(ui, cx, !wide);
         ui.add_space(2.0);
-        crate::tabs::top_net_apps(ui, cx, 3, !wide);
+        // a heading and half a line below it would say nothing
+        let lines = room_left(ui).map_or(3, |room| ((room - 16.0) / 19.0).clamp(0.0, 3.0) as usize);
+        if lines >= 2 {
+            crate::tabs::top_net_apps(ui, cx, lines, !wide);
+        }
         crate::tabs::fill_history(
             ui,
             cx,
             &[
+                ("packets", "net.packets", CYAN, None, "/s", 0),
                 ("download", "net.rx", GREEN, None, " Mb/s", 2),
                 ("upload", "net.tx", BLUE, None, " Mb/s", 2),
-                ("packets", "net.packets", CYAN, None, "/s", 0),
             ],
         );
     });
