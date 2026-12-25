@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use super::proc::file_version_text;
+use super::package;
 use super::reg::{Key, Value, MACHINE, USER};
 use super::win::wide;
 
@@ -356,6 +357,9 @@ const OWN: &str = "Pulse";
 
 /// Whether this copy of Pulse starts with Windows.
 pub fn own_start() -> bool {
+    if package::packaged() {
+        return package::starts_with_windows();
+    }
     let Some(command) = Key::read(USER, RUN).and_then(|k| k.text(OWN)) else { return false };
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
     program_of(&command).eq_ignore_ascii_case(&exe) && is_on(&marks_of(Place::User), OWN)
@@ -377,6 +381,9 @@ pub fn note_version() {
 
 /// Pulse starts next to the clock, without a window and without administrator rights.
 pub fn set_own_start(on: bool) -> Result<(), String> {
+    if package::packaged() {
+        return package::start_with_windows(on);
+    }
     let run = Key::write(USER, RUN)?;
     let marks = Key::write(USER, &format!(r"{APPROVED}\Run"));
     if !on {

@@ -6,7 +6,7 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Ui};
 use crate::icons::{self, Icon};
 use crate::settings::UserSettings;
 use crate::shell::{notice, Popup};
-use crate::sources::win;
+use crate::sources::{package, win};
 use crate::theme::*;
 use crate::update::{self, Line, Release, Stage};
 use crate::widgets::*;
@@ -196,6 +196,18 @@ pub fn card(ui: &mut Ui, set: &mut UserSettings) -> bool {
     let mut open = false;
     let stage = update::stage();
     section_icon(ui, Icon::Refresh, "VERSION", Some(&format!("Pulse {VERSION}")));
+    if package::packaged() {
+        ui.horizontal_wrapped(|ui| {
+            ui.set_row_height(26.0);
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            status_pill(ui, "From the Microsoft Store", GREEN, false);
+            if ghost_button(ui, Some(Icon::Globe), "Open its page", accent()).clicked() {
+                win::shell_open(&package::store_page());
+            }
+        });
+        small(ui, "The Store brings new versions by itself.");
+        return false;
+    }
     let newer = update::newer();
     let (words, color, alive) = match (&stage, &newer) {
         (Stage::Looking, _) => ("Asking GitHub".to_owned(), BLUE, true),

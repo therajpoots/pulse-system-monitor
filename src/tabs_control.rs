@@ -175,6 +175,11 @@ impl View {
             (false, true) => crate::words::here(format!("{name} no longer starts with Windows. It still runs until you close it.")),
             (false, false) => crate::words::here(format!("{name} no longer starts with Windows.")),
         };
+        if crate::sources::package::packaged() {
+            crate::sources::win::shell_open("ms-settings:startupapps");
+            self.said = Some((false, "A program from the Microsoft Store may not switch other programs, so Windows' own list is open now.".to_owned(), now));
+            return;
+        }
         let (slot, sort) = (self.slot.clone(), self.sort);
         if item.place.needs_admin() && !cfg_elevated() {
             let after = {
