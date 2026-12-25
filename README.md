@@ -10,6 +10,7 @@
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
 ![Linux x86-64](https://img.shields.io/badge/Linux-x86--64-e8a33d)
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-4c9a2a)](LICENSE)
 
 ### [Download for Windows](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe) · [Download for Linux](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64)
 
@@ -276,7 +277,7 @@ The program is then `target/release/pulse.exe`, on Linux `target/release/pulse`.
 
 ## Licence
 
-No licence has been chosen yet. Use the program as you like, and please ask before you reuse the source in software of your own.
+[MIT](LICENSE): use, change and share it as you like, also in software of your own, as long as the notice in the licence stays with it.
 
 ## Help and ideas
 
