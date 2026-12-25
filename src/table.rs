@@ -256,6 +256,26 @@ impl Pen<'_> {
         }
     }
 
+    /// A name with a note below it, for tables with high lines.
+    pub fn stacked(&mut self, name: &str, note: &str) {
+        let ink = self.ink();
+        let Some((cell, _)) = self.next() else { return };
+        if self.name.is_empty() {
+            self.name = name.to_owned();
+        }
+        let painter = self.ui.painter();
+        let (left, room) = (cell.left() + PAD, cell.width() - 2.0 * PAD);
+        let apart = if note.is_empty() { 0.0 } else { 7.0 };
+        let line = |text: &str, y: f32, size: f32, ink: Color32| {
+            let (text, font) = fit_text(painter, text, size, size - 1.5, room, ink);
+            painter.text(pos2(left, cell.center().y + y), Align2::LEFT_CENTER, text, font, ink);
+        };
+        line(name, -apart, 11.5, ink);
+        if !note.is_empty() {
+            line(note, apart, 10.0, DIM());
+        }
+    }
+
     fn named(&mut self, cell: Rect, name: &str, note: &str, ink: Color32) {
         if self.name.is_empty() {
             self.name = name.to_owned();

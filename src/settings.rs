@@ -299,6 +299,9 @@ pub struct UserSettings {
     pub screen_goal_min: u32,
     pub screen_break_min: u32,
 
+    /// Where this PC stands on the world map, "52.52,13.40"; empty = going by its time zone.
+    pub map_home: String,
+
     /// Ask GitHub once a day for a new version, and the version the user does not want.
     pub update_check: bool,
     pub update_skip: String,
@@ -457,6 +460,7 @@ impl Default for UserSettings {
             screen_not: Vec::new(),
             screen_goal_min: 0,
             screen_break_min: 0,
+            map_home: String::new(),
             update_check: true,
             update_skip: String::new(),
             weekly_report: true,
@@ -822,6 +826,7 @@ impl UserSettings {
             screen_not: store.get("screen_not").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             screen_goal_min: f("screen_goal_min", 0.0).clamp(0.0, 1440.0) as u32,
             screen_break_min: f("screen_break_min", 0.0).clamp(0.0, 600.0) as u32,
+            map_home: text("map_home", &d.map_home),
             update_check: b("update_check", d.update_check),
             update_skip: text("update_skip", &d.update_skip),
             weekly_report: b("weekly_report", d.weekly_report),
@@ -991,6 +996,7 @@ impl UserSettings {
         store.set("screen_not", self.screen_not.join("|"));
         store.set("screen_goal_min", self.screen_goal_min.to_string());
         store.set("screen_break_min", self.screen_break_min.to_string());
+        store.set("map_home", one_line(&self.map_home));
         store.set("update_check", flag(self.update_check));
         store.set("update_skip", self.update_skip.clone());
         store.set("weekly_report", flag(self.weekly_report));

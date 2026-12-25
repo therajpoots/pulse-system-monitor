@@ -2415,6 +2415,7 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "miniz_oxide 0.8.9",
  "nvml-wrapper",
  "qrcodegen",
  "raw-window-handle",

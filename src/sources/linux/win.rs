@@ -292,6 +292,24 @@ pub fn host_name() -> String {
     read("/proc/sys/kernel/hostname").unwrap_or_default()
 }
 
+/// What this PC says about where it stands: its time zone, "Asia/Karachi", and the two letters of the
+/// country behind the language.
+pub fn whereabouts() -> (String, String) {
+    #[cfg(feature = "samples")]
+    if crate::sources::demo::on() {
+        return crate::sources::demo::whereabouts();
+    }
+    let link = || {
+        let path = std::fs::read_link("/etc/localtime").ok()?;
+        Some(path.to_string_lossy().split_once("zoneinfo/")?.1.to_owned())
+    };
+    let zone = std::env::var("TZ").ok().map(|zone| zone.trim_start_matches(':').to_owned()).filter(|zone| zone.contains('/'));
+    let zone = zone.or_else(link).or_else(|| read("/etc/timezone")).unwrap_or_default();
+    let language = ["LC_ALL", "LC_TIME", "LANG"].iter().find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty())).unwrap_or_default();
+    let country = language.split_once('_').map(|(_, rest)| rest.chars().take_while(char::is_ascii_uppercase).collect()).unwrap_or_default();
+    (zone, country)
+}
+
 /// Whether the desktop is set to light colours.
 pub fn system_light_theme() -> bool {
     static SEEN: Mutex<Option<(Instant, bool)>> = Mutex::new(None);

@@ -25,6 +25,7 @@ use crate::tabs_history::stretches;
 use crate::tabs_processes::nothing_to_show;
 use crate::theme::*;
 use crate::widgets::*;
+use crate::worldmap;
 
 const RANGES: [(&str, f64); 5] = [("5 min", 300.0), ("15 min", 900.0), ("1 h", 3600.0), ("6 h", 21_600.0), ("24 h", 86_400.0)];
 const GAP: f32 = 10.0;
@@ -38,17 +39,19 @@ const SAID_S: f64 = 10.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Traffic,
+    Map,
     Apps,
     Connections,
     Adapters,
     Blocked,
 }
 
-const PAGES: [(Page, Icon, &str, &str); 5] = [
+const PAGES: [(Page, Icon, &str, &str); 6] = [
     (Page::Traffic, Icon::Chart, "Traffic", "Speeds over time, how fast the internet answers, and who uses it."),
+    (Page::Map, Icon::Globe, "Map", "Where in the world the data goes and comes from."),
     (Page::Apps, Icon::List, "Apps", "Every program that uses the network: how much, how often and with whom."),
-    (Page::Connections, Icon::Globe, "Connections", "Every open connection with its program, the other computer and its state."),
-    (Page::Adapters, Icon::Net, "Adapters", "Wi-Fi, cable and virtual adapters with their addresses."),
+    (Page::Connections, Icon::Net, "Connections", "Every open connection with its program, the other computer and its state."),
+    (Page::Adapters, Icon::Chip, "Adapters", "Wi-Fi, cable and virtual adapters with their addresses."),
     (Page::Blocked, Icon::Block, "Blocked", "Programs that may not use the internet."),
 ];
 
@@ -61,6 +64,7 @@ pub struct View {
     tracked: f64,
     said: Option<(bool, String, f64)>,
     people: Lists,
+    eye: worldmap::Eye,
 }
 
 impl Default for View {
@@ -73,11 +77,24 @@ impl Default for View {
             tracked: 0.0,
             said: None,
             people: Lists::default(),
+            eye: Default::default(),
         }
     }
 }
 
 impl View {
+    /// Opens the page with this name.
+    pub fn open_page(&mut self, name: &str) {
+        if let Some((page, ..)) = PAGES.iter().find(|(_, _, title, _)| title.eq_ignore_ascii_case(name)) {
+            self.page = *page;
+        }
+    }
+
+    /// The picture of the map is not needed while nobody looks at it.
+    pub fn forget_map(&mut self) {
+        self.eye.rest();
+    }
+
     /// Notes the speed of every adapter once per second while the window is open.
     fn track(&mut self, snap: &Snapshot) {
         let pause = snap.t_unix - self.tracked;
@@ -108,6 +125,9 @@ pub fn show(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     if view.people.take_wanted(ui.ctx(), cx.snap) {
         view.page = Page::Apps;
     }
+    if worldmap::take_wanted(ui.ctx(), &mut view.eye) {
+        view.page = Page::Map;
+    }
 
     let room = ui.available_height();
     egui::ScrollArea::vertical().id_salt("network_window").auto_shrink([false, false]).show(ui, |ui| {
@@ -120,6 +140,10 @@ pub fn show(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         let room = room - (ui.cursor().top() - top) - 1.0;
         match view.page {
             Page::Traffic => traffic(ui, cx, &mut view, room),
+            Page::Map => {
+                let area = area(ui, room.max(420.0));
+                worldmap::page(ui, cx, state, &mut view.eye, area, |ui, state| measure_button(ui, cx, state, "map"));
+            }
             Page::Apps => apps(ui, cx, state, &mut view, &mut blocker, room),
             Page::Connections => {
                 let area = area(ui, room.max(320.0));
@@ -358,7 +382,7 @@ fn pages(ui: &mut Ui, view: &mut View, blocked: usize) {
 
 /// What can be chosen on the page that is shown.
 fn tools(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View) {
-    if matches!(view.page, Page::Adapters | Page::Blocked) {
+    if matches!(view.page, Page::Map | Page::Adapters | Page::Blocked) {
         return;
     }
     ui.horizontal_wrapped(|ui| {
@@ -381,7 +405,7 @@ fn tools(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View) {
             save_button(ui, cx, view);
         }
         if view.page != Page::Connections && !cx.snap.net_ends_available {
-            measure_button(ui, cx, state);
+            measure_button(ui, cx, state, if view.page == Page::Apps { "apps" } else { "traffic" });
         }
     });
 }
@@ -404,8 +428,8 @@ fn save_button(ui: &mut Ui, cx: &TabCtx, view: &mut View) {
     }
 }
 
-/// Switches the measurement per program on, which needs an administrator.
-fn measure_button(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+/// Switches the measurement per program on, which needs an administrator; Pulse then opens on `page` again.
+fn measure_button(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &str) {
     if !crate::sources::etw::AVAILABLE {
         return;
     }
@@ -431,7 +455,7 @@ fn measure_button(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         if cx.elevated {
             cx.want_fps.store(true, Relaxed);
         } else {
-            tabs::relaunch(ui.ctx(), state, cx.args, Tab::Network, &["--fps", "--network"]);
+            tabs::relaunch(ui.ctx(), state, cx.args, Tab::Network, &["--fps", "--network", "--section", page]);
         }
     }
     if state.relaunch_failed {

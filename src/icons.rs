@@ -53,6 +53,11 @@ pub enum Icon {
     Calendar,
     /// Two arrows pointing away from each other: show it large.
     Expand,
+    Plus,
+    Minus,
+    /// A ring with a cross: a place on a map.
+    Target,
+    Back,
 }
 
 /// Icon that fits a card title (first matching keyword wins).
@@ -61,6 +66,10 @@ pub fn for_title(title: &str) -> Icon {
     let has = |k: &str| t.contains(k);
     if has("SHUT DOWN") {
         Icon::Power
+    } else if t == "PLACES" {
+        Icon::Globe
+    } else if t == "THIS LINE" {
+        Icon::Target
     } else if has("HEAVY") {
         Icon::Gauge
     } else if has("LIMITS") {
@@ -474,6 +483,24 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(p(0.07, -0.07), p(0.38, -0.38), st);
             poly(vec![p(-0.38, 0.06), p(-0.38, 0.38), p(-0.06, 0.38)], st);
             poly(vec![p(0.06, -0.38), p(0.38, -0.38), p(0.38, -0.06)], st);
+        }
+        Icon::Plus => {
+            line(p(-0.36, 0.0), p(0.36, 0.0), Stroke::new(w * 1.2, color));
+            line(p(0.0, -0.36), p(0.0, 0.36), Stroke::new(w * 1.2, color));
+        }
+        Icon::Minus => {
+            line(p(-0.36, 0.0), p(0.36, 0.0), Stroke::new(w * 1.2, color));
+        }
+        Icon::Target => {
+            painter.circle_stroke(c, s * 0.28, st);
+            painter.circle_filled(c, s * 0.08, color);
+            for (x, y) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                line(p(x * 0.28, y * 0.28), p(x * 0.46, y * 0.46), st);
+            }
+        }
+        Icon::Back => {
+            line(p(-0.36, 0.0), p(0.38, 0.0), st);
+            poly(vec![p(-0.08, -0.28), p(-0.36, 0.0), p(-0.08, 0.28)], st);
         }
         Icon::Calendar => {
             painter.rect_stroke(Rect::from_min_max(p(-0.4, -0.32), p(0.4, 0.4)), 2.0, st, egui::StrokeKind::Inside);

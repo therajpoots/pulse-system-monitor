@@ -81,6 +81,7 @@ mod flash;
 mod footer;
 mod fpshold;
 mod framestats;
+mod geo;
 mod health;
 mod history;
 mod hold;
@@ -89,6 +90,7 @@ mod json;
 mod limit_panel;
 mod limits;
 mod longterm;
+mod mapart;
 mod netapps;
 mod netwindow;
 mod off_card;
@@ -144,6 +146,7 @@ mod update_panel;
 mod when;
 mod widgets;
 mod words;
+mod worldmap;
 mod zoom;
 
 use std::path::PathBuf;
@@ -657,6 +660,7 @@ impl App {
             tab_state.settings_view.open(section);
             tab_state.reliability.show(section);
             tab_state.disk.show(section);
+            tab_state.network.open_page(section);
         }
         let mut tab = tab;
         let mut dash_tab = None;
@@ -1782,6 +1786,7 @@ impl eframe::App for App {
             tabs_diagnosis::refresh_findings(&tab_ctx, &mut self.tab_state);
         }
         self.side_windows(ctx, &tab_ctx);
+        worldmap::rest(&mut self.tab_state, snap.t_unix);
         // for pictures: questions stand inside the window, not in windows of their own
         #[cfg(feature = "samples")]
         if std::env::var_os("PULSE_EMBED").is_some() {

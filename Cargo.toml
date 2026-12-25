@@ -16,6 +16,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 raw-window-handle = "0.6"
 log = "0.4"
 qrcodegen = "1.8"
+# already there for PNG files; unpacks the world map
+miniz_oxide = "0.8"
 
 [target.'cfg(not(windows))'.dependencies]
 libc = "0.2"

@@ -722,17 +722,35 @@ pub fn is_volume(name: &str) -> bool {
 
 pub fn registry_string(subkey: &str, value: &str) -> Option<String> {
     const HKLM: isize = 0x8000_0002u32 as i32 as isize;
+    registry_string_in(HKLM, subkey, value)
+}
+
+/// What this PC says about where it stands: the words of its time zone, "(UTC+05:00) Islamabad, Karachi",
+/// and the two letters of the country its user chose.
+pub fn whereabouts() -> (String, String) {
+    #[cfg(feature = "samples")]
+    if super::demo::on() {
+        return super::demo::whereabouts();
+    }
+    const HKCU: isize = 0x8000_0001u32 as i32 as isize;
+    const ZONES: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones";
+    let zone = registry_string(r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation", "TimeZoneKeyName").unwrap_or_default();
+    let words = registry_string(&format!(r"{ZONES}\{zone}"), "Display").unwrap_or(zone);
+    (words, registry_string_in(HKCU, r"Control Panel\International\Geo", "Name").unwrap_or_default())
+}
+
+fn registry_string_in(root: isize, subkey: &str, value: &str) -> Option<String> {
     const RRF_RT_REG_SZ: u32 = 0x2;
     let subkey_w = wide(subkey);
     let value_w = wide(value);
     let mut size: u32 = 0;
     unsafe {
-        if RegGetValueW(HKLM, subkey_w.as_ptr(), value_w.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), &mut size) != 0 {
+        if RegGetValueW(root, subkey_w.as_ptr(), value_w.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), &mut size) != 0 {
             return None;
         }
         let mut buffer = vec![0u16; size as usize / 2 + 1];
         if RegGetValueW(
-            HKLM,
+            root,
             subkey_w.as_ptr(),
             value_w.as_ptr(),
             RRF_RT_REG_SZ,
