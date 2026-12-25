@@ -481,7 +481,8 @@ fn live_strip(ui: &mut Ui, live: &Live, color: Color32) {
             };
             ui.label(RichText::new(format!("{number} {}", live.unit)).size(22.0).monospace().color(color));
             if !live.values.is_empty() {
-                ui.add(egui::Label::new(RichText::new(live.values.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join("  ·  ")).size(10.0).color(MUTED())).truncate());
+                let values: Vec<String> = live.values.iter().map(|(k, v)| format!("{k} {v}")).collect();
+                one_line(ui, &values.join("  ·  "), 10.0, MUTED());
             }
         });
         if !live.series.is_empty() {
@@ -690,17 +691,17 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                     let st = &mut state.settings;
                     match kind {
                         Kind::Cpu => {
-                            ui.label(RichText::new("π").size(10.5).color(MUTED()));
-                            egui::ComboBox::from_id_salt("pi_secs").width(58.0).selected_text(format!("{} s", st.bench_pi_seconds)).show_ui(ui, |ui| {
+                            let wide = chooser_name(ui, "π", 58.0);
+                            egui::ComboBox::from_id_salt("pi_secs").width(wide).selected_text(format!("{} s", st.bench_pi_seconds)).show_ui(ui, |ui| {
                                 for v in [10u64, 30, 60] {
                                     ui.selectable_value(&mut st.bench_pi_seconds, v, format!("{v} s"));
                                 }
                             });
                         }
                         Kind::Storage => {
-                            ui.label(RichText::new("volume").size(10.5).color(MUTED()));
+                            let wide = chooser_name(ui, "volume", 180.0);
                             let mut vol = volume.clone();
-                            egui::ComboBox::from_id_salt("bench_volume").width(180.0).selected_text(volume_label(&volumes, &vol)).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt("bench_volume").width(wide).selected_text(volume_label(&volumes, &vol)).show_ui(ui, |ui| {
                                 for v in &volumes {
                                     ui.selectable_value(&mut vol, v.letter.clone(), volume_label(&volumes, &v.letter));
                                 }
@@ -711,7 +712,7 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                             }
                         }
                         Kind::Lan | Kind::Web => {
-                            ui.label(RichText::new("adapter").size(10.5).color(MUTED()));
+                            let wide = chooser_name(ui, "adapter", 260.0);
                             let usable: Vec<&crate::snapshot::AdapterInfo> = cx.snap.adapters.iter().filter(|a| a.up && a.kind != "loopback" && a.addresses.iter().any(|ip| ip.is_ipv4())).collect();
                             let current = if usable.iter().any(|a| a.name == st.bench_adapter) { st.bench_adapter.clone() } else { String::new() };
                             let shown = |name: &str| -> String {
@@ -724,7 +725,7 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                                 }
                             };
                             let mut pick = current.clone();
-                            egui::ComboBox::from_id_salt("bench_adapter").width(260.0).selected_text(shown(&pick)).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt("bench_adapter").width(wide).selected_text(shown(&pick)).show_ui(ui, |ui| {
                                 ui.selectable_value(&mut pick, String::new(), shown(""));
                                 for a in &usable {
                                     let gw = a.gateways.iter().find(|g| g.is_ipv4()).map(|g| format!("gateway {g}")).unwrap_or_else(|| "no gateway".to_owned());
@@ -780,7 +781,8 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                         }
                     }
                     let n = selected_in(kind);
-                    ui.label(RichText::new(format!("{n} of {} · ≈ {}", kind.tests().len(), fmt_est(est(&[kind])))).size(10.0).color(DIM()));
+                    let words = format!("{n} of {} · ≈ {}", kind.tests().len(), fmt_est(est(&[kind])));
+                    ui.add(egui::Label::new(RichText::new(words).size(10.0).color(DIM())).extend());
                 });
             });
         });
@@ -865,6 +867,19 @@ fn test_chip(ui: &mut Ui, label: &str, on: bool, color: Color32) -> egui::Respon
     }
     painter.galley(pos2(rect.left() + pad.x + box_w, rect.top() + pad.y), galley, if on { TEXT() } else { MUTED() });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The name of a chooser in a row that wraps, and how wide the chooser may be. Both go to the next
+/// line together where they do not fit; unlike a button, a chooser does not do that by itself.
+fn chooser_name(ui: &mut Ui, name: &str, width: f32) -> f32 {
+    let words = ui.painter().layout_no_wrap(name.to_owned(), FontId::proportional(10.5), MUTED()).size().x;
+    let beside = words + 2.0 * ui.spacing().item_spacing.x;
+    if ui.available_size_before_wrap().x < beside + width {
+        ui.end_row();
+    }
+    let width = width.min(ui.available_size_before_wrap().x - beside).max(40.0);
+    ui.label(RichText::new(name).size(10.5).color(MUTED()));
+    width
 }
 
 /// Card shown before a section has ever run.
@@ -1770,7 +1785,8 @@ pub fn cache_spec_card(flow: &mut Flow, cx: &TabCtx) {
         }
         if !sm.caches.is_empty() {
             ui.add_space(4.0);
-            ui.label(RichText::new(format!("firmware view: {}", sm.caches.iter().map(|c| format!("{} {} {}{}", c.designation, fmt_bytes(c.size_bytes), c.kind, if c.associativity.is_empty() { String::new() } else { format!(" {}", c.associativity) })).collect::<Vec<_>>().join(" · "))).size(9.5).color(DIM()));
+            let caches: Vec<String> = sm.caches.iter().map(|c| format!("{} {} {} {}", c.designation, fmt_bytes(c.size_bytes), c.kind, c.associativity).trim_end().to_owned()).collect();
+            ui.label(RichText::new(dots_stay(&format!("firmware view: {}", caches.join(" · ")))).size(9.5).color(DIM()));
         }
     });
 }
@@ -1832,7 +1848,7 @@ pub fn memory_spec_card(flow: &mut Flow, cx: &TabCtx) {
             ui.label(RichText::new(format!("{} {}", m.locator, m.bank).trim().to_owned()).size(11.0).strong());
             ui.add(
                 egui::Label::new(
-                    RichText::new(together([
+                    RichText::new(dots_stay(&together([
                         fmt_gib(m.size_bytes),
                         format!("{} {}", m.type_name, m.form_factor),
                         m.technology.clone(),
@@ -1841,7 +1857,7 @@ pub fn memory_spec_card(flow: &mut Flow, cx: &TabCtx) {
                         if m.ranks > 0 { format!("{}R", m.ranks) } else { String::new() },
                         if m.data_width > 0 { format!("{} / {} bit", m.data_width, m.total_width) } else { String::new() },
                         voltage,
-                    ]))
+                    ])))
                     .size(10.5)
                     .color(MUTED()),
                 )

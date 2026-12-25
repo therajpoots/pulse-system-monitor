@@ -89,9 +89,12 @@ mod on {
                 if shape.galley.elided && shape.galley.rect.translate(shape.pos.to_vec2()).intersects(clip) {
                     notes.push(format!("SHORT LABEL: {}", shape.galley.job.text));
                 }
-                for row in &shape.galley.rows {
+                for (line, row) in shape.galley.rows.iter().enumerate() {
                     let place = row.visuals.mesh_bounds.translate(shape.pos.to_vec2());
                     let text: String = row.glyphs.iter().map(|glyph| glyph.chr).collect();
+                    if line > 0 && text.trim_start().starts_with('·') && place.intersects(clip) {
+                        notes.push(format!("DOT FIRST: {}", shape.galley.job.text));
+                    }
                     if place.is_finite() && !text.trim().is_empty() && place.intersects(clip) {
                         words.push(Word { place, clip, text, number });
                     }

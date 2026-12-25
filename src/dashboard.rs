@@ -223,25 +223,19 @@ pub(crate) fn gpu_panel(ui: &mut Ui, rect: Rect, gpu: &GpuSample, index: usize, 
                 }
             });
             if ui.available_height() >= 14.0 {
-            ui.add(egui::Label::new(
-                RichText::new(format!(
-                    "mem ctrl {}  ·  enc {} dec {}  ·  PCIe Gen{} x{}  RX {} TX {}  ·  fan {}  ·  {}",
-                    opt_pct(n.mem_util),
-                    opt_pct(n.enc_util),
-                    opt_pct(n.dec_util),
-                    n.pcie_gen.map(|g| g.to_string()).unwrap_or_else(dash),
-                    n.pcie_width.map(|w| w.to_string()).unwrap_or_else(dash),
-                    n.pcie_rx_kbs.map(|k| fmt_rate(k as f64 * 1024.0)).unwrap_or_else(dash),
-                    n.pcie_tx_kbs.map(|k| fmt_rate(k as f64 * 1024.0)).unwrap_or_else(dash),
-                    n.fan.map(|f| format!("{f}%")).unwrap_or_else(|| "n/a".to_owned()),
+                let rate = |kbs: Option<u32>| kbs.map(|k| fmt_rate(k as f64 * 1024.0)).unwrap_or_else(dash);
+                let number = |value: Option<u32>| value.map(|v| v.to_string()).unwrap_or_else(dash);
+                let line = together([
+                    format!("PCIe Gen{} x{}  in {} out {}", number(n.pcie_gen), number(n.pcie_width), rate(n.pcie_rx_kbs), rate(n.pcie_tx_kbs)),
+                    format!("mem ctrl {}", opt_pct(n.mem_util)),
+                    format!("enc {} dec {}", opt_pct(n.enc_util), opt_pct(n.dec_util)),
+                    n.fan.map(|speed| format!("fan {speed}%")).unwrap_or_default(),
                     match (n.cuda_cores, n.clk_graphics) {
-                        (Some(c), Some(clk)) => format!("{:.2} TFLOPS FP32 now", c as f64 * 2.0 * clk as f64 * 1e6 / 1e12),
+                        (Some(cores), Some(clock)) => format!("{:.2} TFLOPS at this clock", cores as f64 * 2.0 * clock as f64 * 1e6 / 1e12),
                         _ => n.energy_mj.map(|mj| format!("{:.1} Wh", mj as f64 / 3_600_000.0)).unwrap_or_default(),
-                    }
-                ))
-                .size(10.0)
-                .color(DIM()),
-            ).truncate());
+                    },
+                ]);
+                one_line(ui, &line, 10.0, DIM());
             }
         } else {
             ui.label(

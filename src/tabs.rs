@@ -1410,7 +1410,7 @@ pub(crate) fn drive_health_row(ui: &mut Ui, d: &DiskSample) {
                     parts.push(format!("CRITICAL WARNING 0x{:02X}", n.critical_warning));
                 }
             }
-            ui.label(RichText::new(parts.join("  ·  ")).size(10.0).color(if h.nvme.as_ref().map(|n| n.critical_warning != 0 || n.media_errors > 0).unwrap_or(false) { RED } else { MUTED() }));
+            ui.label(RichText::new(dots_stay(&parts.join("  ·  "))).size(10.0).color(if h.nvme.as_ref().map(|n| n.critical_warning != 0 || n.media_errors > 0).unwrap_or(false) { RED } else { MUTED() }));
             if let Some(busy) = d.busy_pct {
                 ui.label(RichText::new(format!("busy {:.0}%  ·  R {}  W {}", busy.min(100.0), d.read_bps.map(fmt_rate).unwrap_or_else(dash), d.write_bps.map(fmt_rate).unwrap_or_else(dash))).size(10.0).color(DIM()));
             }
