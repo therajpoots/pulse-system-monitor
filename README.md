@@ -12,9 +12,12 @@
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-4c9a2a)](LICENSE)
 
-### [Download for Windows](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe) · [Download for Linux](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64)
+| | Installer | Portable: one file, nothing to install |
+|---|---|---|
+| **Windows 10 and 11** | [Pulse-Setup.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse-Setup.exe) | [Pulse.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe) |
+| **Linux, x86-64** | [pulse-linux-amd64.deb](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb) for Debian, Ubuntu, Mint | [pulse-linux-x86_64](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64) |
 
-one file, no installer, no account, no advertisements
+free and open source, no account, no advertisements
 
 [Quick start](#quick-start) · [Linux](#linux) · [Features](#features) · [Guide](#guide) · [Questions](#questions) · [All capabilities](CAPABILITIES.md) · [What is new](CHANGELOG.md)
 
@@ -32,19 +35,28 @@ Pulse is a performance monitor for Windows and Linux in the place of five separa
 | Limit a program's processor, memory, GPU or internet speed | no | yes |
 | Which program sends data, how often and where to | no | yes |
 | Stop charging at 50 % (or any level) and run from the charger | no | yes, where the laptop's firmware allows it |
+| Shut down when a download, a render or the night is over | no | yes |
 | Time spent in every program and on every website | no | yes, and it stays on your PC |
 
 ## Quick start
 
-1. **[Download `Pulse.exe`](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe)** and put it in any folder, or on a USB stick.
+1. **[Download `Pulse.exe`](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe)** and put it in any folder, or on a USB stick. Or take the [installer](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse-Setup.exe): it makes an entry in the start menu and needs no administrator.
 2. **Start it.** Windows may say "Windows protected your PC", because the file is new and not signed: choose *More info*, then *Run anyway*. [Why?](#windows-or-my-antivirus-warns-about-the-file)
 3. **Look around.** Click a tab, hover over a value to read what it means, double-click a card to see it large.
 
 Everything works without administrator rights except FPS and the data use of each program: Windows tells these only to an administrator. Pulse has a button for it and asks when you want it.
 
-Pulse keeps its settings and history in the folder `Pulse-data` next to the file. To remove Pulse, delete both.
+The portable Pulse keeps its settings and history in the folder `Pulse-data` next to the file; to remove it, delete both. The installed one keeps them in `%LOCALAPPDATA%\Pulse` and goes away through *Settings > Apps* like any other program.
 
 ## Linux
+
+Debian, Ubuntu and Mint: download the [package](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb) and open it, or
+
+```
+sudo apt install ./pulse-linux-amd64.deb
+```
+
+Everywhere else, or without installing anything:
 
 ```
 chmod +x pulse-linux-x86_64
@@ -88,6 +100,12 @@ A laptop that is always plugged in wears its battery out. Pull the limit to the 
 Right-click a program and choose *Limits...* to keep a render job at 25 % of the processor, or a download at 2 MB/s, while you work or play. Limits can come back each time the program starts, and they include the programs it starts itself.
 
 ![A program is held at a quarter of the processor](docs/limits.gif)
+
+### Shut down by plan
+
+Shut down, restart, sleep or hibernate in a while, at a time (once or on chosen days), when a program has ended, when a download is done, or when nobody has touched the PC for a while. A minute before, a window asks: cancel, ten minutes later, or now. A program with unsaved work can still keep the PC on, unless you say otherwise.
+
+![A planned shutdown counts down](docs/shutdown.png)
 
 ### Send a command to a program
 
@@ -187,6 +205,8 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 **Show the overlay in a game.** Press `Ctrl+Shift+O` or the overlay button in the title bar. Place and content are under *Settings > Overlay*. If a game hides it, set the game to *borderless window* or *windowed full screen*: nothing can be drawn over exclusive full screen without putting code into the game, and Pulse does not do that.
 
 **Hold the battery at a level.** Open *Power*, switch *Stop charging at the limit* on and pull the mark. The firmware listens to administrators only, so Windows asks once after each start of the PC. A small battery icon shows the limit while Pulse itself is closed.
+
+**Let the PC switch itself off.** *Control > Shut down and sleep*: choose what and when, then *Plan it*. Pulse has to keep running for it, hidden next to the clock is enough. The line at the bottom of the window shows the plan, and the menu of the icon next to the clock has it too.
 
 **Slow a program down.** *Processes*, right-click the program, *Limits...*, switch a limit on and pull the slider. Limits hold while Pulse runs, also when it is hidden next to the clock.
 

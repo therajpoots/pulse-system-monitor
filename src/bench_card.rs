@@ -362,7 +362,7 @@ mod tests {
         let cpu = vec![row("Ray tracing", "28 M rays/s"), row("3D scene", "2.4 M tri/s"), row("π digits", "11,686 digits"), row("FMA peak", "827 GFLOPS"), row("AI kernels", "74 GFLOPS"), row("Prime sieve", "266 M/s"), row("Parallel sort", "91 M keys/s"), row("Video encode", "100 fps"), row("Audio encode", "2383 × realtime")];
         let gpu = vec![row("3D game", "284 fps"), row("Ray tracing", "78 M paths/s"), row("Landscape", "79 fps"), row("Fill rate", "31.8 Gpix/s"), row("N-body", "1676 GFLOPS"), row("FP32 peak", "3.63 TFLOPS"), row("AI matrix multiply", "0.95 TFLOPS"), row("Convolution", "203 GFLOPS"), row("VRAM copy", "141 GB/s"), row("FP64 maths", "98 GFLOPS"), row("Reduction", "155 GB/s"), row("Video DCT", "797 fps")];
         Facts {
-            machine: "HP ZBook Power 15.6 inch G8 Mobile Workstation PC".to_owned(),
+            machine: "Studio laptop".to_owned(),
             system: "Windows 11 Pro".to_owned(),
             date: "2026-12-25".to_owned(),
             scenes: vec![

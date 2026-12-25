@@ -99,6 +99,7 @@ All programs, one line per program or per process, with processor, graphics card
 
 - **Profiles** *Heavy load*, *Gaming* and *Quiet*: power mode, processor boost, overlay, pace of Pulse, display rate, keeping awake, and the least fan speed of NVIDIA cards that allow it. By hand or by themselves. What was set before comes back.
 - **Program limits** in one list
+- **Shut down by plan:** shut down, restart, sleep or hibernate in so many minutes, at a time (once or on chosen days of the week), when a program has ended, when the network has been quiet for some minutes, or when nobody has touched the PC for a while; a film, a call or a GPU job holds the last one off. One minute before, a window asks, with *Cancel*, *10 min later* and *now*. A plan that was missed because the PC slept is not made up for
 - **Starts with Windows:** switch start-up programs on and off
 - **Programs without internet**
 
@@ -165,7 +166,7 @@ The limits can be changed under *Settings > Warnings*.
 
 ## Alerts
 
-GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready, scheduled cleaning done.
+GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready, scheduled cleaning done, planned shutdown in one minute.
 
 As a notification of Windows, with a sound of your choice, or on the phone through ntfy, Telegram or Discord. With quiet hours, and every message can be tried.
 
@@ -192,6 +193,7 @@ As a notification of Windows, with a sound of your choice, or on the phone throu
 | `--bench-view gpu`, `--pi-seconds 10` | a section of the benchmarks, length of the pi test |
 | `--interval 500`, `--theme dark`, `--size 1100x800`, `--maximized`, `--tray` | pace, theme, size, only the icon |
 | `--screenshot file.png --delay 10` | saves a picture and ends |
+| `--quit` | asks the running Pulse to save and quit |
 
 One Pulse runs at a time: a second start brings the first one to the front.
 
@@ -208,7 +210,7 @@ The same program for x86-64 Linux with glibc 2.28 or later, under X11 and Waylan
 
 ## Files and privacy
 
-Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, records of GPU jobs, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. On Linux it is `~/.local/share/pulse`. Delete the folder to begin anew.
+Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, records of GPU jobs, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. On Linux it is `~/.local/share/pulse`. The installed Pulse always uses that place. Delete the folder to begin anew.
 
 There is no account and no telemetry. Pulse goes to the internet only for the ping, for an internet benchmark you start, for messages to your phone you set up, and once a day to GitHub to look for a new version (can be switched off).
 

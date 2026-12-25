@@ -2,11 +2,13 @@
 
 ## 0.6.0 - 2026-12-25
 
-Pulse runs on Linux, and the benchmarks remember.
+Pulse runs on Linux, switches the PC off by plan, and its benchmarks remember.
 
 ### New
 
 - **Linux:** the same program for x86-64 Linux, one file without an installer. What is missing there is in the README
+- **Shut down by plan:** shut down, restart, sleep or hibernate in a while, at a time, when a program or a download is done, or when nobody is there. A minute before, a window asks
+- **Installers:** `Pulse-Setup.exe` for Windows and a `.deb` package for Debian, Ubuntu and Mint, beside the portable files
 - **NEW badges on benchmark results:** run only some of the tests, and what they measured is marked, on the page and on the buttons of the sections. Older results say how old they are
 - **Benchmark history:** every run of every test is kept. Click a result to see its curve, the best and the average number and all runs
 - **Results as a picture:** all numbers with the scenes and the hardware in one picture, to save or to copy. Names and addresses stay out of it
@@ -17,6 +19,7 @@ Pulse runs on Linux, and the benchmarks remember.
 - When the server of the internet test refuses, Pulse says why and what helps
 - The power page of a PC without a battery shows only what is there
 - An adapter that does not tell its speed no longer reads "link down"
+- Pulse is open source now, under the MIT licence
 
 ### Fixed
 
