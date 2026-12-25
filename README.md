@@ -256,6 +256,10 @@ cargo build --release
 
 The program is then `target/release/pulse.exe`. `cargo test` runs the tests. Every change is built and tested on GitHub ([ci.yml](.github/workflows/ci.yml)), and a tag like `v0.5.0` makes a release ([release.yml](.github/workflows/release.yml)).
 
+## Licence
+
+No licence has been chosen yet. Use the program as you like, and please ask before you reuse the source in software of your own.
+
 ## Help and ideas
 
 Something is wrong or missing? [Open an issue](https://github.com/therajpoots/pulse-system-monitor/issues) and tell the version (*Settings > General*), the graphics card and what you expected. If Pulse is useful to you, a star helps other people find it.
