@@ -1,0 +1,43 @@
+# The shell command for Linux in the README, tried on fresh distributions with the newest release.
+name: Linux, one line
+
+on:
+  push:
+    branches: [main, "try/**"]
+    paths: ["install.sh", ".github/install-check.sh", ".github/workflows/install.yml"]
+  workflow_dispatch:
+  # after a release
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "debian:12", "fedora:latest", "archlinux:latest", "opensuse/tumbleweed:latest"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Installed, started and removed
+        run: docker run --rm -v "$PWD:/pulse" "${{ matrix.image }}" sh /pulse/.github/install-check.sh /pulse
+
+      # a system without glibc hears why it does not work
+      - name: Alpine
+        if: matrix.image == 'ubuntu:24.04'
+        run: |
+          if docker run --rm -v "$PWD:/pulse" alpine:latest sh /pulse/install.sh > said.txt 2>&1; then exit 1; fi
+          cat said.txt
+          grep -q 'needs glibc' said.txt
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: picture-${{ strategy.job-index }}
+          path: pictures
+          retention-days: 3

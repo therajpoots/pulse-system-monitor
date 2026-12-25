@@ -46,7 +46,7 @@ impl Key {
     pub fn write(root: HKEY, path: &str) -> Result<Key, String> {
         if root == USER && super::package::packaged() {
             // Windows would only write into a copy that nobody else sees
-            return Err("a program from the Microsoft Store may not change this".to_owned());
+            return Err("a program from a package may not change this".to_owned());
         }
         let mut handle: HKEY = 0;
         let code = unsafe {

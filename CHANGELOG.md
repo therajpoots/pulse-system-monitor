@@ -1,5 +1,20 @@
 # What is new
 
+## 0.6.1 - 2026-12-25
+
+Two more ways to install Pulse.
+
+### New
+
+- **One line for Linux:** a command for the terminal installs Pulse on any x86-64 distribution, with an entry in the menu and without root
+- **Pulse.msix:** Pulse as a package for Windows 11, beside the installer and the portable file
+
+Both are explained in the README.
+
+### Better
+
+- Installed as a package, Pulse looks for new versions on GitHub. Only the one from the Microsoft Store leaves that to the Store
+
 ## 0.6.0 - 2026-12-25
 
 Pulse runs on Linux, switches the PC off by plan, shows the charging next to the clock, and its benchmarks remember.

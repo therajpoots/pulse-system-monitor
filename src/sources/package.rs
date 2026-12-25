@@ -1,11 +1,11 @@
-//! Pulse as a package from the Microsoft Store. Windows then gives it an identity, keeps its files and
-//! its part of the registry to itself, and the Store brings new versions. Some ways of a plain program do
-//! not work there; what takes their place is here.
+//! Pulse as a package, from the Microsoft Store or as an MSIX file. Windows then gives it an identity and
+//! keeps its files and its part of the registry to itself, and the Store brings new versions. Some ways of
+//! a plain program do not work there; what takes their place is here.
 
 use std::sync::OnceLock;
 
 use windows::core::HSTRING;
-use windows::ApplicationModel::{StartupTask, StartupTaskState};
+use windows::ApplicationModel::{Package, PackageSignatureKind, StartupTask, StartupTaskState};
 use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
 use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName;
 
@@ -29,6 +29,12 @@ fn family() -> Option<&'static str> {
 /// Whether this copy came as such a package.
 pub fn packaged() -> bool {
     family().is_some()
+}
+
+/// Whether the Store brought it, which then brings the new versions, too.
+pub fn from_store() -> bool {
+    static STORE: OnceLock<bool> = OnceLock::new();
+    packaged() && *STORE.get_or_init(|| Package::Current().and_then(|own| own.SignatureKind()).is_ok_and(|kind| kind == PackageSignatureKind::Store))
 }
 
 /// The page of Pulse in the Store.
@@ -71,7 +77,7 @@ pub fn examine() -> String {
     if before {
         let _ = start_with_windows(true);
     }
-    format!("package: {family}, starts with Windows {before}, on: {on}, off: {off}, data in {}\n", crate::settings::data_dir().display())
+    format!("package: {family}, from the Store {}, starts with Windows {before}, on: {on}, off: {off}, data in {}\n", from_store(), crate::settings::data_dir().display())
 }
 
 #[cfg(test)]
@@ -80,7 +86,7 @@ mod tests {
 
     #[test]
     fn a_plain_program_is_no_package() {
-        assert!(!packaged());
+        assert!(!packaged() && !from_store());
         // without an identity there is no such task, and nothing hangs
         assert!(!starts_with_windows());
         assert!(start_with_windows(false).is_err());

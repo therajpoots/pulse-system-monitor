@@ -135,7 +135,7 @@ pub fn give_up(ctx: &egui::Context, why: String) {
 
 /// Called with every frame: looks a while after the start and then once a day.
 pub fn tick(ctx: &egui::Context, wanted: bool, since_start: Duration) {
-    if package::packaged() {
+    if package::from_store() {
         return;
     }
     let due = SHARED.lock().is_ok_and(|s| s.looked.map_or(since_start > FIRST_LOOK, |at| at.elapsed() > NEXT_LOOK));
