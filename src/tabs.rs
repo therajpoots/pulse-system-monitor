@@ -1,0 +1,3135 @@
+//! Overview bar and all tabs.
+
+use std::sync::{Arc, Mutex};
+
+use egui::{pos2, vec2, Align2, Color32, FontId, Id, Rect, RichText, Sense, Ui};
+
+use crate::bench::BenchResult;
+use crate::chart::{self, format_value};
+use crate::history;
+use crate::plot;
+use crate::sampler::Shared;
+use crate::settings::UserSettings;
+use crate::snapshot::*;
+use crate::table::{numbers, unless_zero, words, Column, Table};
+use crate::theme::*;
+use crate::widgets::*;
+use crate::zoom;
+
+pub struct TabCtx<'a> {
+    pub snap: &'a Snapshot,
+    pub info: &'a StaticInfo,
+    pub shared: &'a Arc<Mutex<Shared>>,
+    pub utc_offset: i64,
+    pub interval_ms: u64,
+    pub want_fps: &'a std::sync::atomic::AtomicBool,
+    pub elevated: bool,
+    pub args: &'a [String],
+    pub settings: &'a UserSettings,
+    /// Primary monitor size in points (for the overlay picker).
+    pub monitor: egui::Vec2,
+    /// Full-screen / maximised: card flows fill the body height instead of scrolling the page.
+    pub fit: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    Overview,
+    Diagnostics,
+    Gpu,
+    Cpu,
+    Memory,
+    Storage,
+    Network,
+    Power,
+    Fps,
+    Training,
+    History,
+    Screen,
+    Reliability,
+    Alerts,
+    Processes,
+    Clean,
+    Control,
+    Bench,
+    System,
+    Settings,
+    /// Every performance counter as text; only with `--tab raw`, not in the strip.
+    Raw,
+}
+
+impl Tab {
+    /// The tabs of the strip, left to right.
+    pub const ALL: &'static [Tab] = &[
+        Tab::Overview,
+        Tab::Diagnostics,
+        Tab::Gpu,
+        Tab::Cpu,
+        Tab::Memory,
+        Tab::Storage,
+        Tab::Network,
+        Tab::Power,
+        Tab::Fps,
+        Tab::Training,
+        Tab::History,
+        Tab::Screen,
+        Tab::Reliability,
+        Tab::Alerts,
+        Tab::Processes,
+        Tab::Clean,
+        Tab::Control,
+        Tab::Bench,
+        Tab::System,
+        Tab::Settings,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Overview => "Overview",
+            Tab::Diagnostics => "Diagnosis",
+            Tab::Gpu => "GPU",
+            Tab::Cpu => "CPU",
+            Tab::Memory => "Memory",
+            Tab::Storage => "Storage",
+            Tab::Network => "Network",
+            Tab::Power => "Power",
+            Tab::Fps => "FPS",
+            Tab::Training => "Load monitoring",
+            Tab::History => "History",
+            Tab::Screen => "Screen time",
+            Tab::Reliability => "Reliability",
+            Tab::Alerts => "Alerts",
+            Tab::Processes => "Processes",
+            Tab::Clean => "Clean",
+            Tab::Control => "Control",
+            Tab::Bench => "Benchmarks",
+            Tab::System => "System",
+            Tab::Settings => "Settings",
+            Tab::Raw => "Raw",
+        }
+    }
+    pub fn key(self) -> &'static str {
+        match self {
+            Tab::Overview => "overview",
+            Tab::Diagnostics => "diagnosis",
+            Tab::Gpu => "gpu",
+            Tab::Cpu => "cpu",
+            Tab::Memory => "memory",
+            Tab::Storage => "storage",
+            Tab::Network => "network",
+            Tab::Power => "power",
+            Tab::Fps => "fps",
+            Tab::Training => "training",
+            Tab::History => "history",
+            Tab::Screen => "screen",
+            Tab::Reliability => "reliability",
+            Tab::Alerts => "alerts",
+            Tab::Processes => "processes",
+            Tab::Clean => "clean",
+            Tab::Control => "control",
+            Tab::Bench => "bench",
+            Tab::System => "system",
+            Tab::Settings => "settings",
+            Tab::Raw => "raw",
+        }
+    }
+    /// What the tab is for, shown when the pointer rests on it.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Tab::Overview => "Every part of the PC on one page, with live graphs.",
+            Tab::Diagnostics => "What is wrong or close to its limit right now, why, and what helps.",
+            Tab::Gpu => "Load by engine, memory, clocks, power, heat and the programs on the card.",
+            Tab::Cpu => "Load of every core, clock, waiting work and the programs behind it.",
+            Tab::Memory => "What fills the memory, page faults and the modules in the slots.",
+            Tab::Storage => "Speed, delay, health and free space of the drives.",
+            Tab::Network => "Upload and download, ping, the apps behind the traffic and where they connect.",
+            Tab::Power => "Battery, charging, where the energy goes, and temperatures.",
+            Tab::Fps => "Frame rate and frame times of the game or program you choose.",
+            Tab::Training => "Every GPU job: how long, how hard, energy, cost, loss and time left.",
+            Tab::History => "Graphs of every reading, for minutes or for months.",
+            Tab::Screen => "How long you used every program and every website.",
+            Tab::Reliability => "Crashes, driver resets and hardware errors on a time line, and the weekly health report.",
+            Tab::Alerts => "What Pulse told you, what it watches for, and how it reaches you.",
+            Tab::Processes => "Every program with its CPU, GPU, memory and disk use.",
+            Tab::Clean => "Junk files, the biggest folders, and cleaning on a schedule.",
+            Tab::Control => "Profiles for heavy load, gaming and quiet, and what starts with Windows.",
+            Tab::Bench => "Tests for CPU, memory, drive, GPU and network, compared with earlier results.",
+            Tab::System => "Everything about the hardware and Windows.",
+            Tab::Settings => "Look, refresh rate, widget, overlay, limits and data.",
+            Tab::Raw => "Every counter Pulse reads, as text.",
+        }
+    }
+    /// The strip leaves a small gap in front of these.
+    pub fn starts_group(self) -> bool {
+        matches!(self, Tab::Gpu | Tab::Training | Tab::Processes | Tab::System)
+    }
+    pub fn from_key(key: &str) -> Option<Tab> {
+        Tab::ALL.iter().copied().find(|t| t.key() == key.trim().to_ascii_lowercase())
+    }
+}
+
+pub struct TabState {
+    pub raw_filter: String,
+    pub dash_range: usize,
+    pub findings: Vec<crate::diagnostics::Finding>,
+    pub diagnosis: crate::tabs_diagnosis::View,
+    pub fps: crate::tabs_fps::View,
+    pub relaunch_failed: bool,
+    pub settings: UserSettings,
+    pub bench: Option<BenchResult>,
+    pub bench_slot: Arc<Mutex<Option<BenchResult>>>,
+    pub bench_running: bool,
+    /// Benchmarks tab: shared engine state and the selected section.
+    pub bench_hub: crate::benchmarks::Hub,
+    pub bench_section: usize,
+    /// Disk cleaner state (scan results, selection, progress).
+    pub clean_hub: crate::cleaner::Hub,
+    pub clean_confirm: bool,
+    /// Sections ticked in the benchmark tab's "Run…" picker (bit per `Kind::ALL` index).
+    pub bench_pick: u8,
+    /// Textures for the GPU benchmark previews (live frame + saved thumbnails), by key.
+    pub bench_textures: std::collections::HashMap<String, egui::TextureHandle>,
+    pub bench_live_seq: u64,
+    /// The large view of the running test.
+    pub bench_stage: crate::bench_stage::Stage,
+    pub actions: Actions,
+    /// Board / dashboard layout editing.
+    pub board_edit: bool,
+    pub board_drag: Option<crate::board::BoardDrag>,
+    /// Selected section of the settings UI.
+    pub settings_view: crate::tabs_settings::View,
+    pub network: crate::netwindow::View,
+    /// Programs that may not use the internet.
+    pub blocker: crate::blocklist::Blocker,
+    pub sys_report: Option<String>,
+    pub training: crate::tabs_training::View,
+    pub alerts: crate::tabs_alerts::View,
+    pub reliability: crate::tabs_reliability::View,
+    pub history: crate::tabs_history::View,
+    pub processes: crate::tabs_processes::View,
+    pub control: crate::tabs_control::View,
+    pub screen: crate::tabs_screen::View,
+    pub charge: crate::charge_card::View,
+    pub disk: crate::tabs_disk::View,
+    /// The page with the limits of a program, above whatever is shown.
+    pub limits: crate::limit_panel::Panel,
+}
+
+/// Requests from the settings UI that the window owner has to apply.
+#[derive(Default, Clone)]
+pub struct Actions {
+    pub clear_history: bool,
+    pub reset_settings: bool,
+    pub open_data_folder: bool,
+    pub go_mode: Option<&'static str>,
+    pub settings_changed: bool,
+    pub resize_window: Option<egui::Vec2>,
+    pub toggle_overlay: bool,
+    pub toggle_widget: bool,
+    pub open_settings: bool,
+    pub open_network: bool,
+    pub open_update: bool,
+    pub edit_layout: bool,
+    pub open_tab: Option<Tab>,
+    /// Save and quit without the "close or keep the widget" question.
+    pub quit_now: bool,
+}
+
+impl Default for TabState {
+    fn default() -> Self {
+        Self {
+            raw_filter: String::new(),
+            dash_range: 1,
+            findings: Vec::new(),
+            diagnosis: Default::default(),
+            fps: Default::default(),
+            relaunch_failed: false,
+            settings: UserSettings::default(),
+            bench: None,
+            bench_slot: Arc::new(Mutex::new(None)),
+            bench_running: false,
+            bench_hub: crate::benchmarks::new_hub(),
+            bench_section: 0,
+            clean_hub: crate::cleaner::new_hub(),
+            clean_confirm: false,
+            bench_pick: 0x3F,
+            bench_textures: std::collections::HashMap::new(),
+            bench_live_seq: 0,
+            bench_stage: Default::default(),
+            actions: Actions::default(),
+            board_edit: false,
+            board_drag: None,
+            settings_view: crate::tabs_settings::View::default(),
+            network: Default::default(),
+            blocker: Default::default(),
+            sys_report: None,
+            training: Default::default(),
+            alerts: Default::default(),
+            reliability: Default::default(),
+            history: Default::default(),
+            processes: Default::default(),
+            control: Default::default(),
+            screen: Default::default(),
+            charge: Default::default(),
+            disk: Default::default(),
+            limits: Default::default(),
+        }
+    }
+}
+
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// Eased value animation capped at ~25 fps (egui's built-in animation
+/// repaints at full refresh rate, which costs CPU for a monitor that is
+/// always on screen).
+pub(crate) fn anim(ui: &Ui, id: Id, target: f32) -> f32 {
+    if target.is_nan() {
+        return 0.0;
+    }
+    const DURATION: f64 = 0.3;
+    let now = ui.input(|i| i.time);
+    let (from, to, t0) = ui
+        .data(|d| d.get_temp::<(f32, f32, f64)>(id))
+        .unwrap_or((target, target, now - DURATION));
+    let progress = ((now - t0) / DURATION).clamp(0.0, 1.0) as f32;
+    let eased = 1.0 - (1.0 - progress) * (1.0 - progress);
+    let current = from + (to - from) * eased;
+    if (to - target).abs() > 1e-4 {
+        ui.data_mut(|d| d.insert_temp(id, (current, target, now)));
+    }
+    if (current - target).abs() > 1e-4 {
+        crate::theme::repaint_in(ui.ctx(), std::time::Duration::from_millis(crate::theme::anim_period_ms(ui.ctx()).unwrap_or(100).clamp(16, 100)));
+    }
+    current
+}
+
+/// Load of all processors together, never above 100.
+pub(crate) fn cpu_load(snap: &Snapshot) -> Option<f32> {
+    snap.cpu.load
+}
+
+pub(crate) fn gpu_load(gpu: &GpuSample) -> Option<f32> {
+    gpu.nvml.as_ref().and_then(|n| n.gpu_util.map(|u| u as f32)).or(gpu.load)
+}
+
+pub(crate) fn gpu_vram(gpu: &GpuSample) -> (Option<u64>, u64) {
+    if let Some(n) = &gpu.nvml {
+        if n.mem_total > 0 {
+            return (n.mem_used, n.mem_total);
+        }
+    }
+    if gpu.dedicated_total >= 512 * 1024 * 1024 {
+        return (gpu.dedicated_used, gpu.dedicated_total);
+    }
+    (gpu.shared_used, gpu.shared_total)
+}
+
+pub(crate) fn gpu_temp(gpu: &GpuSample) -> Option<f32> {
+    gpu.nvml.as_ref().and_then(|n| n.temp.map(|t| t as f32)).or(gpu.zone_temp_c)
+}
+
+pub(crate) fn short_gpu_name(name: &str) -> String {
+    let mut s = name.to_owned();
+    for strip in ["NVIDIA ", "Intel(R) ", "AMD ", "Radeon ", "(TM)", "Laptop GPU", "Graphics"] {
+        s = s.replace(strip, "");
+    }
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.is_empty() {
+        name.to_owned()
+    } else {
+        s
+    }
+}
+
+pub fn chip_count(snap: &Snapshot, settings: &UserSettings) -> usize {
+    let mut n = 0;
+    for key in ["cpu", "memory", "fps", "power", "disk", "network"] {
+        if settings.chip_on(key) {
+            n += 1;
+        }
+    }
+    if settings.chip_on("gpu") {
+        n += snap.gpus.len().clamp(1, 3);
+    }
+    n.max(1)
+}
+
+// ---- overview bar ----------------------------------------------------------
+
+pub(crate) struct Chip {
+    /// cpu · memory · gpu0 · gpu1 · gpu2 · fps · power · disk · network
+    pub key: String,
+    pub title: String,
+    pub value: String,
+    pub line1: String,
+    pub line2: String,
+    pub color: Color32,
+    pub spark: Vec<f32>,
+    pub spark_max: f32,
+    pub frac: Option<f32>,
+    /// Second value drawn under the first at the same size (network: down / up),
+    /// with its own sparkline laid over the first one.
+    pub pair: Option<ChipPair>,
+}
+
+pub(crate) struct ChipPair {
+    pub value2: String,
+    pub spark2: Vec<f32>,
+    pub color2: Color32,
+}
+
+
+/// One overview chip drawn into an arbitrary rectangle (board tiles).
+pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
+    let response = ui.interact(rect, Id::new("chip_hover").with(index).with(rect.min.x as i32), Sense::hover());
+    let painter = ui.painter();
+    if !dark() {
+        painter.rect_filled(rect.translate(vec2(0.0, 2.0)), 8.0, palette().shadow);
+    }
+    painter.rect_filled(rect, 8.0, CARD());
+    painter.rect_stroke(rect, 8.0, stroke(1.0, CARD_BORDER()), egui::StrokeKind::Inside);
+    // a narrow tile has no room for a curve: the text takes the width, the bar the bottom edge
+    let narrow = rect.width() < 124.0;
+    let spark_w = if narrow { 0.0 } else { (rect.width() * 0.32).clamp(40.0, 120.0) };
+    let spark_bottom = rect.top() + (rect.height() - 20.0).clamp(30.0, 46.0);
+    let text_area = Rect::from_min_max(rect.min, pos2(rect.right() - spark_w - if narrow { 0.0 } else { 10.0 }, rect.bottom()));
+    let text_painter = painter.with_clip_rect(text_area.intersect(painter.clip_rect()));
+    // captions drawn under the sparkline may use the whole chip width
+    let wide_painter = painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.right() - 6.0, rect.bottom())).intersect(painter.clip_rect()));
+    let wide_w = rect.width() - 16.0;
+    text_painter.text(pos2(rect.left() + 9.0, rect.top() + 9.0), Align2::LEFT_CENTER, &chip.title, FontId::proportional(9.5), MUTED());
+    // rows adapt to the tile height: a short dashboard row keeps the value and one
+    // caption instead of cutting the last line in half (the rest stays in the tooltip)
+    let h = rect.height();
+    let x = rect.left() + 9.0;
+    match &chip.pair {
+        Some(pair) => {
+            // two equal values: a small down-arrow + value, then an up-arrow + value
+            let arrow = |painter: &egui::Painter, center: egui::Pos2, up: bool, color: Color32| {
+                let (w, h) = (3.5, 3.5);
+                let points = if up {
+                    vec![pos2(center.x, center.y - h), pos2(center.x + w, center.y + h), pos2(center.x - w, center.y + h)]
+                } else {
+                    vec![pos2(center.x - w, center.y - h), pos2(center.x + w, center.y - h), pos2(center.x, center.y + h)]
+                };
+                painter.add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
+            };
+            // a narrow tile has no curve, so its two lines share the height under the title
+            let (font, y1, y2) = if h >= 64.0 {
+                (14.0, 24.0, 39.0)
+            } else if h >= 48.0 && narrow {
+                (13.0, h * 0.5, h * 0.5 + 15.0)
+            } else if h >= 54.0 {
+                (13.0, 22.0, 36.0)
+            } else if h >= 44.0 {
+                (12.0, 19.0, 32.0)
+            } else {
+                (11.0, h * 0.5 - 4.0, h * 0.5 + 7.0)
+            };
+            let max_w = (text_area.width() - 20.0).max(20.0);
+            arrow(&text_painter, pos2(x + 3.5, rect.top() + y1), false, chip.color);
+            let (v1, f1) = fit_text(&text_painter, &chip.value, font, 10.0, max_w, TEXT());
+            text_painter.text(pos2(x + 10.0, rect.top() + y1), Align2::LEFT_CENTER, v1, f1, TEXT());
+            arrow(&text_painter, pos2(x + 3.5, rect.top() + y2), true, pair.color2);
+            let (v2, f2) = fit_text(&text_painter, &pair.value2, font, 10.0, max_w, TEXT());
+            text_painter.text(pos2(x + 10.0, rect.top() + y2), Align2::LEFT_CENTER, v2, f2, TEXT());
+            if h >= 56.0 && (h >= 64.0 || !narrow) {
+                let y3 = if h >= 64.0 { 55.0 } else { h - 8.0 };
+                let below = rect.top() + y3 - 6.0 > spark_bottom + 6.0;
+                let (p, w) = if below { (&wide_painter, wide_w) } else { (&text_painter, max_w + 10.0) };
+                let (l2, f3) = fit_text(p, &chip.line2, 9.5, 8.0, w, MUTED());
+                p.text(pos2(x, rect.top() + y3), Align2::LEFT_CENTER, l2, f3, MUTED());
+            }
+        }
+        None => {
+            // short tiles: the value moves up so the caption under it never overlaps it
+            let with_caption = h >= 50.0;
+            let (font, y1) = if h >= 64.0 {
+                (18.0, 27.0)
+            } else if with_caption {
+                (15.0, if narrow { h * 0.5 - 3.5 } else { 24.0 })
+            } else {
+                (15.0, h * 0.5 + 4.0)
+            };
+            let max_w = (text_area.width() - 10.0).max(20.0);
+            let (value, value_font) = fit_text(&text_painter, &chip.value, font, 11.0, max_w, TEXT());
+            text_painter.text(pos2(x, rect.top() + y1), Align2::LEFT_CENTER, value, value_font, TEXT());
+            let caption = |y: f32, text: &str, color: Color32| {
+                // under the sparkline (and its bar) the caption may run the full width
+                let below = rect.top() + y - 6.0 > spark_bottom + 12.0;
+                let (p, w) = if below { (&wide_painter, wide_w) } else { (&text_painter, max_w) };
+                let (shown, font) = fit_text(p, text, 9.5, 8.0, w, color);
+                p.text(pos2(x, rect.top() + y), Align2::LEFT_CENTER, shown, font, color);
+            };
+            if h >= 64.0 {
+                caption(45.0, &chip.line1, MUTED());
+                caption(57.0, &chip.line2, DIM());
+            } else if with_caption {
+                caption(h - if narrow { 15.5 } else { 9.0 }, &chip.line1, MUTED());
+            }
+        }
+    }
+    let spark_rect = Rect::from_min_max(pos2(rect.right() - spark_w - 6.0, rect.top() + 8.0), pos2(rect.right() - 7.0, spark_bottom));
+    if !narrow {
+        sparkline_in(painter, spark_rect, &chip.spark, chip.spark_max, chip.color, chip.spark.len().max(90), true);
+        if let Some(pair) = &chip.pair {
+            sparkline_in(painter, spark_rect, &pair.spark2, chip.spark_max, pair.color2, pair.spark2.len().max(90), false);
+        }
+    }
+    if let Some(f) = chip.frac {
+        let f = anim(ui, Id::new("chip_frac").with(index), f.clamp(0.0, 1.0));
+        let bar = if narrow {
+            Rect::from_min_max(pos2(rect.left() + 9.0, rect.bottom() - 6.5), pos2(rect.right() - 9.0, rect.bottom() - 3.5))
+        } else {
+            Rect::from_min_max(pos2(rect.right() - spark_w - 6.0, spark_rect.bottom() + 6.0), pos2(rect.right() - 7.0, spark_rect.bottom() + 11.0))
+        };
+        painter.rect_filled(bar, 2.0, TRACK());
+        let fill = Rect::from_min_size(bar.min, vec2((bar.width() * f).max(2.0), bar.height()));
+        painter.rect_filled(fill, 2.0, chip.color);
+        if animations() && f > 0.3 {
+            // travelling highlight = "activity" shimmer
+            let t = ui.input(|i| i.time);
+            let phase = ((t * 0.8) % 1.0) as f32;
+            let x = fill.left() + fill.width() * phase;
+            let glow = Rect::from_center_size(pos2(x, fill.center().y), vec2(10.0, fill.height()));
+            painter.rect_filled(glow.intersect(fill), 2.0, Color32::WHITE.gamma_multiply(0.35));
+            crate::theme::anim_tick(ui.ctx());
+        }
+    }
+    let hover = match &chip.pair {
+        Some(pair) => format!("{}\ndown {}\nup {}\n{}\n{}", chip.title, chip.value, pair.value2, chip.line1, chip.line2),
+        None => format!("{}\n{}\n{}\n{}", chip.title, chip.value, chip.line1, chip.line2),
+    };
+    response.on_hover_text(hover);
+}
+
+/// Every chip the overview can show, regardless of the user's selection.
+pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
+    let snap = cx.snap;
+    let recent = |key: &str| -> Vec<f32> {
+        let idx = match history::metric_index(key) {
+            Some(i) => i,
+            None => return Vec::new(),
+        };
+        cx.shared.lock().map(|s| s.history.recent(idx, 90)).unwrap_or_default()
+    };
+    let recent_gpu = |g: usize, offset: usize| -> Vec<f32> {
+        match history::gpu_metric(g, offset) {
+            Some(i) => cx.shared.lock().map(|s| s.history.recent(i, 90)).unwrap_or_default(),
+            None => Vec::new(),
+        }
+    };
+    let mut chips: Vec<Chip> = Vec::new();
+
+    // CPU
+    let top = snap.processes.first();
+    chips.push(Chip {
+        key: "cpu".to_owned(),
+        title: "CPU".to_owned(),
+        value: opt_pct(snap.cpu.load),
+        line1: format!(
+            "{}  ·  {}",
+            snap.cpu.freq_mhz.map(|f| format!("{:.2} GHz", f / 1000.0)).unwrap_or_else(dash),
+            snap.cpu.temp_c.map(|t| fmt_temp(t, 0)).unwrap_or_else(|| "no temp".to_owned())
+        ),
+        line2: top
+            .map(|p| format!("top {} {:.0}%", p.name, p.cpu_pct))
+            .unwrap_or_default(),
+        color: BLUE,
+        spark: recent("cpu.util"),
+        spark_max: 100.0,
+        frac: snap.cpu.load.map(|u| u / 100.0),
+        pair: None,
+    });
+
+    // RAM
+    let mem = &snap.mem;
+    let mem_frac = if mem.total > 0 { Some(mem.used as f32 / mem.total as f32) } else { None };
+    chips.push(Chip {
+        key: "memory".to_owned(),
+        title: "MEMORY".to_owned(),
+        value: mem_frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash),
+        line1: format!("{:.1} / {:.1} GiB", mem.used as f64 / GIB, mem.total as f64 / GIB),
+        line2: format!("commit {:.1} GiB", mem.commit_total as f64 / GIB),
+        color: mem_frac.map(|f| if f > 0.9 { RED } else if f > 0.8 { AMBER } else { BLUE }).unwrap_or(BLUE),
+        spark: recent("mem.pct"),
+        spark_max: 100.0,
+        frac: mem_frac,
+        pair: None,
+    });
+
+    // GPUs
+    for (g, gpu) in snap.gpus.iter().take(3).enumerate() {
+        let load = gpu_load(gpu);
+        let (used, total) = gpu_vram(gpu);
+        let temp = gpu_temp(gpu);
+        let dedicated = gpu.dedicated_total >= 512 * 1024 * 1024;
+        let line1 = format!(
+            "{}  ·  {}",
+            match (used, total) {
+                (Some(u), t) if t > 0 && dedicated => format!("{:.1}/{:.1} GiB", u as f64 / GIB, t as f64 / GIB),
+                (Some(u), _) => format!("{:.1} GiB shared", u as f64 / GIB),
+                _ => "mem —".to_owned(),
+            },
+            temp.map(|t| fmt_temp(t, 0)).unwrap_or_else(|| if gpu.asleep { "asleep" } else { "no temp" }.to_owned())
+        );
+        let line2 = match &gpu.nvml {
+            _ if gpu.asleep => "switched off to save power".to_owned(),
+            Some(n) => format!(
+                "{}  ·  {}  ·  {}",
+                n.power_w.map(|p| format!("{p:.0} W")).unwrap_or_else(dash),
+                n.pstate.clone().unwrap_or_default(),
+                n.clk_graphics.map(|c| format!("{c} MHz")).unwrap_or_default()
+            ),
+            None => {
+                let busiest = gpu.engines.first().map(|(e, v)| format!("{e} {v:.0}%")).unwrap_or_else(|| "idle".to_owned());
+                format!("{}  ·  {busiest}", gpu.vendor)
+            }
+        };
+        chips.push(Chip {
+            key: format!("gpu{g}"),
+            title: format!("GPU {}", short_gpu_name(&gpu.name)).to_uppercase(),
+            value: opt_pct(load),
+            line1,
+            line2,
+            color: if gpu.nvml.is_some() { NV_GREEN } else { CYAN },
+            spark: recent_gpu(g, 0),
+            spark_max: 100.0,
+            frac: load.map(|l| l / 100.0),
+            pair: None,
+        });
+    }
+    if snap.gpus.is_empty() {
+        chips.push(Chip {
+            key: "gpu0".to_owned(),
+            title: "GPU".to_owned(),
+            value: dash(),
+            line1: "no adapter found".to_owned(),
+            line2: String::new(),
+            color: DIM(),
+            spark: Vec::new(),
+            spark_max: 100.0,
+            frac: None,
+            pair: None,
+        });
+    }
+
+    // FPS
+    let (value, line1, line2, frac) = crate::tabs_fps::tile(snap, cx.settings);
+    chips.push(Chip {
+        key: "fps".to_owned(),
+        title: "FPS".to_owned(),
+        value,
+        line1,
+        line2,
+        color: GREEN,
+        spark: recent("fps.top"),
+        spark_max: f32::NAN,
+        frac,
+        pair: None,
+    });
+
+    // POWER
+    let pw = &snap.power;
+    let (value, line1) = match (&pw.battery, pw.battery_pct) {
+        (Some(b), pct) => {
+            let rate = b.rate_mw.map(|r| r as f32 / 1000.0);
+            let watts = match rate {
+                Some(r) if r < -0.05 => Some(format!("{:.1} W", -r)),
+                Some(r) if r > 0.05 => Some(format!("+{r:.1} W")),
+                _ => None,
+            };
+            let charge = pct.map(|p| format!("{p}%"));
+            let state = if b.charging {
+                "charging"
+            } else if b.discharging {
+                "on battery"
+            } else if b.on_ac {
+                "AC · battery full"
+            } else {
+                "AC"
+            };
+            match (watts, charge) {
+                (Some(watts), Some(charge)) => (watts, format!("{state} · {charge}")),
+                (Some(value), None) | (None, Some(value)) => (value, state.to_owned()),
+                (None, None) => ("AC".to_owned(), state.to_owned()),
+            }
+        }
+        (None, pct) => (
+            match pw.ac_online {
+                Some(true) => "AC".to_owned(),
+                Some(false) => pct.map(|p| format!("{p}%")).unwrap_or_else(|| "battery".to_owned()),
+                None => dash(),
+            },
+            pct.map(|p| format!("battery {p}%")).unwrap_or_else(|| "no battery".to_owned()),
+        ),
+    };
+    let line2 = {
+        let mut parts = Vec::new();
+        if !pw.overlay_mode.is_empty() {
+            parts.push(pw.overlay_mode.clone());
+        } else if !pw.plan_name.is_empty() {
+            parts.push(pw.plan_name.clone());
+        }
+        if let Some(g) = pw.gpu_power_w {
+            parts.push(format!("GPU {g:.0} W"));
+        }
+        if let Some(t) = pw.battery_life_s {
+            parts.push(format!("{} left", fmt_duration(t as f64)));
+        }
+        parts.join("  ·  ")
+    };
+    chips.push(Chip {
+        key: "power".to_owned(),
+        title: "POWER".to_owned(),
+        value,
+        line1,
+        line2,
+        color: ORANGE,
+        spark: recent("power.system"),
+        spark_max: f32::NAN,
+        frac: pw.battery_pct.map(|p| p as f32 / 100.0),
+        pair: None,
+    });
+
+    // DISK
+    let total_disk = snap.disks.iter().find(|d| d.name == "_Total");
+    let busy = total_disk.and_then(|d| d.busy_pct.map(|b| b.min(100.0)));
+    chips.push(Chip {
+        key: "disk".to_owned(),
+        title: "DISK".to_owned(),
+        value: opt_pct(busy),
+        line1: format!(
+            "R {}  W {}",
+            total_disk.and_then(|d| d.read_bps).map(fmt_rate).unwrap_or_else(dash),
+            total_disk.and_then(|d| d.write_bps).map(fmt_rate).unwrap_or_else(dash)
+        ),
+        line2: format!(
+            "latency {}  ·  queue {}",
+            total_disk
+                .and_then(|d| match (d.read_latency_ms, d.write_latency_ms) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                })
+                .map(|l| format!("{l:.1} ms"))
+                .unwrap_or_else(dash),
+            total_disk.and_then(|d| d.queue).map(|q| format!("{q:.1}")).unwrap_or_else(dash)
+        ),
+        color: AMBER,
+        spark: recent("disk.busy"),
+        spark_max: 100.0,
+        frac: busy.map(|b| b / 100.0),
+        pair: None,
+    });
+
+    // NET
+    let rx: f64 = snap.nets.iter().filter_map(|n| n.rx_bps).sum();
+    let tx: f64 = snap.nets.iter().filter_map(|n| n.tx_bps).sum();
+    let active = snap.nets.iter().max_by(|a, b| {
+        (a.rx_bps.unwrap_or(0.0) + a.tx_bps.unwrap_or(0.0))
+            .partial_cmp(&(b.rx_bps.unwrap_or(0.0) + b.tx_bps.unwrap_or(0.0)))
+            .unwrap()
+    });
+    let ping = snap.net_quality.first().map(|q| match q.last_ms {
+        Some(p) => format!("ping {p:.0} ms{}", if q.loss_pct >= 1.0 { format!(" · {:.0}% loss", q.loss_pct) } else { String::new() }),
+        None if q.sent > 0 => "ping lost".to_owned(),
+        None => String::new(),
+    });
+    chips.push(Chip {
+        key: "network".to_owned(),
+        title: "NETWORK".to_owned(),
+        value: fmt_net_rate(rx),
+        line1: active.map(|n| n.name.clone()).unwrap_or_default(),
+        line2: match ping {
+            Some(p) if !p.is_empty() => p,
+            _ => active.map(|n| n.name.clone()).unwrap_or_default(),
+        },
+        color: GREEN,
+        spark: recent("net.rx"),
+        spark_max: f32::NAN,
+        frac: None,
+        pair: Some(ChipPair { value2: fmt_net_rate(tx), spark2: recent("net.tx"), color2: BLUE }),
+    });
+    // auto-scale sparks with NaN max (a pair shares one scale so down and up are comparable)
+    for chip in chips.iter_mut() {
+        if chip.spark_max.is_nan() {
+            let peak = |values: &[f32]| values.iter().copied().filter(|v| v.is_finite()).fold(0.0, f32::max);
+            let mut max = peak(&chip.spark);
+            if let Some(pair) = &chip.pair {
+                max = max.max(peak(&pair.spark2));
+            }
+            chip.spark_max = max * 1.1;
+        }
+    }
+    chips
+}
+
+pub fn overview_bar(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+    let mut chips = build_chips(cx);
+    // user-selected chips (Settings → Widget)
+    let st = cx.settings;
+    chips.retain(|c| {
+        let t = c.key.as_str();
+        if t.starts_with("gpu") {
+            st.chip_on("gpu")
+        } else {
+            st.chip_on(t)
+        }
+    });
+    if chips.is_empty() {
+        chips.push(Chip {
+            key: "none".to_owned(),
+            title: "PULSE".to_owned(),
+            value: "no chips".to_owned(),
+            line1: "enable some in Settings".to_owned(),
+            line2: String::new(),
+            color: DIM(),
+            spark: Vec::new(),
+            spark_max: 1.0,
+            frac: None,
+            pair: None,
+        });
+    }
+
+    // Rows of the same length that always fill the width; flatter tiles in a small window.
+    const GAP: f32 = 8.0;
+    let screen = ui.ctx().screen_rect().size();
+    let roomy = screen.x >= 640.0 && screen.y >= 720.0;
+    let (min_width, height) = if roomy { (158.0, 66.0) } else { (98.0, 52.0) };
+    let width = ui.available_width();
+    let most = (((width + GAP) / (min_width + GAP)).floor() as usize).clamp(1, chips.len());
+    let rows = chips.len().div_ceil(most);
+    let mut index = 0;
+    for row in 0..rows {
+        let count = chips.len() / rows + usize::from(row < chips.len() % rows);
+        let size = vec2((width - GAP * (count as f32 - 1.0)) / count as f32, height);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for chip in &chips[index..index + count] {
+                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                let response = named(response, &chip.title);
+                draw_chip_in(ui, rect, chip, index);
+                index += 1;
+                if chip.key == "network" && response.double_clicked() {
+                    state_open_network(ui);
+                } else if response.clicked() {
+                    state.actions.open_tab = chip_tab(&chip.key);
+                }
+                if response.hovered() {
+                    ui.painter().rect_stroke(rect, 8.0, stroke(1.0, chip.color.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+                }
+            }
+        });
+    }
+}
+
+/// The detail tab behind an overview tile.
+fn chip_tab(key: &str) -> Option<Tab> {
+    match key {
+        "cpu" => Some(Tab::Cpu),
+        "memory" => Some(Tab::Memory),
+        "fps" => Some(Tab::Fps),
+        "power" => Some(Tab::Power),
+        "disk" => Some(Tab::Storage),
+        "network" => Some(Tab::Network),
+        _ if key.starts_with("gpu") => Some(Tab::Gpu),
+        _ => None,
+    }
+}
+
+
+fn spacing_of(ui: &Ui) -> f32 {
+    ui.spacing().item_spacing.y * 2.0
+}
+
+/// Fills whatever height is left in a panel with 26 px history rows (last 90 s), most important first.
+pub(crate) fn fill_history(ui: &mut Ui, cx: &TabCtx, rows: &[(&str, &str, Color32, Option<f32>, &str, usize)]) {
+    let avail = ui.available_height() - 2.0;
+    if !avail.is_finite() || avail > 1.0e5 {
+        // natural (scrolling) layout: the card is as tall as its content, nothing to fill
+        return;
+    }
+    // the card takes the spare height of its column; it needs room for two rows at least
+    flow_flex(ui, ui.min_rect().height() + 2.0 * 26.0 + spacing_of(ui));
+    let spacing = ui.spacing().item_spacing.y;
+    // as many 26 px rows as fit; a smaller gap gets one shorter row (min 16 px)
+    let mut fit = ((avail + spacing) / (26.0 + spacing)).floor() as usize;
+    let height;
+    if fit == 0 {
+        if avail < 16.0 {
+            return;
+        }
+        fit = 1;
+        height = avail;
+    } else {
+        // stretch the rows so the panel is used to the bottom (taller rows when there are few metrics)
+        let shown = fit.min(rows.len()).max(1);
+        height = ((avail - spacing * (shown as f32 - 1.0)) / shown as f32).clamp(16.0, 130.0);
+    }
+    let Ok(shared) = cx.shared.lock() else {
+        return;
+    };
+    for (label, key, color, max, unit, decimals) in rows.iter().take(fit) {
+        let Some(idx) = history::metric_index(key) else {
+            continue;
+        };
+        let values = shared.history.recent(idx, 90);
+        let latest = values.iter().rev().find(|v| v.is_finite()).copied();
+        let max = max.unwrap_or_else(|| values.iter().copied().filter(|v| v.is_finite()).fold(0.0f32, f32::max) * 1.1);
+        metric_row_h(ui, height, label, &latest.map(|v| format_value(v, unit, *decimals)).unwrap_or_else(dash), &values, max.max(1e-6), *color);
+    }
+}
+
+/// Card columns for the widget tabs: automatic from the width unless locked in settings.
+pub(crate) fn columns(cx: &TabCtx, width: f32) -> usize {
+    match cx.settings.overview_columns {
+        0 => flow_columns(width),
+        n => n.clamp(1, 4),
+    }
+}
+
+/// The card flow of a tab: fills the remaining height in full-screen mode, flows naturally otherwise.
+pub(crate) fn flow_for<'a>(ui: &'a mut Ui, cx: &TabCtx) -> Flow<'a> {
+    flow_salted(ui, cx, 0)
+}
+
+pub(crate) fn flow_salted<'a>(ui: &'a mut Ui, cx: &TabCtx, salt: usize) -> Flow<'a> {
+    let width = ui.available_width();
+    // the benchmark sections (salt > 0) hold many small result cards: four columns on wide screens
+    let n = if salt > 0 && cx.fit && width >= 1400.0 && cx.settings.overview_columns == 0 { 4 } else { columns(cx, width) };
+    let fit = if cx.fit { Some(ui.available_height()) } else { None };
+    Flow::with_fit(ui, n, fit, salt)
+}
+
+// ---- dispatcher ------------------------------------------------------------
+
+pub fn show_tab(ui: &mut Ui, tab: Tab, cx: &TabCtx, state: &mut TabState) {
+    if tab != Tab::Processes {
+        state.processes.rest();
+    }
+    match tab {
+        Tab::Overview => overview_tab(ui, cx),
+        Tab::Diagnostics => crate::tabs_diagnosis::diagnosis_tab(ui, cx, state),
+        Tab::Fps => crate::tabs_fps::fps_tab(ui, cx, state),
+        Tab::Gpu => gpu_tab(ui, cx),
+        Tab::Cpu => cpu_tab(ui, cx, state),
+        Tab::Memory => memory_tab(ui, cx, state),
+        Tab::Storage => storage_tab(ui, cx),
+        Tab::Network => network_tab(ui, cx),
+        Tab::Power => power_tab(ui, cx, state),
+        Tab::Processes => crate::tabs_processes::processes_tab(ui, cx, state),
+        Tab::History => crate::tabs_history::history_tab(ui, cx, state),
+        Tab::Screen => crate::tabs_screen::screen_tab(ui, cx, state),
+        Tab::Bench => crate::tabs_bench::bench_tab(ui, cx, state),
+        Tab::Clean => crate::tabs_clean::clean_tab(ui, cx, state),
+        Tab::Training => crate::tabs_training::training_tab(ui, cx, state),
+        Tab::Alerts => crate::tabs_alerts::alerts_tab(ui, cx, state),
+        Tab::Reliability => crate::tabs_reliability::reliability_tab(ui, cx, state),
+        Tab::Control => crate::tabs_control::control_tab(ui, cx, state),
+        Tab::System => system_tab(ui, cx),
+        Tab::Raw => raw_tab(ui, cx, state),
+        Tab::Settings => settings_tab(ui, cx, state),
+    }
+}
+
+// ---- overview tab ----------------------------------------------------------
+
+/// FP32 throughput derived from measured clock and SM load:
+/// (now at current clock, peak at boost clock, utilised ≈ now × load) in TFLOPS.
+pub(crate) fn gpu_tflops(gpu: &GpuSample) -> Option<(f64, f64, f64)> {
+    let n = gpu.nvml.as_ref()?;
+    let cores = n.cuda_cores? as f64;
+    // a card that is switched off has no clock: it computes nothing
+    let clock = if gpu.asleep { 0 } else { n.clk_graphics? };
+    let now = cores * 2.0 * clock as f64 * 1e6 / 1e12;
+    let peak = cores * 2.0 * n.max_clk_graphics? as f64 * 1e6 / 1e12;
+    let used = now * gpu_load(gpu).unwrap_or(0.0) as f64 / 100.0;
+    Some((now, peak, used))
+}
+
+pub(crate) fn gpu_rings(ui: &mut Ui, gpu: &GpuSample, index: usize, size: f32) {
+    let load = gpu_load(gpu);
+    let (used, total) = gpu_vram(gpu);
+    let temp = gpu_temp(gpu);
+    let nv = gpu.nvml.as_ref();
+    let tflops = gpu_tflops(gpu);
+    let ncols = if tflops.is_some() { 5 } else { 4 };
+    let size = if ncols == 5 { size.min(((ui.available_width() - 40.0) / 5.0 - 8.0).max(44.0)) } else { size };
+    ui.columns(ncols, |cols| {
+        cols[0].vertical_centered(|ui| {
+            let f = load.map(|l| anim(ui, Id::new("ring_load").with(index), l / 100.0));
+            ring_gauge(
+                ui,
+                size,
+                f,
+                if nv.is_some() { NV_GREEN } else { CYAN },
+                &opt_pct(load),
+                "LOAD",
+                if gpu.asleep { "asleep" } else if nv.is_some() { "CUDA kernels active" } else { "busiest engine" },
+            );
+        });
+        let frac = match (used, total) {
+            (Some(u), t) if t > 0 => Some(u as f32 / t as f32),
+            _ => None,
+        };
+        let color = match frac {
+            Some(f) if f > 0.92 => RED,
+            Some(f) if f > 0.80 => AMBER,
+            _ => BLUE,
+        };
+        cols[1].vertical_centered(|ui| {
+            let f = frac.map(|f| anim(ui, Id::new("ring_vram").with(index), f));
+            ring_gauge(
+                ui,
+                size,
+                f,
+                color,
+                &frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash),
+                if gpu.dedicated_total >= 512 * 1024 * 1024 { "VRAM" } else { "SHARED MEM" },
+                &match (used, total) {
+                    (Some(u), t) if t > 0 => format!("{:.2} / {:.1} GiB", u as f64 / GIB, t as f64 / GIB),
+                    (Some(u), _) => format!("{:.2} GiB", u as f64 / GIB),
+                    _ => "n/a".to_owned(),
+                },
+            );
+        });
+        let limit = nv.and_then(|n| n.temp_slowdown).filter(|t| *t > 0).unwrap_or(95) as f32;
+        cols[2].vertical_centered(|ui| {
+            let f = temp.map(|t| anim(ui, Id::new("ring_temp").with(index), t / limit));
+            ring_gauge(
+                ui,
+                size,
+                f,
+                temp.map(|t| temp_color(t, limit)).unwrap_or(MUTED()),
+                &temp.map(|t| format!("{t:.0}°C")).unwrap_or_else(dash),
+                "TEMP",
+                &if gpu.asleep { "asleep".to_owned() } else if nv.is_some() { format!("slowdown {limit:.0}°C") } else if temp.is_some() { "ACPI zone".to_owned() } else { "not reported".to_owned() },
+            );
+        });
+        let power = nv.and_then(|n| n.power_w);
+        let limit_w = nv.and_then(|n| n.power_limit_w);
+        cols[3].vertical_centered(|ui| {
+            let f = match (power, limit_w) {
+                (Some(p), Some(l)) if l > 0.0 => Some(anim(ui, Id::new("ring_power").with(index), p / l)),
+                _ => None,
+            };
+            ring_gauge(
+                ui,
+                size,
+                f,
+                ORANGE,
+                &power.map(|p| format!("{p:.1} W")).unwrap_or_else(dash),
+                "POWER",
+                &if gpu.asleep {
+                    "asleep".to_owned()
+                } else {
+                    limit_w.map(|l| format!("limit {l:.0} W")).unwrap_or_else(|| if nv.is_some() { "no limit reported".to_owned() } else { "not reported".to_owned() })
+                },
+            );
+        });
+        if let Some((_, peak, used_t)) = tflops {
+            cols[4].vertical_centered(|ui| {
+                let f = anim(ui, Id::new("ring_flops").with(index), if peak > 0.0 { (used_t / peak) as f32 } else { 0.0 });
+                ring_gauge(
+                    ui,
+                    size,
+                    Some(f),
+                    PINK,
+                    &format!("{used_t:.2} T"),
+                    "FP32 TFLOPS",
+                    &format!("of {peak:.2} T at boost"),
+                );
+            });
+        }
+    });
+}
+
+fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
+    let mut flow = flow_for(ui, cx);
+    let snap = cx.snap;
+    for (i, gpu) in snap.gpus.iter().enumerate() {
+        flow.card(|ui| {
+            section(
+                ui,
+                &gpu.name.to_uppercase(),
+                Some(&format!("{}{}", gpu.vendor, gpu.nvml.as_ref().map(|n| format!("  ·  driver {}  ·  CUDA {}", n.driver, n.cuda)).unwrap_or_default())),
+            );
+            gpu_rings(ui, gpu, i, 74.0);
+        });
+    }
+
+    if cx.settings.show_3d {
+        flow.card(|ui| {
+            section(ui, "COMPONENTS", None);
+            crate::components::component_cards(ui, cx, 104.0);
+        });
+    }
+    if cx.settings.show_flow {
+        flow.card(|ui| {
+            section(ui, "ENERGY · ACTIVITY FLOW", None);
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), fill_height(ui, 150.0, 320.0)), Sense::hover());
+            system_flow(ui, rect, snap);
+        });
+    }
+
+    // CPU + memory rings
+    flow.card(|ui| {
+        section(ui, "CPU · MEMORY", Some(&cx.info.cpu_name));
+        let cpu = &snap.cpu;
+        let mem = &snap.mem;
+        ui.columns(4, |cols| {
+            cols[0].vertical_centered(|ui| {
+                let f = cpu.load.map(|u| anim(ui, Id::new("ring_cpu"), u / 100.0));
+                ring_gauge(ui, 74.0, f, BLUE, &opt_pct(cpu.load), "CPU", &format!("{} logical cores", cpu.cores.len()));
+            });
+            cols[1].vertical_centered(|ui| {
+                let f = cpu.perf_pct.map(|p| anim(ui, Id::new("ring_freq"), (p / 100.0).min(1.0)));
+                ring_gauge(
+                    ui,
+                    74.0,
+                    f,
+                    CYAN,
+                    &cpu.freq_mhz.map(|m| format!("{:.2}", m / 1000.0)).unwrap_or_else(dash),
+                    "GHz",
+                    &cpu.base_mhz.map(|b| format!("base {:.2} GHz", b / 1000.0)).unwrap_or_default(),
+                );
+            });
+            cols[2].vertical_centered(|ui| {
+                let frac = (mem.total > 0).then(|| mem.used as f32 / mem.total as f32);
+                let f = frac.map(|f| anim(ui, Id::new("ring_mem"), f));
+                ring_gauge(
+                    ui,
+                    74.0,
+                    f,
+                    frac.map(|f| if f > 0.9 { RED } else { BLUE }).unwrap_or(BLUE),
+                    &frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash),
+                    "MEMORY",
+                    &format!("{:.1} / {:.1} GiB", mem.used as f64 / GIB, mem.total as f64 / GIB),
+                );
+            });
+            cols[3].vertical_centered(|ui| {
+                let frac = (mem.commit_limit > 0).then(|| mem.commit_total as f32 / mem.commit_limit as f32);
+                let f = frac.map(|f| anim(ui, Id::new("ring_commit"), f));
+                ring_gauge(
+                    ui,
+                    74.0,
+                    f,
+                    PURPLE,
+                    &frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash),
+                    "COMMIT",
+                    &format!("{:.1} / {:.1} GiB", mem.commit_total as f64 / GIB, mem.commit_limit as f64 / GIB),
+                );
+            });
+        });
+        if !cpu.cores.is_empty() {
+            ui.add_space(4.0);
+            core_grid(ui, &cpu.cores, 18.0, 54.0);
+        }
+        ui.add_space(4.0);
+        fill_history(
+            ui,
+            cx,
+            &[
+                ("CPU load", "cpu.util", BLUE, Some(100.0), "%", 0),
+                ("CPU clock", "cpu.freq", CYAN, None, " MHz", 0),
+                ("CPU temp", "cpu.temp", AMBER, Some(100.0), "°C", 0),
+                ("kernel time", "cpu.kernel", PURPLE, Some(100.0), "%", 0),
+                ("memory in use", "mem.pct", BLUE, Some(100.0), "%", 0),
+                ("commit", "mem.commit", PURPLE, None, " GiB", 1),
+                ("hard faults", "mem.hard_faults", RED, None, "/s", 0),
+                ("IRQ + DPC", "cpu.interrupt", PINK, None, "%", 1),
+            ],
+        );
+    });
+
+    // quick history (last 90 s)
+    flow.card(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        section(ui, "LAST 90 SECONDS", Some("1 s resolution · see History tab for 24 h"));
+        let mut rows: Vec<(&str, String, &str, f32, Color32)> = vec![
+            ("CPU", opt_pct(snap.cpu.load), "cpu.util", 100.0, BLUE),
+            ("MEMORY", format!("{:.1} GiB", snap.mem.used as f64 / GIB), "mem.used", (snap.mem.total as f64 / GIB) as f32, BLUE),
+            (
+                "DISK",
+                snap.disks.iter().find(|d| d.name == "_Total").and_then(|d| d.busy_pct).map(|b| format!("{:.0}%", b.min(100.0))).unwrap_or_else(dash),
+                "disk.busy",
+                100.0,
+                AMBER,
+            ),
+            ("NET RX", fmt_bits_rate(snap.nets.iter().filter_map(|n| n.rx_bps).sum()), "net.rx", f32::NAN, GREEN),
+            (
+                "POWER",
+                snap.power.battery.as_ref().and_then(|b| b.rate_mw).map(|r| format!("{:.1} W", r.abs() as f32 / 1000.0)).unwrap_or_else(dash),
+                "power.system",
+                f32::NAN,
+                ORANGE,
+            ),
+        ];
+        if let Some(gpu) = snap.gpus.first() {
+            rows.insert(0, ("GPU LOAD", opt_pct(gpu_load(gpu)), "gpu0.load", 100.0, NV_GREEN));
+            let (used, total) = gpu_vram(gpu);
+            rows.insert(
+                1,
+                (
+                    "GPU MEM",
+                    used.map(|u| format!("{:.2} GiB", u as f64 / GIB)).unwrap_or_else(dash),
+                    "gpu0.vram",
+                    (total as f64 / GIB) as f32,
+                    BLUE,
+                ),
+            );
+            if let Some(n) = &gpu.nvml {
+                rows.insert(2, ("GPU TEMP", n.temp.map(|t| format!("{t} °C")).unwrap_or_else(dash), "gpu0.temp", 100.0, AMBER));
+                rows.insert(3, ("GPU POWER", n.power_w.map(|p| format!("{p:.1} W")).unwrap_or_else(dash), "gpu0.power", n.power_limit_w.unwrap_or(f32::NAN), ORANGE));
+                rows.insert(4, ("GPU CLOCK", n.clk_graphics.map(|c| format!("{c} MHz")).unwrap_or_else(dash), "gpu0.clock", n.max_clk_graphics.unwrap_or(2000) as f32, CYAN));
+            }
+        }
+        let shared = cx.shared.lock().unwrap();
+        for (label, value, key, max, color) in rows {
+            let values = history::metric_index(key).map(|i| shared.history.recent(i, 90)).unwrap_or_default();
+            let max = if max.is_nan() { values.iter().copied().filter(|v| v.is_finite()).fold(0.0, f32::max) * 1.1 } else { max };
+            metric_row(ui, label, &value, &values, max, color);
+        }
+    });
+
+    // heavy loads
+    let top_n = cx.settings.top_n.max(1);
+    flow.card(|ui| {
+        section(ui, "HEAVY LOADS", Some(&format!("{} processes · top {top_n} by CPU / GPU / RAM", snap.processes.len())));
+        heavy_loads(ui, snap, top_n);
+    });
+
+    // drives
+    let drives: Vec<&DiskSample> = snap.disks.iter().filter(|d| d.name != "_Total" && d.health.is_some()).collect();
+    if !drives.is_empty() {
+        flow.card(|ui| {
+            section(ui, "DRIVE HEALTH", Some("from the drive's own SMART / health log"));
+            for d in drives {
+                drive_health_row(ui, d);
+            }
+        });
+    }
+}
+
+/// Top consumers by CPU, GPU and RAM side by side.
+pub(crate) fn heavy_loads(ui: &mut Ui, snap: &Snapshot, top_n: usize) {
+    ui.columns(3, |cols| {
+        cols[0].label(RichText::new("CPU").size(10.0).color(DIM()));
+        let mut by_cpu: Vec<&ProcSample> = snap.processes.iter().collect();
+        by_cpu.sort_by(|a, b| b.cpu_pct.partial_cmp(&a.cpu_pct).unwrap());
+        for p in by_cpu.iter().take(top_n) {
+            cols[0].horizontal(|ui| {
+                mini_bar(ui, p.cpu_pct / 100.0, BLUE, 26.0, 6.0);
+                ui.label(RichText::new(format!("{:.1}%", p.cpu_pct)).monospace().size(10.5).color(BLUE));
+                ui.add(egui::Label::new(RichText::new(&p.name).size(11.0)).truncate());
+            });
+        }
+        cols[1].label(RichText::new("GPU").size(10.0).color(DIM()));
+        let mut by_gpu: Vec<&ProcSample> = snap.processes.iter().filter(|p| p.gpu_pct > 0.0 || p.gpu_dedicated > 0).collect();
+        by_gpu.sort_by(|a, b| b.gpu_pct.partial_cmp(&a.gpu_pct).unwrap().then(b.gpu_dedicated.cmp(&a.gpu_dedicated)));
+        if by_gpu.is_empty() {
+            cols[1].label(RichText::new("no GPU activity").size(10.5).color(DIM()));
+        }
+        for p in by_gpu.iter().take(top_n) {
+            cols[1].horizontal(|ui| {
+                mini_bar(ui, p.gpu_pct / 100.0, accent(), 26.0, 6.0);
+                ui.label(RichText::new(format!("{:.0}%", p.gpu_pct)).monospace().size(10.5).color(accent()));
+                ui.add(egui::Label::new(RichText::new(format!("{} · {}", p.name, fmt_mib(p.gpu_dedicated + p.gpu_shared))).size(11.0)).truncate());
+            });
+        }
+        cols[2].label(RichText::new("RAM").size(10.0).color(DIM()));
+        let mut by_ram: Vec<&ProcSample> = snap.processes.iter().collect();
+        by_ram.sort_by(|a, b| b.ws_private.cmp(&a.ws_private));
+        let total = snap.mem.total.max(1) as f32;
+        for p in by_ram.iter().take(top_n) {
+            cols[2].horizontal(|ui| {
+                mini_bar(ui, p.ws_private as f32 / total, PURPLE, 26.0, 6.0);
+                ui.label(RichText::new(fmt_mib(p.ws_private)).monospace().size(10.5).color(PURPLE));
+                ui.add(egui::Label::new(RichText::new(&p.name).size(11.0)).truncate());
+            });
+        }
+    });
+}
+
+/// Which process metric a top-consumers card ranks by.
+#[derive(Clone, Copy)]
+pub(crate) enum TopBy {
+    Cpu,
+    Memory,
+    Io,
+}
+
+const TOP_CPU: [Column; 6] = [
+    words("Program", 0.0, 0, ""),
+    numbers("ID", 50.0, 4, "The number Windows gave the process."),
+    numbers("Threads", 58.0, 5, ""),
+    numbers("Memory", 74.0, 3, "Memory only this process uses."),
+    numbers("CPU", 58.0, 0, "Share of the whole processor, all cores together."),
+    words("", 96.0, 1, ""),
+];
+
+const TOP_MEMORY: [Column; 6] = [
+    words("Program", 0.0, 0, ""),
+    numbers("ID", 50.0, 4, "The number Windows gave the process."),
+    numbers("With shared", 82.0, 5, "Everything it has in memory, with the parts other programs use, too."),
+    numbers("Promised", 74.0, 3, "What Windows has promised it, in memory or in the page file."),
+    numbers("Memory", 74.0, 0, "Memory only this process uses."),
+    words("", 96.0, 1, ""),
+];
+
+const TOP_IO: [Column; 5] = [
+    words("Program", 0.0, 0, ""),
+    numbers("ID", 50.0, 4, "The number Windows gave the process."),
+    numbers("Read", 78.0, 0, "Files, network and devices together: Windows does not tell them apart."),
+    numbers("Write", 78.0, 0, "Files, network and devices together: Windows does not tell them apart."),
+    words("", 96.0, 1, ""),
+];
+
+/// Card listing the heaviest processes by one metric: the first ones where the page scrolls, all
+/// that count for something where the card has a height of its own, and in its sheet.
+pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
+    const FIRST: usize = 10;
+    const MOST: usize = 100;
+    let snap = cx.snap;
+    let (title, color, columns, least): (_, _, &[Column], f64) = match by {
+        TopBy::Cpu => ("TOP CPU CONSUMERS", BLUE, &TOP_CPU, 0.05),
+        TopBy::Memory => ("TOP MEMORY CONSUMERS", PURPLE, &TOP_MEMORY, 1024.0 * 1024.0),
+        TopBy::Io => ("TOP DISK I/O", AMBER, &TOP_IO, 1.0),
+    };
+    let amount = |p: &ProcSample| match by {
+        TopBy::Cpu => p.cpu_pct as f64,
+        TopBy::Memory => p.ws_private as f64,
+        TopBy::Io => p.io_read_bps + p.io_write_bps,
+    };
+    let mut top: Vec<&ProcSample> = snap.processes.iter().filter(|p| amount(p) >= least).collect();
+    top.sort_by(|a, b| amount(b).total_cmp(&amount(a)).then(b.ws_private.cmp(&a.ws_private)));
+    top.truncate(MOST);
+    let whole = match by {
+        TopBy::Cpu => 100.0,
+        TopBy::Memory => snap.mem.total.max(1) as f64,
+        TopBy::Io => top.first().map_or(1.0, |p| amount(p)),
+    };
+    flow.card(|ui| {
+        section(ui, title, Some(&format!("{} processes · live", snap.processes.len())));
+        if top.is_empty() {
+            ui.label(RichText::new("nothing to show right now").size(10.5).color(DIM()));
+            return;
+        }
+        let height = zoom::list_height(ui, Table::natural(FIRST, FIRST, false), f32::INFINITY);
+        // a page that scrolls has no list that scrolls in it
+        let total = if ui.available_height().is_finite() { top.len() } else { top.len().min(FIRST) };
+        Table::new(title, columns, height).show(ui, total, &mut |line, pen| {
+            let p = top[line];
+            pen.about(p.pid, false);
+            pen.process(p.pid, &p.name, "");
+            pen.number(&p.pid.to_string());
+            match by {
+                TopBy::Cpu => {
+                    pen.number(&p.threads.to_string());
+                    pen.number(&fmt_bytes(p.ws_private));
+                    pen.colored_number(&format!("{:.1}%", p.cpu_pct), color);
+                }
+                TopBy::Memory => {
+                    pen.number(&fmt_bytes(p.ws));
+                    pen.number(&fmt_bytes(p.private_bytes));
+                    pen.colored_number(&fmt_bytes(p.ws_private), color);
+                }
+                TopBy::Io => {
+                    pen.colored_number(&unless_zero(p.io_read_bps, || fmt_rate(p.io_read_bps)), color);
+                    pen.colored_number(&unless_zero(p.io_write_bps, || fmt_rate(p.io_write_bps)), color);
+                }
+            }
+            pen.bar(amount(p) / whole, color);
+        });
+    });
+}
+
+pub(crate) fn drive_health_row(ui: &mut Ui, d: &DiskSample) {
+    let Some(h) = &d.health else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        let health = h.nvme.as_ref().map(|n| (100 - n.percentage_used.min(100)) as f32 / 100.0);
+        let f = health.map(|v| anim(ui, Id::new("drive_health").with(&d.name), v));
+        ring_gauge(
+            ui,
+            56.0,
+            f,
+            health.map(|v| if v < 0.2 { RED } else if v < 0.5 { AMBER } else { TEAL }).unwrap_or(MUTED()),
+            &health.map(|v| format!("{:.0}%", v * 100.0)).unwrap_or_else(dash),
+            "HEALTH",
+            if h.nvme.is_some() { "100 − wear" } else { "no SMART" },
+        );
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new(format!("{}  ·  {}", if h.model.is_empty() { format!("disk {}", d.name) } else { h.model.clone() }, h.bus_type)).size(11.5));
+            let mut parts = Vec::new();
+            if let Some(t) = h.temperature_c {
+                parts.push(fmt_temp(t, 0));
+            }
+            if let Some(n) = &h.nvme {
+                parts.push(format!("{} h powered", group_thousands(n.power_on_hours)));
+                parts.push(format!("{} cycles", group_thousands(n.power_cycles)));
+                parts.push(format!("{} written", fmt_bytes(n.data_written_bytes.min(u64::MAX as u128) as u64)));
+                parts.push(format!("spare {}%", n.available_spare));
+                parts.push(format!("{} media errors", n.media_errors));
+                parts.push(format!("{} unsafe shutdowns", n.unsafe_shutdowns));
+                if n.critical_warning != 0 {
+                    parts.push(format!("CRITICAL WARNING 0x{:02X}", n.critical_warning));
+                }
+            }
+            ui.label(RichText::new(parts.join("  ·  ")).size(10.0).color(if h.nvme.as_ref().map(|n| n.critical_warning != 0 || n.media_errors > 0).unwrap_or(false) { RED } else { MUTED() }));
+            if let Some(busy) = d.busy_pct {
+                ui.label(RichText::new(format!("busy {:.0}%  ·  R {}  W {}", busy.min(100.0), d.read_bps.map(fmt_rate).unwrap_or_else(dash), d.write_bps.map(fmt_rate).unwrap_or_else(dash))).size(10.0).color(DIM()));
+            }
+        });
+    });
+}
+
+pub(crate) fn metric_row(ui: &mut Ui, label: &str, value: &str, values: &[f32], max: f32, color: Color32) {
+    metric_row_h(ui, 26.0, label, value, values, max, color);
+}
+
+pub(crate) fn metric_row_h(ui: &mut Ui, height: f32, label: &str, value: &str, values: &[f32], max: f32, color: Color32) {
+    ui.horizontal(|ui| {
+        let (label_rect, _) = ui.allocate_exact_size(vec2(72.0, height), Sense::hover());
+        ui.painter().text(label_rect.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(10.5), MUTED());
+        let (value_rect, _) = ui.allocate_exact_size(vec2(78.0, height), Sense::hover());
+        ui.painter().text(value_rect.right_center(), Align2::RIGHT_CENTER, value, FontId::monospace(11.5), color);
+        ui.add_space(4.0);
+        sparkline(ui, values, max, color, vec2(ui.available_width(), height), 90);
+    });
+}
+
+/// One bar per core, none narrower than `least`: in as few rows as possible, all of the same length.
+/// They share the height that is left in the card, up to `tall` each; in a page that scrolls
+/// each gets `tall`. Nothing is drawn where not even short bars fit.
+pub(crate) fn core_grid(ui: &mut Ui, cores: &[f32], least: f32, tall: f32) {
+    const GAP: f32 = 3.0;
+    if cores.is_empty() {
+        return;
+    }
+    let width = ui.available_width() + GAP;
+    let most = ((width / (least + GAP)).floor() as usize).max(1);
+    let rows = cores.len().div_ceil(most);
+    let per_row = cores.len().div_ceil(rows).max(1);
+    let bar_w = (width / per_row as f32 - GAP).clamp(4.0, 60.0);
+    let room = ui.available_height();
+    let bar_h = if room < 1.0e5 {
+        let gap = ui.spacing().item_spacing.y;
+        ((room + gap) / rows as f32 - gap).min(tall)
+    } else {
+        tall
+    };
+    if bar_h < 24.0 {
+        return;
+    }
+    for (row_i, row) in cores.chunks(per_row).enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for (i, v) in row.iter().enumerate() {
+                let idx = row_i * per_row + i;
+                let f = anim(ui, Id::new("core").with(idx), v / 100.0);
+                let name = if bar_h >= 46.0 { idx.to_string() } else { String::new() };
+                vbar(ui, f, lerp_color(BLUE, CYAN, (idx as f32 / cores.len().max(1) as f32) * 0.6), &name, vec2(bar_w, bar_h));
+            }
+        });
+    }
+}
+
+// ---- GPU tab ---------------------------------------------------------------
+
+fn gpu_tab(ui: &mut Ui, cx: &TabCtx) {
+    let mut flow = flow_for(ui, cx);
+    let snap = cx.snap;
+    if snap.gpus.is_empty() {
+        flow.card(|ui| {
+            ui.label(RichText::new("No GPU adapter reported by DXGI or the GPU performance counters.").color(MUTED()));
+        });
+        return;
+    }
+    for (i, gpu) in snap.gpus.iter().enumerate() {
+        flow.card(|ui| gpu_card(ui, cx, gpu, i));
+    }
+}
+
+/// Everything about one graphics card: two columns where there is room for them.
+fn gpu_card(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(&gpu.name).size(14.0).strong());
+        tag(ui, &gpu.vendor, if gpu.nvml.is_some() { NV_GREEN } else { CYAN });
+        if let Some(n) = &gpu.nvml {
+            tag(ui, &format!("NVML · driver {}", n.driver), MUTED());
+            tag(ui, &format!("CUDA {}", n.cuda), MUTED());
+            if let Some(p) = &n.pstate {
+                tag(ui, p, MUTED());
+            }
+        }
+    });
+    ui.label(
+        RichText::new(format!(
+            "LUID {}  ·  vendor 0x{:04X} device 0x{:04X}  ·  dedicated {}  ·  shared {}",
+            gpu.luid,
+            gpu.vendor_id,
+            gpu.device_id,
+            fmt_gib(gpu.dedicated_total),
+            fmt_gib(gpu.shared_total)
+        ))
+        .size(10.0)
+        .color(DIM()),
+    );
+    if gpu.asleep {
+        ui.label(
+            RichText::new("Windows has switched this card off to save power. Pulse leaves it asleep; its readings come back as soon as a program uses it.")
+                .size(11.0)
+                .color(BLUE),
+        );
+    }
+    ui.add_space(4.0);
+    gpu_rings(ui, gpu, 100 + i, 74.0);
+    ui.add_space(4.0);
+    if ui.available_width() < 640.0 {
+        gpu_engines(ui, gpu);
+        gpu_memory(ui, gpu, i);
+        gpu_clocks(ui, gpu);
+        gpu_details(ui, gpu, i);
+        gpu_processes(ui, gpu, i);
+        return;
+    }
+    ui.scope(|ui| {
+        let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 24.0);
+        ui.columns(2, |halves| {
+            for half in halves.iter_mut() {
+                half.spacing_mut().item_spacing.x = gap;
+            }
+            gpu_engines(&mut halves[0], gpu);
+            gpu_clocks(&mut halves[0], gpu);
+            gpu_memory(&mut halves[0], gpu, i);
+            gpu_graphs(&mut halves[0], cx, gpu, i);
+            gpu_details(&mut halves[1], gpu, i);
+            gpu_processes(&mut halves[1], gpu, i);
+        });
+    });
+}
+
+fn gpu_engines(ui: &mut Ui, gpu: &GpuSample) {
+    section(ui, "ENGINES", Some("Windows' own counters"));
+    if gpu.engines.is_empty() {
+        ui.label(RichText::new("no engine activity reported").size(11.0).color(DIM()));
+    }
+    for (name, pct) in &gpu.engines {
+        let color = match name.to_ascii_lowercase().as_str() {
+            "3d" => BLUE,
+            "cuda" | "compute" | "compute_0" | "compute_1" => NV_GREEN,
+            "copy" => CYAN,
+            "videodecode" => PINK,
+            "videoencode" => ORANGE,
+            "videoprocessing" => PURPLE,
+            _ => MUTED(),
+        };
+        hbar(ui, name, &format!("{pct:.1}%"), Some(pct / 100.0), color);
+    }
+    if let Some(n) = &gpu.nvml {
+        // always there, so that nothing below moves when the load comes and goes
+        let seen = gpu.engines.iter().map(|(_, v)| *v).fold(0.0, f32::max);
+        let hidden = n.gpu_util.is_some_and(|u| u as f32 > seen + 20.0);
+        let text = if hidden { "Working now, but not counted here: trust the LOAD ring" } else { "CUDA work is not counted here: trust the LOAD ring" };
+        ui.add(egui::Label::new(RichText::new(text).size(10.5).color(if hidden { AMBER } else { DIM() })).truncate()).on_hover_text(format!(
+            "The driver reports {} % work on the compute cores, Windows' counters see at most {seen:.0} %. With this driver, training and other CUDA programs do not reach the counters that Task Manager shows.",
+            n.gpu_util.unwrap_or(0)
+        ));
+    }
+    ui.add_space(4.0);
+}
+
+fn gpu_memory(ui: &mut Ui, gpu: &GpuSample, i: usize) {
+    section(ui, "MEMORY", None);
+    let bytes = |v: Option<u64>| v.map(fmt_bytes).unwrap_or_else(dash);
+    let mut items = vec![
+        ("Dedicated used".to_owned(), bytes(gpu.dedicated_used)),
+        ("Shared used".to_owned(), bytes(gpu.shared_used)),
+        ("Total committed".to_owned(), bytes(gpu.committed)),
+        ("Per program, dedicated".to_owned(), bytes(gpu.local_budget)),
+        ("Per program, shared".to_owned(), bytes(gpu.nonlocal_budget)),
+        ("Dedicated total".to_owned(), fmt_bytes(gpu.dedicated_total)),
+    ];
+    if let Some(n) = &gpu.nvml {
+        items.push(("VRAM used (driver)".to_owned(), bytes(n.mem_used)));
+        items.push(("VRAM total (driver)".to_owned(), fmt_bytes(n.mem_total)));
+        items.push(("Memory controller load".to_owned(), opt_pct(n.mem_util)));
+    }
+    stat_grid(ui, &format!("gpu_mem_{i}"), 3, &items);
+    ui.add_space(4.0);
+}
+
+fn gpu_clocks(ui: &mut Ui, gpu: &GpuSample) {
+    let Some(n) = &gpu.nvml else { return };
+    section(ui, "CLOCKS", Some("current / max"));
+    for (label, cur, max, color) in [
+        ("Graphics", n.clk_graphics, n.max_clk_graphics, CYAN),
+        ("SM", n.clk_sm, n.max_clk_sm, CYAN),
+        ("Memory", n.clk_mem, n.max_clk_mem, PURPLE),
+        ("Video", n.clk_video, n.max_clk_video, MUTED()),
+    ] {
+        let value = match (cur, max) {
+            (Some(c), Some(m)) => format!("{c} / {m} MHz"),
+            (Some(c), None) => format!("{c} MHz"),
+            _ => dash(),
+        };
+        let frac = match (cur, max) {
+            (Some(c), Some(m)) if m > 0 => Some(c as f32 / m as f32),
+            _ => None,
+        };
+        hbar(ui, label, &value, frac, color);
+    }
+    ui.add_space(4.0);
+}
+
+fn gpu_details(ui: &mut Ui, gpu: &GpuSample, i: usize) {
+    let Some(n) = &gpu.nvml else { return };
+    let whole = |v: Option<u32>| v.map(|v| v.to_string()).unwrap_or_else(dash);
+    section(ui, "WHAT THE DRIVER SAYS", Some("NVML"));
+    let peak = |clock: Option<u32>| match (n.cuda_cores, clock) {
+        (Some(cores), Some(clock)) => format!("{:.2}", cores as f64 * 2.0 * clock as f64 * 1e6 / 1e12),
+        _ => dash(),
+    };
+    let rows = [
+        ("Encoder (NVENC)", opt_pct(n.enc_util)),
+        ("Decoder (NVDEC)", opt_pct(n.dec_util)),
+        ("Fan", n.fan.map(|f| format!("{f}%")).unwrap_or_else(|| "passive / n/a".to_owned())),
+        ("PCIe link", format!("Gen{} x{} (max Gen{} x{})", whole(n.pcie_gen), whole(n.pcie_width), whole(n.pcie_max_gen), whole(n.pcie_max_width))),
+        ("PCIe to the GPU", n.pcie_rx_kbs.map(|k| fmt_rate(k as f64 * 1024.0)).unwrap_or_else(dash)),
+        ("PCIe from the GPU", n.pcie_tx_kbs.map(|k| fmt_rate(k as f64 * 1024.0)).unwrap_or_else(dash)),
+        ("Energy since driver start", n.energy_mj.map(|mj| format!("{:.2} Wh", mj as f64 / 3_600_000.0)).unwrap_or_else(dash)),
+        ("Slows down / shuts down at", format!("{} / {} °C", whole(n.temp_slowdown), whole(n.temp_shutdown))),
+        ("Architecture", format!("{} · CC {}", n.arch, n.compute_capability)),
+        ("CUDA cores", whole(n.cuda_cores)),
+        ("Memory bus", n.mem_bus_width.map(|w| format!("{w} bit")).unwrap_or_else(dash)),
+        ("VBIOS", n.vbios.clone()),
+        ("PCI bus", n.bus_id.clone()),
+        ("FP32 peak now / boost", format!("{} / {} TFLOPS", peak(n.clk_graphics), peak(n.max_clk_graphics))),
+    ];
+    let rows: Vec<(String, String)> = rows.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
+    kv_list(ui, &format!("gpu_nvml_{i}"), &rows);
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Throttle").size(10.5).color(MUTED()));
+        match &n.throttle {
+            Some(list) if list.is_empty() => tag(ui, "none, full boost", GREEN),
+            Some(list) => {
+                for (label, severity) in list {
+                    tag(ui, label, match severity { 0 => MUTED(), 1 => AMBER, _ => RED });
+                }
+            }
+            None => tag(ui, "not reported", DIM()),
+        }
+    });
+    ui.add_space(4.0);
+}
+
+fn gpu_graphs(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
+    let key = |name: &str| format!("gpu{i}.{name}");
+    let (load, vram, shared, temp, power, clock) = (key("load"), key("vram"), key("shared"), key("temp"), key("power"), key("clock"));
+    if gpu.nvml.is_some() {
+        fill_history(
+            ui,
+            cx,
+            &[
+                ("load", &load, NV_GREEN, Some(100.0), "%", 0),
+                ("VRAM", &vram, BLUE, Some((gpu.dedicated_total as f64 / GIB) as f32), " GiB", 2),
+                ("temp", &temp, AMBER, Some(100.0), "°C", 0),
+                ("power", &power, ORANGE, None, " W", 1),
+                ("clock", &clock, CYAN, None, " MHz", 0),
+            ],
+        );
+    } else {
+        fill_history(
+            ui,
+            cx,
+            &[
+                ("load", &load, CYAN, Some(100.0), "%", 0),
+                ("memory", &shared, BLUE, None, " GiB", 2),
+                ("temp", &temp, AMBER, Some(100.0), "°C", 0),
+            ],
+        );
+    }
+}
+
+const GPU_PROCESSES: [Column; 8] = [
+    words("Program", 0.0, 0, ""),
+    numbers("ID", 50.0, 5, "The number Windows gave the process."),
+    words("Engine", 92.0, 6, "The part of the graphics card it uses most."),
+    numbers("Load", 58.0, 0, "Load of that engine, as Windows counts it."),
+    numbers("Kernels", 58.0, 1, "How busy it keeps the compute cores, as the driver says."),
+    numbers("Dedicated", 74.0, 2, "Memory of the graphics card itself."),
+    numbers("Shared", 74.0, 3, "Normal memory the card uses."),
+    words("Kind", 72.0, 4, "What the driver says it does on the card."),
+];
+
+fn gpu_processes(ui: &mut Ui, gpu: &GpuSample, i: usize) {
+    section(ui, "PROCESSES ON THIS GPU", Some(&gpu.procs.len().to_string()));
+    if gpu.procs.is_empty() {
+        ui.label(RichText::new("none").size(11.0).color(DIM()));
+        return;
+    }
+    // what only the NVIDIA driver knows has no place in the table of another card
+    let driver = gpu.nvml.as_ref().filter(|n| !n.procs.is_empty());
+    let columns: Vec<Column> = GPU_PROCESSES.into_iter().filter(|c| driver.is_some() || !matches!(c.title, "Kernels" | "Kind")).collect();
+    let height = zoom::list_height(ui, Table::natural(gpu.procs.len(), 14, false), f32::INFINITY);
+    let salt = format!("gpu_procs_{i}");
+    let vram = gpu_vram(gpu).1.max(1 << 30) as f64;
+    let table = Table { least: 300.0, ..Table::new(&salt, &columns, height) };
+    table.show(ui, gpu.procs.len(), &mut |line, pen| {
+        let p = &gpu.procs[line];
+        pen.about(p.pid, false);
+        pen.quiet(p.pct < 0.05);
+        pen.process(p.pid, &p.name, "");
+        pen.number(&p.pid.to_string());
+        pen.text(&p.engine);
+        let load = if p.pct < 0.05 { 0.0 } else { p.pct };
+        pen.share(&unless_zero(load as f64, || format!("{load:.1}%")), load / 60.0, NV_GREEN);
+        let known = driver.and_then(|n| n.procs.iter().find(|of| of.pid == p.pid));
+        if driver.is_some() {
+            let kernels = known.and_then(|n| n.sm).unwrap_or(0);
+            pen.share(&unless_zero(kernels as f64, || format!("{kernels}%")), kernels as f32 / 60.0, NV_GREEN);
+        }
+        for bytes in [p.dedicated, p.shared] {
+            let text = unless_zero((bytes >> 20) as f64, || fmt_bytes(bytes));
+            pen.share(&text, if bytes < 1 << 20 { 0.0 } else { (bytes as f64 / vram) as f32 }, TEAL);
+        }
+        match known {
+            Some(n) if n.compute => pen.tag(if n.graphics { "CUDA + 3D" } else { "CUDA" }, NV_GREEN),
+            Some(n) if n.graphics => pen.tag("3D", BLUE),
+            _ => pen.skip(),
+        }
+    });
+}
+
+// ---- CPU tab ---------------------------------------------------------------
+
+fn cpu_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+    let mut flow = flow_for(ui, cx);
+    let cpu = &cx.snap.cpu;
+    let sys = &cx.snap.system;
+    flow.card(|ui| {
+        section(ui, &cx.info.cpu_name.to_uppercase(), Some(&format!("{} logical processors", cx.info.logical_cpus)));
+        ui.columns(4, |cols| {
+            cols[0].vertical_centered(|ui| {
+                let f = cpu.load.map(|u| anim(ui, Id::new("cpu_ring_util"), u / 100.0));
+                ring_gauge(ui, 74.0, f, BLUE, &opt_pct(cpu.load), "LOAD", "time the cores work");
+            });
+            cols[1].vertical_centered(|ui| {
+                let f = cpu.perf_pct.map(|p| anim(ui, Id::new("cpu_ring_perf"), (p / 100.0).min(1.0)));
+                ring_gauge(
+                    ui,
+                    74.0,
+                    f,
+                    CYAN,
+                    &cpu.freq_mhz.map(|m| format!("{:.2}", m / 1000.0)).unwrap_or_else(dash),
+                    "GHz",
+                    &format!("{} of base {}", opt_pct(cpu.perf_pct), cpu.base_mhz.map(|b| format!("{b:.0} MHz")).unwrap_or_default()),
+                );
+            });
+            cols[2].vertical_centered(|ui| {
+                let f = cpu.temp_c.map(|t| anim(ui, Id::new("cpu_ring_temp"), t / 100.0));
+                ring_gauge(
+                    ui,
+                    74.0,
+                    f,
+                    cpu.temp_c.map(|t| temp_color(t, 100.0)).unwrap_or(MUTED()),
+                    &cpu.temp_c.map(|t| format!("{t:.0}°C")).unwrap_or_else(dash),
+                    "TEMP",
+                    if cpu.temp_c.is_some() { "ACPI CPU zone" } else { "no CPU thermal zone" },
+                );
+            });
+            cols[3].vertical_centered(|ui| {
+                let f = cpu.privileged.map(|p| anim(ui, Id::new("cpu_ring_kernel"), p / 100.0));
+                ring_gauge(ui, 74.0, f, PURPLE, &opt_pct(cpu.privileged), "KERNEL", &format!("user {}", opt_pct(cpu.user)));
+            });
+        });
+        ui.add_space(4.0);
+        section(ui, "PER CORE (load %)", Some(&format!("{} cores", cpu.cores.len())));
+        core_grid(ui, &cpu.cores, 22.0, 54.0);
+        if !cpu.cores_perf.is_empty() {
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(format!(
+                    "per-core frequency: {}",
+                    cpu.cores_perf
+                        .iter()
+                        .map(|p| if p.is_nan() { "—".to_owned() } else { format!("{:.1}", p / 100.0 * cpu.base_mhz.unwrap_or(0.0) / 1000.0) })
+                        .collect::<Vec<_>>()
+                        .join("  ")
+                        + " GHz"
+                ))
+                .size(10.0)
+                .color(DIM()),
+            );
+        }
+        ui.add_space(4.0);
+        fill_history(
+            ui,
+            cx,
+            &[
+                ("load", "cpu.util", BLUE, Some(100.0), "%", 0),
+                ("clock", "cpu.freq", CYAN, None, " MHz", 0),
+                ("temp", "cpu.temp", AMBER, Some(100.0), "°C", 0),
+                ("kernel", "cpu.kernel", PURPLE, Some(100.0), "%", 0),
+                ("IRQ + DPC", "cpu.interrupt", RED, None, "%", 1),
+            ],
+        );
+    });
+    flow.card(|ui| {
+        section(ui, "TIME BREAKDOWN · RATES", None);
+        let items = vec![
+            ("User time".to_owned(), opt_pct(cpu.user)),
+            ("Privileged (kernel)".to_owned(), opt_pct(cpu.privileged)),
+            ("Interrupt time".to_owned(), opt_f(cpu.interrupt, 1, "%")),
+            ("DPC time".to_owned(), opt_f(cpu.dpc, 1, "%")),
+            ("Work vs base clock".to_owned(), opt_pct(cpu.utility)),
+            ("Idle C1 / C2 / C3".to_owned(), format!("{} / {} / {}", opt_pct(cpu.c1), opt_pct(cpu.c2), opt_pct(cpu.c3))),
+            ("Interrupts".to_owned(), cpu.interrupts_ps.map(|v| format!("{}/s", fmt_count(v as f64))).unwrap_or_else(dash)),
+            ("DPC rate".to_owned(), cpu.dpc_rate.map(|v| format!("{}/s", fmt_count(v as f64))).unwrap_or_else(dash)),
+            ("Context switches".to_owned(), sys.context_switches_ps.map(|v| format!("{}/s", fmt_count(v as f64))).unwrap_or_else(dash)),
+            ("System calls".to_owned(), sys.syscalls_ps.map(|v| format!("{}/s", fmt_count(v as f64))).unwrap_or_else(dash)),
+            ("Exceptions".to_owned(), sys.exceptions_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
+            ("Processor queue".to_owned(), cpu.queue_len.map(|v| format!("{v:.0}")).unwrap_or_else(dash)),
+            ("Processes".to_owned(), sys.processes.map(|v| format!("{v:.0}")).unwrap_or_else(dash)),
+            ("Threads".to_owned(), sys.threads.map(|v| format!("{v:.0}")).unwrap_or_else(dash)),
+            ("Handles".to_owned(), sys.handles.map(|v| group_thousands(v as u64)).unwrap_or_else(dash)),
+            ("Uptime".to_owned(), sys.uptime_s.map(fmt_duration).unwrap_or_else(dash)),
+        ];
+        stat_grid(ui, "cpu_stats", 4, &items);
+    });
+    flops_card(&mut flow, cx, state);
+    let sm = &cx.info.smbios;
+    flow.card(|ui| {
+        section(ui, "PROCESSOR (SMBIOS)", None);
+        let rows = vec![
+            ("Model".to_owned(), if sm.cpu_version.is_empty() { cx.info.cpu_name.clone() } else { sm.cpu_version.clone() }),
+            ("Socket".to_owned(), sm.cpu_socket.clone()),
+            ("Cores / threads".to_owned(), format!("{} / {}", sm.cpu_cores, sm.cpu_threads)),
+            ("Logical processors (OS)".to_owned(), cx.info.logical_cpus.to_string()),
+            ("Max speed (SMBIOS)".to_owned(), format!("{} MHz", sm.cpu_max_mhz)),
+            ("Current speed (SMBIOS)".to_owned(), format!("{} MHz", sm.cpu_current_mhz)),
+            ("Base frequency (OS)".to_owned(), cpu.base_mhz.map(|b| format!("{b:.0} MHz")).unwrap_or_else(dash)),
+        ];
+        kv_list(ui, "cpu_static", &rows);
+    });
+    thermal_card(&mut flow, cx);
+    top_processes_card(&mut flow, cx, TopBy::Cpu);
+}
+
+const ZONES: [Column; 5] = [
+    words("Zone", 74.0, 0, "The name the firmware gave it. The dot is its colour in the chart."),
+    words("Meaning", 0.0, 0, ""),
+    words("Temperature", 128.0, 0, ""),
+    numbers("Passive limit", 80.0, 2, "How much of its speed the device may keep while it cools down: 100% is no limit."),
+    numbers("Reasons", 62.0, 3, "Why the firmware slows the device down; 0x0 is no reason."),
+];
+const ZONE_COLORS: [Color32; 10] = [AMBER, BLUE, RED, NV_GREEN, PURPLE, CYAN, PINK, TEAL, ORANGE, GREEN];
+
+fn thermal_card(flow: &mut Flow, cx: &TabCtx) {
+    let zones = &cx.snap.thermal;
+    flow.card(|ui| {
+        section(ui, "ACPI THERMAL ZONES", Some(&format!("{} zones", zones.len())));
+        if let Some(turns) = cx.snap.fan_turns {
+            fans_row(ui, turns);
+        }
+        if zones.is_empty() {
+            ui.label(RichText::new("no thermal zones exposed by firmware").size(11.0).color(DIM()));
+            return;
+        }
+        let color = |zone: usize| ZONE_COLORS[zone % ZONE_COLORS.len()];
+        let table = Table { rest: 70.0, least: 300.0, ..Table::new("zones", &ZONES, Table::natural(zones.len(), 40, false)) };
+        table.show(ui, zones.len(), &mut |line, pen| {
+            let zone = &zones[line];
+            if let Some(cell) = pen.cell() {
+                let painter = pen.ui.painter();
+                painter.circle_filled(pos2(cell.left() + 9.0, cell.center().y), 3.0, color(line));
+                painter.text(pos2(cell.left() + 18.0, cell.center().y), Align2::LEFT_CENTER, &zone.name, FontId::monospace(11.0), TEXT());
+            }
+            pen.text(&zone.friendly);
+            if let Some(cell) = pen.cell() {
+                let painter = pen.ui.painter();
+                let at = pos2(cell.left() + 7.0, cell.center().y);
+                match zone.temp_c {
+                    Some(t) => {
+                        let heat = temp_color(t, 95.0);
+                        painter.text(at, Align2::LEFT_CENTER, fmt_temp(t, 1), FontId::monospace(11.0), heat);
+                        let track = Rect::from_min_max(pos2(cell.left() + 58.0, at.y - 3.0), pos2(cell.right() - 7.0, at.y + 3.0));
+                        painter.rect_filled(track, 3.0, TRACK());
+                        painter.rect_filled(track.with_max_x(track.left() + track.width() * (t / 100.0).clamp(0.02, 1.0)), 3.0, heat);
+                    }
+                    None => {
+                        painter.text(at, Align2::LEFT_CENTER, "no reading", FontId::proportional(11.0), DIM());
+                    }
+                }
+            }
+            pen.number(&zone.passive_limit.map(|p| format!("{p:.0}%")).unwrap_or_else(dash));
+            pen.number(&zone.throttle_reasons.map(|r| format!("0x{:X}", r as u32)).unwrap_or_else(dash));
+        });
+        zones_chart(ui, cx, &color);
+    });
+}
+
+/// How fast the fans of the laptop turn, each with a wheel that turns along.
+fn fans_row(ui: &mut Ui, turns: [u16; 2]) {
+    /// About as fast as the fans of a laptop get.
+    const FASTEST: f32 = 6_000.0;
+    let width = (ui.available_width() - 8.0) / 2.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        for (i, rpm) in turns.into_iter().enumerate() {
+            let (rect, response) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(rect, 6.0, faint(4));
+            let middle = pos2(rect.left() + 17.0, rect.center().y);
+            let color = if rpm == 0 { DIM() } else { TEAL };
+            // slower than the real one, whose blades nobody could see
+            let angle = if animations() { ui.input(|i| i.time) as f32 * rpm as f32 / 900.0 } else { 0.0 };
+            painter.circle_stroke(middle, 10.5, stroke(1.2, color.gamma_multiply(0.6)));
+            for blade in 0..3 {
+                let at = angle + blade as f32 * std::f32::consts::TAU / 3.0;
+                let point = |radius: f32, turn: f32| middle + radius * egui::Vec2::angled(at + turn);
+                painter.add(egui::Shape::convex_polygon(vec![middle, point(8.6, -0.32), point(8.6, 0.45)], color, egui::Stroke::NONE));
+            }
+            painter.circle_filled(middle, 2.4, CARD());
+            let name = painter.text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, format!("Fan {}", i + 1), FontId::proportional(11.0), MUTED()).right();
+            let words = if rpm == 0 { "stands still".to_owned() } else { format!("{} RPM", group_thousands(rpm as u64)) };
+            let value = painter.text(pos2(rect.right() - 9.0, rect.center().y), Align2::RIGHT_CENTER, words, FontId::monospace(11.5), TEXT()).left();
+            let track = Rect::from_min_max(pos2(name + 10.0, rect.center().y - 3.0), pos2(value - 10.0, rect.center().y + 3.0));
+            if track.width() > 20.0 {
+                painter.rect_filled(track, 3.0, TRACK());
+                painter.rect_filled(track.with_max_x(track.left() + track.width() * (rpm as f32 / FASTEST).clamp(0.0, 1.0)), 3.0, color);
+            }
+            response.on_hover_text("Turns per minute, read from the BIOS every few seconds. The BIOS decides how fast the fans turn; programs cannot.");
+        }
+    });
+    if turns != [0, 0] {
+        anim_tick(ui.ctx());
+    }
+    ui.add_space(3.0);
+}
+
+/// All zones over the last half hour, in the room the table leaves.
+fn zones_chart(ui: &mut Ui, cx: &TabCtx, color: &dyn Fn(usize) -> Color32) {
+    const MINUTES: f64 = 30.0;
+    flow_flex(ui, ui.min_rect().height());
+    let room = ui.available_height();
+    let height = if room.is_finite() && room < 1.0e5 { (room - 32.0).min(360.0) } else { 130.0 };
+    if height < 80.0 {
+        return;
+    }
+    let now = cx.snap.t_unix;
+    let lines: Vec<Vec<(f64, f64)>> = kept(ui, "zones", 5.0, || {
+        let Ok(shared) = cx.shared.lock() else { return Vec::new() };
+        let level = shared.history.level_for_range(MINUTES * 60.0);
+        let of = |zone| history::zone_metric(zone).map(|m| shared.history.series(m, level, now - MINUTES * 60.0, now)).unwrap_or_default();
+        let mut lines: Vec<Vec<(f64, f64)>> = (0..cx.snap.thermal.len()).map(|zone| chart::averages(&of(zone))).collect();
+        if fahrenheit() {
+            lines.iter_mut().flatten().for_each(|p| p.1 = p.1 * 1.8 + 32.0);
+        }
+        lines
+    });
+    ui.add_space(6.0);
+    ui.label(RichText::new("LAST 30 MINUTES").size(10.0).color(DIM()));
+    let lines: Vec<plot::Line> = cx
+        .snap
+        .thermal
+        .iter()
+        .zip(lines)
+        .enumerate()
+        .filter(|(_, (_, points))| points.iter().any(|p| p.1.is_finite()))
+        .map(|(i, (zone, points))| plot::Line::new(zone.name.as_str(), color(i), points, if fahrenheit() { "°F" } else { "°C" }).decimals(0))
+        .collect();
+    let time = plot::Across::Time { utc_offset: cx.utc_offset };
+    plot::Plot { across: time, height, x_range: Some((now - MINUTES * 60.0, now)), legend: false, ..Default::default() }.show(ui, Id::new("zones"), &lines);
+}
+
+// ---- memory tab ------------------------------------------------------------
+
+fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+    let mut flow = flow_for(ui, cx);
+    // memory findings from the diagnosis rules, with the rules themselves
+    let mine: Vec<crate::diagnostics::Finding> = state.findings.iter().filter(|f| f.area == "Memory").cloned().collect();
+    let thr = state.settings.thresholds.clone();
+    let hard_faults = cx.snap.mem.hard_faults_ps;
+    flow.card(|ui| {
+        section(ui, "MEMORY FAULTS · CHECKS", Some(&format!("{} rule{} firing · checked every 2 s", mine.len(), if mine.len() == 1 { "" } else { "s" })));
+        if mine.is_empty() {
+            ui.horizontal(|ui| {
+                tag(ui, "ALL CLEAR", GREEN);
+                ui.label(RichText::new("no memory pressure, paging, commit or leak issue right now").size(11.0).color(MUTED()));
+            });
+        }
+        for f in &mine {
+            ui.horizontal(|ui| {
+                tag(ui, f.severity.label(), crate::dashboard::severity_color(f.severity));
+                ui.add(egui::Label::new(RichText::new(&f.title).size(12.5).strong()).truncate());
+            });
+            ui.add(egui::Label::new(RichText::new(&f.detail).size(10.5).color(MUTED())).wrap());
+            ui.add_space(2.0);
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new("WHAT IS WATCHED").size(10.0).color(DIM()));
+        let fired = |needle: &str| mine.iter().any(|f| f.title.to_ascii_lowercase().contains(needle));
+        for (rule, needle) in [
+            ("Physical memory exhausted · almost nothing free".to_owned(), "exhausted"),
+            (format!("Memory pressure · more than {:.0} % in use", thr.mem_warn_pct), "pressure"),
+            (format!("Commit charge above {:.0} % of its limit", thr.commit_warn_pct), "commit"),
+            (format!("Heavy paging · hard page faults above {:.0}/s (now {})", thr.hard_faults_ps, hard_faults.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)), "paging"),
+            (format!("A process growing by more than {:.0} MB per 10 min (leak candidate)", thr.leak_mb_per_10min), "growing"),
+            ("A process holding an unusual number of handles".to_owned(), "handles"),
+        ] {
+            ui.horizontal(|ui| {
+                let on = fired(needle);
+                tag(ui, if on { "FIRING" } else { "ok" }, if on { AMBER } else { DIM() });
+                ui.add(egui::Label::new(RichText::new(rule).size(10.5).color(if on { TEXT() } else { MUTED() })).truncate());
+            });
+        }
+    });
+    let mem = &cx.snap.mem;
+    flow.card(|ui| {
+        section(ui, "PHYSICAL MEMORY", Some(&format!("{} installed", fmt_gib(mem.total))));
+        ui.columns(4, |cols| {
+            let used_frac = (mem.total > 0).then(|| mem.used as f32 / mem.total as f32);
+            cols[0].vertical_centered(|ui| {
+                let f = used_frac.map(|f| anim(ui, Id::new("mem_ring_used"), f));
+                ring_gauge(ui, 74.0, f, BLUE, &used_frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash), "IN USE", &fmt_gib(mem.used));
+            });
+            cols[1].vertical_centered(|ui| {
+                let f = used_frac.map(|f| anim(ui, Id::new("mem_ring_avail"), 1.0 - f));
+                ring_gauge(ui, 74.0, f, GREEN, &fmt_gib(mem.available), "AVAILABLE", "incl. standby cache");
+            });
+            let commit_frac = (mem.commit_limit > 0).then(|| mem.commit_total as f32 / mem.commit_limit as f32);
+            cols[2].vertical_centered(|ui| {
+                let f = commit_frac.map(|f| anim(ui, Id::new("mem_ring_commit"), f));
+                ring_gauge(
+                    ui,
+                    74.0,
+                    f,
+                    PURPLE,
+                    &commit_frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash),
+                    "COMMIT",
+                    &format!("{} / {}", fmt_gib(mem.commit_total), fmt_gib(mem.commit_limit)),
+                );
+            });
+            cols[3].vertical_centered(|ui| {
+                let f = mem.pagefile_pct.map(|p| anim(ui, Id::new("mem_ring_pf"), p / 100.0));
+                ring_gauge(ui, 74.0, f, AMBER, &opt_pct(mem.pagefile_pct), "PAGEFILE", &format!("{} total", fmt_gib(mem.pagefile_total.saturating_sub(mem.total))));
+            });
+        });
+        // composition bar
+        ui.add_space(6.0);
+        let standby = mem.standby_core.unwrap_or(0.0) + mem.standby_normal.unwrap_or(0.0) + mem.standby_reserve.unwrap_or(0.0);
+        let modified = mem.modified.unwrap_or(0.0);
+        let free = mem.free_zero.unwrap_or(0.0);
+        let total = mem.total as f64;
+        if total > 0.0 {
+            let in_use = (total - standby - modified - free).max(0.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(rect, 4.0, TRACK());
+            let mut x = rect.left();
+            for (bytes, color) in [(in_use, BLUE), (modified, ORANGE), (standby, TEAL), (free, DIM())] {
+                let w = (bytes / total) as f32 * rect.width();
+                if w > 0.5 {
+                    painter.rect_filled(Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height())), 2.0, color);
+                }
+                x += w;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (label, bytes, color) in [("in use", in_use, BLUE), ("modified", modified, ORANGE), ("standby", standby, TEAL), ("free", free, DIM())] {
+                    tag(ui, &format!("{label} {}", fmt_gib(bytes as u64)), color);
+                }
+            });
+        }
+        ui.add_space(4.0);
+        fill_history(
+            ui,
+            cx,
+            &[
+                ("in use", "mem.pct", BLUE, Some(100.0), "%", 0),
+                ("commit", "mem.commit", PURPLE, None, " GiB", 1),
+                ("hard faults", "mem.hard_faults", RED, None, "/s", 0),
+                ("standby cache", "mem.cache", TEAL, None, " GiB", 1),
+                ("page faults", "mem.page_faults", AMBER, None, "/s", 0),
+                ("commit %", "mem.commit_pct", PURPLE, Some(100.0), "%", 0),
+            ],
+        );
+    });
+    flow.card(|ui| {
+        section(ui, "DETAILS", None);
+        let opt_b = |v: Option<f64>| v.map(|b| fmt_bytes(b as u64)).unwrap_or_else(dash);
+        let items = vec![
+            ("Commit peak".to_owned(), fmt_gib(mem.commit_peak)),
+            ("Commit available".to_owned(), fmt_gib(mem.pagefile_available)),
+            ("System cache".to_owned(), fmt_bytes(mem.system_cache)),
+            ("Cache bytes (file)".to_owned(), opt_b(mem.cache_bytes)),
+            ("Kernel paged pool".to_owned(), fmt_bytes(mem.kernel_paged)),
+            ("Kernel nonpaged pool".to_owned(), fmt_bytes(mem.kernel_nonpaged)),
+            ("Kernel total".to_owned(), fmt_bytes(mem.kernel_total)),
+            ("System code".to_owned(), opt_b(mem.sys_code)),
+            ("System drivers".to_owned(), opt_b(mem.sys_driver)),
+            ("Standby core / normal / reserve".to_owned(), format!("{} / {} / {}", opt_b(mem.standby_core), opt_b(mem.standby_normal), opt_b(mem.standby_reserve))),
+            ("Modified pages".to_owned(), opt_b(mem.modified)),
+            ("Free & zero pages".to_owned(), opt_b(mem.free_zero)),
+            ("Page faults".to_owned(), mem.page_faults_ps.map(|v| format!("{}/s", fmt_count(v as f64))).unwrap_or_else(dash)),
+            ("Hard faults (pages in)".to_owned(), mem.hard_faults_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
+            ("Pages".to_owned(), mem.pages_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
+            ("Page reads / writes".to_owned(), format!("{} / {}", mem.page_reads_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash), mem.page_writes_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash))),
+            ("Page size".to_owned(), format!("{} B", mem.page_size)),
+            ("Handles / processes / threads".to_owned(), format!("{} / {} / {}", group_thousands(mem.handles as u64), mem.processes, mem.threads)),
+        ];
+        stat_grid(ui, "mem_details", 3, &items);
+    });
+    let modules = &cx.info.smbios.memory;
+    flow.card(|ui| {
+        section(ui, "MEMORY MODULES (SMBIOS)", Some(&format!("{} populated", modules.len())));
+        if modules.is_empty() {
+            ui.label(RichText::new("no module information from firmware").size(11.0).color(DIM()));
+            return;
+        }
+        let width = ui.available_width();
+        let (with_part, with_maker, with_conf) = (width >= 760.0, width >= 600.0, width >= 480.0);
+        let columns = 4 + with_part as usize + with_maker as usize + with_conf as usize;
+        egui::Grid::new("mem_modules").num_columns(columns).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
+            for (h, on) in [("Slot", true), ("Size", true), ("Type", true), ("Speed", true), ("Configured", with_conf), ("Manufacturer", with_maker), ("Part number", with_part)] {
+                if on {
+                    th(ui, h);
+                }
+            }
+            ui.end_row();
+            for m in modules {
+                let slot = if width >= 600.0 { format!("{} {}", m.locator, m.bank) } else { m.locator.clone() };
+                mono(ui, &slot);
+                mono(ui, &fmt_gib(m.size_bytes));
+                mono(ui, &format!("{} {}", m.type_name, m.form_factor));
+                mono(ui, &format!("{} MT/s", m.speed_mts));
+                if with_conf {
+                    mono(ui, &format!("{} MT/s{}", m.configured_mts, if m.configured_mv > 0 { format!(" · {:.2} V", m.configured_mv as f32 / 1000.0) } else { String::new() }));
+                }
+                if with_maker {
+                    ui.label(RichText::new(&m.manufacturer).size(11.0));
+                }
+                if with_part {
+                    ui.label(RichText::new(&m.part_number).size(11.0).color(MUTED()));
+                }
+                ui.end_row();
+            }
+        });
+        if !(with_part && with_maker) {
+            for m in modules {
+                ui.label(RichText::new(format!("{}: {} {}", m.locator, m.manufacturer, m.part_number)).size(10.0).color(DIM()));
+            }
+        }
+    });
+    top_processes_card(&mut flow, cx, TopBy::Memory);
+    crate::tabs_bench::memory_spec_card(&mut flow, cx);
+}
+
+// ---- storage tab -----------------------------------------------------------
+
+fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
+    let mut flow = flow_for(ui, cx);
+    let snap = cx.snap;
+    for d in &snap.disks {
+        let is_total = d.name == "_Total";
+        flow.card(|ui| {
+            section(
+                ui,
+                &if is_total { "ALL PHYSICAL DISKS".to_owned() } else { format!("PHYSICAL DISK {}", d.name) },
+                Some(if is_total { "PhysicalDisk(_Total)" } else { "PhysicalDisk" }),
+            );
+            ui.horizontal(|ui| {
+                let busy = d.busy_pct.map(|b| b.min(100.0));
+                let f = busy.map(|b| anim(ui, Id::new("disk_ring").with(&d.name), b / 100.0));
+                ring_gauge(ui, 64.0, f, AMBER, &opt_pct(busy), "BUSY", &d.idle_pct.map(|i| format!("idle {i:.0}%")).unwrap_or_default());
+                ui.add_space(8.0);
+                let items = vec![
+                    ("Read".to_owned(), d.read_bps.map(fmt_rate).unwrap_or_else(dash)),
+                    ("Write".to_owned(), d.write_bps.map(fmt_rate).unwrap_or_else(dash)),
+                    ("Read IOPS".to_owned(), d.reads_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
+                    ("Write IOPS".to_owned(), d.writes_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
+                    ("Read latency".to_owned(), d.read_latency_ms.map(|v| format!("{v:.2} ms")).unwrap_or_else(dash)),
+                    ("Write latency".to_owned(), d.write_latency_ms.map(|v| format!("{v:.2} ms")).unwrap_or_else(dash)),
+                    ("Queue length".to_owned(), d.queue.map(|v| format!("{v:.1}")).unwrap_or_else(dash)),
+                    ("Avg request".to_owned(), match (d.read_bps, d.reads_ps) {
+                        (Some(b), Some(r)) if r > 0.5 => fmt_bytes((b / r as f64) as u64),
+                        _ => dash(),
+                    }),
+                ];
+                ui.vertical(|ui| stat_grid(ui, &format!("disk_{}", d.name), 4, &items));
+            });
+            if let Some(h) = &d.health {
+                ui.add_space(4.0);
+                section(ui, "DRIVE HEALTH", Some(&format!("{} · {} · fw {} · S/N {}", h.model, h.bus_type, h.firmware, h.serial)));
+                let mut items = vec![
+                    ("Temperature".to_owned(), h.temperature_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash)),
+                    ("Warning / critical".to_owned(), format!("{} / {}", h.warning_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash), h.critical_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash))),
+                ];
+                if let Some(n) = &h.nvme {
+                    items.extend([
+                        ("Critical warning".to_owned(), if n.critical_warning == 0 { "none".to_owned() } else { format!("0x{:02X}", n.critical_warning) }),
+                        ("Endurance used".to_owned(), format!("{}%", n.percentage_used)),
+                        ("Available spare".to_owned(), format!("{}% (threshold {}%)", n.available_spare, n.spare_threshold)),
+                        ("Power-on hours".to_owned(), format!("{} h", group_thousands(n.power_on_hours))),
+                        ("Power cycles".to_owned(), group_thousands(n.power_cycles)),
+                        ("Unsafe shutdowns".to_owned(), group_thousands(n.unsafe_shutdowns)),
+                        ("Media errors".to_owned(), group_thousands(n.media_errors)),
+                        ("Error log entries".to_owned(), group_thousands(n.error_log_entries)),
+                        ("Data written".to_owned(), fmt_bytes(n.data_written_bytes.min(u64::MAX as u128) as u64)),
+                        ("Data read".to_owned(), fmt_bytes(n.data_read_bytes.min(u64::MAX as u128) as u64)),
+                        ("Controller busy".to_owned(), format!("{} min", group_thousands(n.controller_busy_min))),
+                        ("Time over warning / critical temp".to_owned(), format!("{} / {} min", n.warning_temp_minutes, n.critical_temp_minutes)),
+                    ]);
+                } else {
+                    items.push(("NVMe SMART".to_owned(), "not available (SATA/USB drive or access denied)".to_owned()));
+                }
+                stat_grid(ui, &format!("smart_{}", d.name), 4, &items);
+            }
+        });
+    }
+    flow.card(|ui| {
+        section(ui, "VOLUMES", Some("free space"));
+        if snap.volumes.is_empty() {
+            ui.label(RichText::new("no logical disks").size(11.0).color(DIM()));
+        }
+        for v in &snap.volumes {
+            let free_frac = v.free_pct.map(|p| p / 100.0);
+            let used_frac = free_frac.map(|f| 1.0 - f);
+            let free_mb = v.free_mb.unwrap_or(0.0);
+            let total_mb = free_frac.filter(|f| *f > 0.0001).map(|f| free_mb / f as f64);
+            hbar(
+                ui,
+                &v.name,
+                &format!(
+                    "{} free of {}  ({:.0}% used)",
+                    fmt_bytes((free_mb * 1024.0 * 1024.0) as u64),
+                    total_mb.map(|t| fmt_bytes((t * 1024.0 * 1024.0) as u64)).unwrap_or_else(dash),
+                    used_frac.unwrap_or(0.0) * 100.0
+                ),
+                used_frac,
+                used_frac.map(|u| if u > 0.9 { RED } else if u > 0.8 { AMBER } else { TEAL }).unwrap_or(TEAL),
+            );
+        }
+        let sys = &snap.system;
+        ui.add_space(4.0);
+        let items = vec![
+            ("File read (system)".to_owned(), sys.file_read_bps.map(fmt_rate).unwrap_or_else(dash)),
+            ("File write (system)".to_owned(), sys.file_write_bps.map(fmt_rate).unwrap_or_else(dash)),
+        ];
+        stat_grid(ui, "storage_sys", 2, &items);
+        ui.add_space(4.0);
+        fill_history(
+            ui,
+            cx,
+            &[
+                ("busy", "disk.busy", AMBER, Some(100.0), "%", 0),
+                ("read", "disk.read", TEAL, None, " MB/s", 1),
+                ("write", "disk.write", ORANGE, None, " MB/s", 1),
+                ("latency", "disk.latency", RED, None, " ms", 1),
+            ],
+        );
+    });
+    top_processes_card(&mut flow, cx, TopBy::Io);
+}
+
+// ---- network tab -----------------------------------------------------------
+
+/// Colour for a round-trip time.
+pub(crate) fn ping_color(ms: f32) -> Color32 {
+    if ms < 40.0 {
+        GREEN
+    } else if ms < 100.0 {
+        AMBER
+    } else {
+        RED
+    }
+}
+
+/// Link quality block: ping · jitter · loss for every probe, with a sparkline of the recent replies.
+pub(crate) fn link_quality(ui: &mut Ui, cx: &TabCtx, compact: bool) {
+    let snap = cx.snap;
+    if !cx.settings.ping_enabled {
+        ui.label(RichText::new("The ping is switched off in the settings, section Readings.").size(10.5).color(DIM()));
+        return;
+    }
+    if snap.net_quality.is_empty() {
+        ui.label(RichText::new("probing…").size(10.5).color(DIM()));
+        return;
+    }
+    for q in &snap.net_quality {
+        if let Some(err) = &q.error {
+            ui.label(RichText::new(format!("{}: {err}", q.label)).size(10.5).color(RED));
+            continue;
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (r, _) = ui.allocate_exact_size(vec2(if compact { 58.0 } else { 74.0 }, 30.0), Sense::hover());
+            ui.painter().text(pos2(r.left(), r.top() + 8.0), Align2::LEFT_CENTER, q.label.to_uppercase(), FontId::proportional(9.5), MUTED());
+            ui.painter().text(pos2(r.left(), r.top() + 21.0), Align2::LEFT_CENTER, &q.target, FontId::proportional(9.0), DIM());
+            let ping = q.last_ms;
+            let col = ping.map(ping_color).unwrap_or(RED);
+            let (r, _) = ui.allocate_exact_size(vec2(62.0, 30.0), Sense::hover());
+            ui.painter().text(pos2(r.left(), r.top() + 9.0), Align2::LEFT_CENTER, ping.map(|p| format!("{p:.0} ms")).unwrap_or_else(|| "lost".to_owned()), FontId::monospace(14.0), col);
+            ui.painter().text(pos2(r.left(), r.top() + 23.0), Align2::LEFT_CENTER, "ping", FontId::proportional(9.0), DIM());
+            let (r, _) = ui.allocate_exact_size(vec2(62.0, 30.0), Sense::hover());
+            ui.painter().text(pos2(r.left(), r.top() + 9.0), Align2::LEFT_CENTER, q.jitter_ms.map(|j| format!("{j:.1} ms")).unwrap_or_else(dash), FontId::monospace(14.0), q.jitter_ms.map(|j| if j > 30.0 { RED } else if j > 10.0 { AMBER } else { TEXT() }).unwrap_or(MUTED()));
+            ui.painter().text(pos2(r.left(), r.top() + 23.0), Align2::LEFT_CENTER, "jitter", FontId::proportional(9.0), DIM());
+            let (r, _) = ui.allocate_exact_size(vec2(58.0, 30.0), Sense::hover());
+            ui.painter().text(pos2(r.left(), r.top() + 9.0), Align2::LEFT_CENTER, format!("{:.0}%", q.loss_pct), FontId::monospace(14.0), if q.loss_pct >= 10.0 { RED } else if q.loss_pct >= 2.0 { AMBER } else { TEXT() });
+            ui.painter().text(pos2(r.left(), r.top() + 23.0), Align2::LEFT_CENTER, "loss", FontId::proportional(9.0), DIM());
+            // min / avg / max needs 120 pt plus a readable sparkline; otherwise it stays in the tooltip
+            if !compact && ui.available_width() >= 120.0 + 6.0 + 90.0 {
+                let (r, _) = ui.allocate_exact_size(vec2(120.0, 30.0), Sense::hover());
+                let clip = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+                clip.text(
+                    pos2(r.left(), r.top() + 9.0),
+                    Align2::LEFT_CENTER,
+                    format!("{} / {} / {}", q.min_ms.map(|v| format!("{v:.0}")).unwrap_or_else(dash), q.avg_ms.map(|v| format!("{v:.0}")).unwrap_or_else(dash), q.max_ms.map(|v| format!("{v:.0}")).unwrap_or_else(dash)),
+                    FontId::monospace(11.0),
+                    MUTED(),
+                );
+                clip.text(pos2(r.left(), r.top() + 23.0), Align2::LEFT_CENTER, format!("min / avg / max · {} probes", q.sent), FontId::proportional(9.0), DIM());
+            }
+            let w = (ui.available_width() - 4.0).max(40.0);
+            let max = q.recent.iter().copied().filter(|v| v.is_finite()).fold(0.0f32, f32::max).max(20.0) * 1.2;
+            sparkline(ui, &q.recent, max, col, vec2(w, 30.0), 30);
+        })
+        .response
+        .on_hover_text(format!(
+            "{} ({})\nmin / avg / max {} / {} / {} ms · {} probes\njitter {} · loss {:.0}%",
+            q.label,
+            q.target,
+            q.min_ms.map(|v| format!("{v:.0}")).unwrap_or_else(dash),
+            q.avg_ms.map(|v| format!("{v:.0}")).unwrap_or_else(dash),
+            q.max_ms.map(|v| format!("{v:.0}")).unwrap_or_else(dash),
+            q.sent,
+            q.jitter_ms.map(|j| format!("{j:.1} ms")).unwrap_or_else(dash),
+            q.loss_pct
+        ));
+    }
+}
+
+/// The programs that move the most per second. Returns the program that was clicked; in the
+/// `compact` form the lines cannot be clicked.
+pub(crate) fn top_net_apps(ui: &mut Ui, cx: &TabCtx, n: usize, compact: bool) -> Option<(u32, String)> {
+    let snap = cx.snap;
+    if !snap.net_apps_available {
+        let why = if snap.fps.needs_admin || !cx.elevated {
+            "How much each program moves is known when Pulse runs as administrator."
+        } else {
+            "How much each program moves is measured together with the FPS. Switch that on in the FPS tab."
+        };
+        ui.label(RichText::new(why).size(10.0).color(DIM()));
+        return None;
+    }
+    // Smoothed and held: one-second samples jump around and processes come and go, which
+    // made the lists re-sort every tick. Rates are averaged (~3 s), a row stays for 15 s
+    // after its traffic stops, order only changes when a lower row clearly overtakes.
+    let view_id = Id::new("net_apps_view");
+    let mut view: NetAppsView = ui.data(|d| d.get_temp(view_id)).unwrap_or_default();
+    if snap.t_unix != view.last_t {
+        view.last_t = snap.t_unix;
+        for app in &snap.net_apps {
+            match view.rows.iter_mut().find(|r| r.pid == app.pid) {
+                Some(r) => {
+                    r.name = app.name.clone();
+                    r.down = r.down * 0.6 + app.down_bps * 0.4;
+                    r.up = r.up * 0.6 + app.up_bps * 0.4;
+                    if app.down_bps >= 1.0 || app.up_bps >= 1.0 {
+                        r.last_active = snap.t_unix;
+                    }
+                }
+                None => view.rows.push(HeldNetApp { pid: app.pid, name: app.name.clone(), down: app.down_bps, up: app.up_bps, last_active: snap.t_unix }),
+            }
+        }
+        for r in view.rows.iter_mut() {
+            if !snap.net_apps.iter().any(|a| a.pid == r.pid) {
+                r.down *= 0.6;
+                r.up *= 0.6;
+            }
+        }
+        view.rows.retain(|r| snap.t_unix - r.last_active < 15.0);
+        // sticky order per direction: a row moves up only when it clearly exceeds the one above (25 %)
+        let rows = view.rows.clone();
+        let settle = |order: &mut Vec<u32>, rate: &dyn Fn(&HeldNetApp) -> f64| {
+            order.retain(|pid| rows.iter().any(|r| r.pid == *pid && rate(r) >= 1.0));
+            let mut newcomers: Vec<&HeldNetApp> = rows.iter().filter(|r| rate(r) >= 1.0 && !order.contains(&r.pid)).collect();
+            newcomers.sort_by(|a, b| rate(b).partial_cmp(&rate(a)).unwrap_or(std::cmp::Ordering::Equal));
+            order.extend(newcomers.iter().map(|r| r.pid));
+            let value = |pid: u32| rows.iter().find(|r| r.pid == pid).map(|r| rate(r)).unwrap_or(0.0);
+            for _ in 0..2 {
+                for i in 1..order.len() {
+                    if value(order[i]) > value(order[i - 1]) * 1.25 {
+                        order.swap(i - 1, i);
+                    }
+                }
+            }
+        };
+        settle(&mut view.order_down, &|r| r.down);
+        settle(&mut view.order_up, &|r| r.up);
+        ui.data_mut(|d| d.insert_temp(view_id, view.clone()));
+    }
+    let down: Vec<&HeldNetApp> = view.order_down.iter().filter_map(|pid| view.rows.iter().find(|r| r.pid == *pid)).collect();
+    let up: Vec<&HeldNetApp> = view.order_up.iter().filter_map(|pid| view.rows.iter().find(|r| r.pid == *pid)).collect();
+    if down.is_empty() && up.is_empty() {
+        ui.label(RichText::new("No program is moving data right now.").size(10.0).color(DIM()));
+        return None;
+    }
+    let max_down = down.iter().map(|a| a.down).fold(1.0f64, f64::max);
+    let max_up = up.iter().map(|a| a.up).fold(1.0f64, f64::max);
+    let mut chosen: Option<(u32, String)> = None;
+    let mut row = |ui: &mut Ui, app: &HeldNetApp, bps: f64, max: f64, color: Color32, salt: &str| {
+        // name | bar | rate, all of them inside the column whatever its width is
+        const RATE: f32 = 66.0;
+        let sense = if compact { Sense::hover() } else { Sense::click() };
+        let (r, answer) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), sense);
+        if !compact && (answer.hovered() || answer.has_focus()) {
+            ui.painter().rect_filled(r.expand2(vec2(4.0, 1.0)), 4.0, HOVER());
+        }
+        let bar = (r.width() * 0.27).clamp(24.0, 160.0);
+        let name = Rect::from_min_max(r.min, pos2((r.right() - RATE - bar - 8.0).max(r.left() + 20.0), r.bottom()));
+        let (shown, font) = fit_text(ui.painter(), &app.name, 10.5, 9.0, name.width(), TEXT());
+        ui.painter().text(name.left_center(), Align2::LEFT_CENTER, shown, font, TEXT());
+        let frac = anim(ui, Id::new("net_app_bar").with(salt).with(app.pid), (bps / max) as f32).clamp(0.0, 1.0);
+        let track = Rect::from_min_size(pos2(name.right() + 4.0, r.center().y - 3.0), vec2(bar, 6.0));
+        ui.painter().rect_filled(track, 3.0, TRACK());
+        ui.painter().rect_filled(Rect::from_min_size(track.min, vec2((bar * frac).max(3.0), 6.0)), 3.0, color);
+        ui.painter().text(r.right_center(), Align2::RIGHT_CENTER, fmt_net_rate(bps), FontId::monospace(10.5), color);
+        let answer = answer.on_hover_text(format!("{} (PID {})\ndown {} · up {} (3 s average)", app.name, app.pid, fmt_net_rate(app.down), fmt_net_rate(app.up)));
+        if !compact && answer.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            chosen = Some((app.pid, app.name.clone()));
+        }
+    };
+    ui.columns(2, |cols| {
+        cols[0].label(RichText::new("TOP DOWN").size(9.5).color(DIM()));
+        for app in down.iter().take(n) {
+            row(&mut cols[0], app, app.down, max_down, GREEN, "down");
+        }
+        if down.is_empty() {
+            cols[0].label(RichText::new("—").size(10.0).color(DIM()));
+        }
+        cols[1].label(RichText::new("TOP UP").size(9.5).color(DIM()));
+        for app in up.iter().take(n) {
+            row(&mut cols[1], app, app.up, max_up, BLUE, "up");
+        }
+        if up.is_empty() {
+            cols[1].label(RichText::new("—").size(10.0).color(DIM()));
+        }
+    });
+    chosen
+}
+
+/// Smoothed per-process rates kept between frames so the bandwidth lists do not flicker.
+#[derive(Clone, Default)]
+struct NetAppsView {
+    last_t: f64,
+    rows: Vec<HeldNetApp>,
+    order_down: Vec<u32>,
+    order_up: Vec<u32>,
+}
+
+#[derive(Clone)]
+struct HeldNetApp {
+    pid: u32,
+    name: String,
+    down: f64,
+    up: f64,
+    last_active: f64,
+}
+
+/// The network tab has no TabState; the request is parked in egui memory and picked up by the main window.
+pub(crate) fn state_open_network(ui: &Ui) {
+    ui.ctx().memory_mut(|m| m.data.insert_temp(Id::new("open_network_window"), true));
+}
+
+/// Opens the network window at the details of one program.
+pub(crate) fn open_network_at(ui: &Ui, pid: u32, name: String) {
+    state_open_network(ui);
+    ui.ctx().data_mut(|d| d.insert_temp(Id::new("open_network_program"), (pid, name)));
+}
+
+/// The program `open_network_at` asked for, once.
+pub(crate) fn take_network_program(ctx: &egui::Context) -> Option<(u32, String)> {
+    ctx.data_mut(|d| {
+        let id = Id::new("open_network_program");
+        let wanted = d.get_temp::<(u32, String)>(id);
+        if wanted.is_some() {
+            d.remove::<(u32, String)>(id);
+        }
+        wanted
+    })
+}
+
+pub(crate) fn take_open_network(ctx: &egui::Context) -> bool {
+    ctx.memory_mut(|m| {
+        let v = m.data.get_temp::<bool>(Id::new("open_network_window")).unwrap_or(false);
+        m.data.remove::<bool>(Id::new("open_network_window"));
+        v
+    })
+}
+
+fn network_tab(ui: &mut Ui, cx: &TabCtx) {
+    let mut flow = flow_for(ui, cx);
+    let snap = cx.snap;
+    let rx: f64 = snap.nets.iter().filter_map(|n| n.rx_bps).sum();
+    let tx: f64 = snap.nets.iter().filter_map(|n| n.tx_bps).sum();
+    flow.card(|ui| {
+        section(ui, "SPEED", Some("all interfaces · last 90 s"));
+        let recent = |key: &str| -> Vec<f32> {
+            history::metric_index(key).map(|i| cx.shared.lock().map(|s| s.history.recent(i, 90)).unwrap_or_default()).unwrap_or_default()
+        };
+        let rx_hist = recent("net.rx");
+        let tx_hist = recent("net.tx");
+        let max = rx_hist.iter().chain(tx_hist.iter()).copied().filter(|v| v.is_finite()).fold(0.0f32, f32::max).max(1.0) * 1.1;
+        metric_row(ui, "Download", &fmt_net_rate(rx), &rx_hist, max, GREEN);
+        metric_row(ui, "Upload", &fmt_net_rate(tx), &tx_hist, max, BLUE);
+        ui.label(RichText::new(format!("{} down · {} up as bytes", fmt_rate(rx), fmt_rate(tx))).size(10.0).color(DIM()));
+        ui.add_space(4.0);
+        fill_history(
+            ui,
+            cx,
+            &[
+                ("packets", "net.packets", CYAN, None, "/s", 0),
+                ("TCP connections", "net.tcp", PURPLE, None, "", 0),
+                ("GPU PCIe in", "gpu0.pcie_rx", NV_GREEN, None, " MB/s", 1),
+                ("CPU load", "cpu.util", BLUE, Some(100.0), "%", 0),
+            ],
+        );
+    });
+    flow.card(|ui| {
+        section(ui, "LINK QUALITY", Some("one ping per second · jitter = change between answers"));
+        link_quality(ui, cx, false);
+        crate::netwindow::answer_times(ui, cx);
+    });
+    flow.card(|ui| {
+        section(ui, "APPS USING BANDWIDTH", Some("measured by Windows · per program"));
+        if let Some((pid, name)) = top_net_apps(ui, cx, 5, false) {
+            open_network_at(ui, pid, name);
+        }
+        ui.add_space(6.0);
+        let tip = "Download and upload over time, who talks and how often, where the data goes, and every open connection";
+        if action_button(ui, Some(crate::icons::Icon::Globe), "Open the network window", accent(), true).on_hover_text(tip).clicked() {
+            state_open_network(ui);
+        }
+    });
+    flow.card(|ui| {
+        section(ui, "ADAPTERS", Some("addresses · gateway · DNS · DHCP · link"));
+        if let Some(w) = &snap.wifi {
+            ui.horizontal_wrapped(|ui| {
+                tag(ui, "WI-FI", CYAN);
+                ui.label(RichText::new(format!("{} · signal {}% · rx {:.0} / tx {:.0} Mb/s · {} · {}", w.ssid, w.signal_pct, w.rx_rate_mbps, w.tx_rate_mbps, w.phy, w.security)).size(10.5));
+            });
+        }
+        for a in snap.adapters.iter().filter(|a| crate::sources::net::worth_listing(a)) {
+            ui.horizontal_wrapped(|ui| {
+                tag(ui, if a.up { "UP" } else { "DOWN" }, if a.up { GREEN } else { DIM() });
+                ui.label(RichText::new(format!("{} ({})", a.name, a.kind)).size(11.0).color(if a.up { TEXT() } else { DIM() })).on_hover_text(&a.description);
+                ui.label(RichText::new(format!("{}  ·  {}  ·  gw {}  ·  dns {}  ·  {}", a.addresses.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" "), a.mac, a.gateways.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" "), a.dns_servers.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" "), if a.dhcp { "DHCP" } else { "static" })).size(10.0).color(MUTED()));
+            });
+        }
+    });
+    if snap.nets.is_empty() {
+        flow.card(|ui| {
+            ui.label(RichText::new("no network interfaces reported").color(MUTED()));
+        });
+    }
+    for n in &snap.nets {
+        flow.card(|ui| {
+            let bw = n.bandwidth_bps.unwrap_or(0.0);
+            section(ui, &n.name.to_uppercase(), Some(&if bw > 0.0 { format!("link {}", fmt_link(bw)) } else { "link down / unknown speed".to_owned() }));
+            let rx = n.rx_bps.unwrap_or(0.0);
+            let tx = n.tx_bps.unwrap_or(0.0);
+            hbar(ui, "Receive", &fmt_net_rate(rx), (bw > 0.0).then(|| (rx / bw) as f32), GREEN);
+            hbar(ui, "Send", &fmt_net_rate(tx), (bw > 0.0).then(|| (tx / bw) as f32), BLUE);
+            let items = vec![
+                ("Receive".to_owned(), fmt_rate(rx)),
+                ("Send".to_owned(), fmt_rate(tx)),
+                ("Packets in / out".to_owned(), format!("{} / {} /s", n.packets_rx_ps.map(|v| format!("{v:.0}")).unwrap_or_else(dash), n.packets_tx_ps.map(|v| format!("{v:.0}")).unwrap_or_else(dash))),
+                ("Receive errors".to_owned(), n.errors_rx.map(|v| format!("{v:.0}")).unwrap_or_else(dash)),
+                ("Receive discards".to_owned(), n.discards_rx.map(|v| format!("{v:.0}")).unwrap_or_else(dash)),
+                ("Output queue".to_owned(), n.out_queue.map(|v| format!("{v:.0}")).unwrap_or_else(dash)),
+            ];
+            stat_grid(ui, &format!("net_{}", n.name), 3, &items);
+        });
+    }
+    let sys = &snap.system;
+    flow.card(|ui| {
+        section(ui, "TCP", None);
+        let items = vec![
+            ("TCPv4 connections".to_owned(), sys.tcp4_connections.map(|v| format!("{v:.0}")).unwrap_or_else(dash)),
+            ("TCPv6 connections".to_owned(), sys.tcp6_connections.map(|v| format!("{v:.0}")).unwrap_or_else(dash)),
+            ("Segments".to_owned(), sys.tcp_segments_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
+            ("Retransmitted".to_owned(), sys.tcp_retransmits_ps.map(|v| format!("{v:.1}/s")).unwrap_or_else(dash)),
+        ];
+        stat_grid(ui, "tcp", 4, &items);
+    });
+}
+
+// ---- power tab -------------------------------------------------------------
+
+fn power_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+    let mut flow = flow_for(ui, cx);
+    let pw = &cx.snap.power;
+    let bs = &cx.info.battery;
+    flow.card(|ui| {
+        let state = match (&pw.battery, pw.ac_online) {
+            (Some(b), _) if b.charging => "Charging",
+            (Some(b), _) if b.discharging => "On battery",
+            (_, Some(true)) => "On AC power",
+            (_, Some(false)) => "On battery",
+            _ => "Power state unknown",
+        };
+        section(ui, "POWER", Some(state));
+        if pw.battery_present {
+            battery_bar(ui, pw, cx.snap.charge_limit(), vec2(ui.available_width(), 58.0));
+            ui.add_space(4.0);
+        }
+        ui.columns(4, |cols| {
+            let pct = pw.battery_pct.map(|p| p as f32);
+            cols[0].vertical_centered(|ui| {
+                let f = pct.map(|p| anim(ui, Id::new("pw_ring_pct"), p / 100.0));
+                ring_gauge(
+                    ui,
+                    74.0,
+                    f,
+                    pct.map(|p| if p < 20.0 { RED } else { GREEN }).unwrap_or(MUTED()),
+                    &pct.map(|p| format!("{p:.0}%")).unwrap_or_else(dash),
+                    "BATTERY",
+                    &pw.battery_life_s.map(|s| format!("{} left", fmt_duration(s as f64))).unwrap_or_else(|| if pw.battery_present { "no estimate".to_owned() } else { "no battery".to_owned() }),
+                );
+            });
+            let rate = pw.battery.as_ref().and_then(|b| b.rate_mw).map(|r| r as f32 / 1000.0);
+            let max_rate = bs.designed_mwh.map(|d| d as f32 / 1000.0 / 2.0).unwrap_or(60.0).max(10.0);
+            cols[1].vertical_centered(|ui| {
+                let f = rate.map(|r| anim(ui, Id::new("pw_ring_rate"), r.abs() / max_rate));
+                ring_gauge(
+                    ui,
+                    74.0,
+                    f,
+                    if rate.unwrap_or(0.0) > 0.0 { GREEN } else { ORANGE },
+                    &rate.map(|r| format!("{:.1} W", r.abs())).unwrap_or_else(dash),
+                    match rate {
+                        Some(r) if r > 0.05 => "CHARGE RATE",
+                        Some(r) if r < -0.05 => "SYSTEM DRAW",
+                        _ => "RATE",
+                    },
+                    "battery class driver",
+                );
+            });
+            let health = match (bs.full_charged_mwh, bs.designed_mwh) {
+                (Some(f), Some(d)) if d > 0 => Some(f as f32 / d as f32),
+                _ => None,
+            };
+            cols[2].vertical_centered(|ui| {
+                let f = health.map(|h| anim(ui, Id::new("pw_ring_health"), h));
+                ring_gauge(
+                    ui,
+                    74.0,
+                    f,
+                    health.map(|h| if h < 0.6 { RED } else if h < 0.8 { AMBER } else { TEAL }).unwrap_or(MUTED()),
+                    &health.map(|h| format!("{:.0}%", h * 100.0)).unwrap_or_else(dash),
+                    "HEALTH",
+                    &format!("full {} / design {}", bs.full_charged_mwh.map(|v| format!("{:.1} Wh", v as f32 / 1000.0)).unwrap_or_else(dash), bs.designed_mwh.map(|v| format!("{:.1} Wh", v as f32 / 1000.0)).unwrap_or_else(dash)),
+                );
+            });
+            cols[3].vertical_centered(|ui| {
+                let gpu = pw.gpu_power_w;
+                let f = gpu.map(|g| anim(ui, Id::new("pw_ring_gpu"), g / 100.0));
+                ring_gauge(ui, 74.0, f, NV_GREEN, &gpu.map(|g| format!("{g:.1} W")).unwrap_or_else(dash), "GPU POWER", "NVML, all NVIDIA GPUs");
+            });
+        });
+        let b = pw.battery.as_ref();
+        let items = vec![
+            ("Voltage".to_owned(), b.and_then(|b| b.voltage_mv).map(|v| format!("{:.3} V", v as f32 / 1000.0)).unwrap_or_else(dash)),
+            ("Remaining capacity".to_owned(), b.and_then(|b| b.capacity_mwh).map(|c| format!("{:.2} Wh", c as f32 / 1000.0)).unwrap_or_else(dash)),
+            ("Estimated time".to_owned(), b.and_then(|b| b.estimated_time_s).map(|s| fmt_duration(s as f64)).unwrap_or_else(dash)),
+            ("Battery temperature".to_owned(), b.and_then(|b| b.temperature_c).map(|t| format!("{t:.1} °C")).unwrap_or_else(|| cx.snap.thermal.iter().find(|z| z.name.contains("BAT")).and_then(|z| z.temp_c).map(|t| format!("{t:.1} °C (zone)")).unwrap_or_else(dash))),
+            ("Cycle count".to_owned(), bs.cycle_count.map(|c| c.to_string()).unwrap_or_else(dash)),
+            ("Chemistry".to_owned(), if bs.chemistry.is_empty() { dash() } else { bs.chemistry.clone() }),
+            ("Battery".to_owned(), format!("{} {}", bs.manufacturer, bs.name).trim().to_owned()),
+            ("Critical".to_owned(), if b.map(|b| b.critical).unwrap_or(false) { "YES".to_owned() } else { "no".to_owned() }),
+            ("Power plan".to_owned(), if pw.plan_name.is_empty() { dash() } else { pw.plan_name.clone() }),
+            ("Power mode".to_owned(), if pw.overlay_mode.is_empty() { dash() } else { pw.overlay_mode.clone() }),
+            ("Energy saver".to_owned(), if pw.energy_saver { "on".to_owned() } else { "off".to_owned() }),
+            ("Power meter (EMI)".to_owned(), pw.power_meter_w.map(|w| format!("{w:.2} W")).unwrap_or_else(|| "not reporting".to_owned())),
+        ];
+        stat_grid(ui, "power_stats", 4, &items);
+        ui.add_space(4.0);
+        fill_history(
+            ui,
+            cx,
+            &[
+                ("battery power", "power.system", ORANGE, None, " W", 1),
+                ("GPU power", "gpu0.power", NV_GREEN, None, " W", 1),
+                ("battery", "power.battery", GREEN, Some(100.0), "%", 0),
+                ("CPU clock", "cpu.freq", CYAN, None, " MHz", 0),
+            ],
+        );
+    });
+    if crate::charge_card::offered(cx, state) {
+        flow.card(|ui| crate::charge_card::card(ui, cx, state));
+    }
+    for gpu in &cx.snap.gpus {
+        if let Some(n) = &gpu.nvml {
+            flow.card(|ui| {
+                section(ui, &format!("{} POWER", gpu.name.to_uppercase()), None);
+                hbar(
+                    ui,
+                    "Draw vs limit",
+                    &format!("{} / {}", n.power_w.map(|p| format!("{p:.1} W")).unwrap_or_else(dash), n.power_limit_w.map(|l| format!("{l:.0} W")).unwrap_or_else(dash)),
+                    match (n.power_w, n.power_limit_w) {
+                        (Some(p), Some(l)) if l > 0.0 => Some(p / l),
+                        _ => None,
+                    },
+                    ORANGE,
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Throttle").size(10.5).color(MUTED()));
+                    match &n.throttle {
+                        Some(list) if list.is_empty() => tag(ui, "none — full boost", GREEN),
+                        Some(list) => {
+                            for (label, severity) in list {
+                                tag(ui, label, match severity { 0 => MUTED(), 1 => AMBER, _ => RED });
+                            }
+                        }
+                        None => tag(ui, "not reported", DIM()),
+                    }
+                    if let Some(e) = n.energy_mj {
+                        tag(ui, &format!("{:.2} Wh since driver load", e as f64 / 3_600_000.0), MUTED());
+                    }
+                });
+                // where the energy goes: the live flow diagram right under the GPU power, as tall as the card allows
+                ui.add_space(6.0);
+                section(ui, "ENERGY · ACTIVITY FLOW", None);
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), fill_height(ui, 170.0, 460.0)), Sense::hover());
+                system_flow(ui, rect, cx.snap);
+            });
+        }
+    }
+    if cx.snap.gpus.iter().all(|g| g.nvml.is_none()) {
+        flow.card(|ui| {
+            section(ui, "ENERGY · ACTIVITY FLOW", None);
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), fill_height(ui, 170.0, 460.0)), Sense::hover());
+            system_flow(ui, rect, cx.snap);
+        });
+    }
+    thermal_card(&mut flow, cx);
+}
+
+// ---- system tab ------------------------------------------------------------
+
+fn system_tab(ui: &mut Ui, cx: &TabCtx) {
+    use crate::when;
+    let booted = |t: f64| format!("{} {}, {}", when::weekday(t, cx.utc_offset), when::day(t, cx.utc_offset), when::time(t, cx.utc_offset));
+    let mut flow = flow_for(ui, cx);
+    let info = cx.info;
+    let sm = &info.smbios;
+    flow.card(|ui| {
+        section(ui, "OPERATING SYSTEM", None);
+        let rows = vec![
+            ("Edition".to_owned(), info.os_name.clone()),
+            ("Version / build".to_owned(), format!("{} · {}", info.os_version, info.os_build)),
+            ("Host".to_owned(), info.host.clone()),
+            ("User".to_owned(), info.user.clone()),
+            ("Uptime".to_owned(), cx.snap.system.uptime_s.map(fmt_duration).unwrap_or_else(dash)),
+            ("Booted".to_owned(), info.boot_unix.map(booted).unwrap_or_else(dash)),
+        ];
+        kv_list(ui, "sys_os", &rows);
+    });
+    flow.card(|ui| {
+        section(ui, "HARDWARE (SMBIOS)", None);
+        let rows = vec![
+            ("System".to_owned(), format!("{} {}", sm.machine(), sm.sys_version).trim().to_owned()),
+            ("Mainboard".to_owned(), format!("{} {}", sm.board_manufacturer, sm.board_product).trim().to_owned()),
+            ("BIOS".to_owned(), format!("{} {} ({})", sm.bios_vendor, sm.bios_version, sm.bios_date).trim().to_owned()),
+            ("Processor".to_owned(), if sm.cpu_version.is_empty() { info.cpu_name.clone() } else { sm.cpu_version.clone() }),
+            ("Cores / threads".to_owned(), format!("{} / {} (OS sees {} logical)", sm.cpu_cores, sm.cpu_threads, info.logical_cpus)),
+            (
+                "Memory".to_owned(),
+                format!(
+                    "{} in {} module(s){}",
+                    fmt_gib(sm.memory.iter().map(|m| m.size_bytes).sum()),
+                    sm.memory.len(),
+                    sm.memory.first().map(|m| format!(" · {} {} MT/s", m.type_name, m.speed_mts)).unwrap_or_default()
+                ),
+            ),
+        ];
+        kv_list(ui, "sys_hw", &rows);
+    });
+    flow.card(|ui| {
+        section(ui, "GRAPHICS ADAPTERS", None);
+        for gpu in &cx.snap.gpus {
+            let mut rows = vec![
+                ("Adapter".to_owned(), format!("{} ({})", gpu.name, gpu.vendor)),
+                ("IDs".to_owned(), format!("vendor 0x{:04X} · device 0x{:04X} · LUID {}", gpu.vendor_id, gpu.device_id, gpu.luid)),
+                ("Memory".to_owned(), format!("dedicated {} · shared {}", fmt_gib(gpu.dedicated_total), fmt_gib(gpu.shared_total))),
+            ];
+            if let Some(n) = &gpu.nvml {
+                rows.push(("Driver".to_owned(), format!("{} · CUDA {} · VBIOS {}", n.driver, n.cuda, n.vbios)));
+                rows.push(("Silicon".to_owned(), format!("{} · CC {} · {} CUDA cores · {} bit bus", n.arch, n.compute_capability, n.cuda_cores.map(|c| c.to_string()).unwrap_or_else(dash), n.mem_bus_width.map(|w| w.to_string()).unwrap_or_else(dash))));
+            }
+            kv_list(ui, &format!("sys_gpu_{}", gpu.luid), &rows);
+            ui.add_space(4.0);
+        }
+    });
+    let bs = &info.battery;
+    if bs.present {
+        flow.card(|ui| {
+            section(ui, "BATTERY", None);
+            let rows = vec![
+                ("Device".to_owned(), format!("{} {}", bs.manufacturer, bs.name).trim().to_owned()),
+                ("Chemistry".to_owned(), bs.chemistry.clone()),
+                ("Designed capacity".to_owned(), bs.designed_mwh.map(|v| format!("{:.2} Wh", v as f32 / 1000.0)).unwrap_or_else(dash)),
+                ("Full-charge capacity".to_owned(), bs.full_charged_mwh.map(|v| format!("{:.2} Wh", v as f32 / 1000.0)).unwrap_or_else(dash)),
+                ("Cycle count".to_owned(), bs.cycle_count.map(|c| c.to_string()).unwrap_or_else(dash)),
+                ("Units".to_owned(), if bs.relative_units { "relative".to_owned() } else { "mWh".to_owned() }),
+            ];
+            kv_list(ui, "sys_bat", &rows);
+        });
+    }
+    crate::tabs_bench::cpu_spec_card(&mut flow, cx);
+    crate::tabs_bench::cache_spec_card(&mut flow, cx);
+    crate::tabs_bench::memory_spec_card(&mut flow, cx);
+    crate::tabs_bench::gpu_spec_card(&mut flow, cx);
+    crate::tabs_bench::storage_spec_card(&mut flow, cx, &crate::benchmarks::storage::volumes_cached());
+    flow.card(|ui| {
+        section(ui, "DATA SOURCES", None);
+        kv_list(ui, "sys_sources", &info.sources);
+        ui.add_space(4.0);
+        let size = kept(ui, "history size", 20.0, || std::fs::metadata(&info.history_path).map(|m| m.len()).ok());
+        let rows = vec![
+            ("Sampling interval".to_owned(), format!("{} ms", cx.interval_ms)),
+            ("Last sample".to_owned(), format!("{:.0} ms", cx.snap.sample_ms)),
+            ("History file".to_owned(), info.history_path.clone()),
+            ("History size".to_owned(), size.map(fmt_bytes).unwrap_or_else(|| "not saved yet".to_owned())),
+            ("Raw counters".to_owned(), cx.snap.raw.len().to_string()),
+        ];
+        kv_list(ui, "sys_app", &rows);
+    });
+}
+
+// ---- raw tab ---------------------------------------------------------------
+
+fn raw_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+    let snap = cx.snap;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("ALL LIVE COUNTERS").size(10.5).color(MUTED()).strong());
+        search_field(ui, &mut state.raw_filter, "for example: gpu engine python", 260.0);
+        ui.label(RichText::new(format!("{} values", snap.raw.len())).size(10.5).color(DIM()));
+    });
+    let words: Vec<String> = state.raw_filter.to_ascii_lowercase().split_whitespace().map(|s| s.to_owned()).collect();
+    let rows: Vec<&(String, f64)> = snap
+        .raw
+        .iter()
+        .filter(|(path, _)| {
+            if words.is_empty() {
+                return true;
+            }
+            let lower = path.to_ascii_lowercase();
+            words.iter().all(|w| lower.contains(w))
+        })
+        .collect();
+    if snap.raw.is_empty() {
+        ui.label(RichText::new("collecting counters — the raw dump is only built while this tab is open").size(11.0).color(DIM()));
+    }
+    ui.label(RichText::new(format!("{} shown", rows.len())).size(10.0).color(DIM()));
+    let row_height = 16.0;
+    egui::ScrollArea::vertical().id_salt("raw_scroll").auto_shrink([false, false]).show_rows(ui, row_height, rows.len(), |ui, range| {
+        for i in range {
+            let (path, value) = rows[i];
+            ui.horizontal(|ui| {
+                ui.set_height(row_height);
+                ui.add(egui::Label::new(RichText::new(path).size(10.5).monospace().color(MUTED())).truncate());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(format_raw(*value)).size(10.5).monospace());
+                });
+            });
+        }
+    });
+}
+
+fn format_raw(v: f64) -> String {
+    if v.abs() >= 1e9 {
+        format!("{:.3} G", v / 1e9)
+    } else if v.abs() >= 1e6 {
+        format!("{:.3} M", v / 1e6)
+    } else if v.fract() == 0.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.3}")
+    }
+}
+
+
+// ---- FPS tab ---------------------------------------------------------------
+
+
+/// Starts Pulse again as administrator (UAC prompt), on the given tab. This instance then
+/// saves and quits without asking; the new one waits for it (`--takeover`) and comes up at
+/// the same place, in the same view.
+pub(crate) fn relaunch(ctx: &egui::Context, state: &mut TabState, args: &[String], tab: Tab, more: &[&str]) {
+    let mut line: Vec<String> = Vec::new();
+    let mut old = args.iter();
+    while let Some(arg) = old.next() {
+        if arg == "--tab" {
+            old.next();
+        } else if !more.contains(&arg.as_str()) {
+            line.push(arg.clone());
+        }
+    }
+    line.extend(["--tab", tab.key()].iter().chain(more).map(|a| a.to_string()));
+    if ctx.input(|i| i.raw.viewports.get(&egui::ViewportId::ROOT).and_then(|v| v.maximized)).unwrap_or(false) {
+        line.push("--maximized".to_owned());
+    }
+    state.relaunch_failed = !crate::sources::etw::relaunch_elevated(&line);
+    state.actions.quit_now = !state.relaunch_failed;
+}
+
+/// The switch of the frame and data-use capture with its state in plain words.
+pub(crate) fn fps_controls(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let fps = &cx.snap.fps;
+    let want = cx.want_fps.load(Relaxed);
+    let (pill, color, text, button) = if fps.running {
+        ("On", GREEN, "Every DirectX, Vulkan and OpenGL program is measured from Windows' own events; nothing is put into the games.".to_owned(), "Switch off")
+    } else if want && fps.needs_admin {
+        ("Needs administrator", AMBER, "Windows shows these events to administrators only. Pulse closes and opens again at the same place.".to_owned(), "Restart as administrator")
+    } else if want {
+        match fps.error {
+            Some(code) => ("Not possible", RED, format!("Windows refused the measurement (error {code})."), "Switch off"),
+            None => ("Starting", MUTED(), "One moment.".to_owned(), "Switch off"),
+        }
+    } else {
+        let text = if cx.elevated {
+            "Off keeps Pulse at its lightest."
+        } else {
+            "Off keeps Pulse at its lightest. To switch it on, Pulse opens again as administrator; Windows asks first."
+        };
+        ("Off", DIM(), text.to_owned(), "Switch on")
+    };
+    ui.spacing_mut().interact_size.y = 26.0; // the pill stands in the middle of the button
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+        status_pill(ui, pill, color, fps.running);
+        let clicked = if button == "Switch off" {
+            ghost_button(ui, None, button, MUTED()).clicked()
+        } else {
+            let icon = if cx.elevated { crate::icons::Icon::Play } else { crate::icons::Icon::Shield };
+            action_button(ui, Some(icon), button, accent(), true).clicked()
+        };
+        if clicked {
+            match button {
+                "Switch off" => cx.want_fps.store(false, Relaxed),
+                "Restart as administrator" => relaunch(ui.ctx(), state, cx.args, Tab::Fps, &["--fps"]),
+                _ => {
+                    cx.want_fps.store(true, Relaxed);
+                    if !cx.elevated {
+                        relaunch(ui.ctx(), state, cx.args, Tab::Fps, &["--fps"]);
+                    }
+                }
+            }
+        }
+        if state.relaunch_failed {
+            ui.label(RichText::new("The Windows question was answered with No.").size(10.5).color(RED));
+        }
+    });
+    if ui.available_height() >= 30.0 {
+        ui.add(egui::Label::new(RichText::new(text).size(10.5).color(MUTED())).wrap());
+    }
+}
+
+
+
+// ---- FLOPS -----------------------------------------------------------------
+
+fn flops_card(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
+    // collect a finished benchmark
+    if state.bench_running {
+        if let Ok(mut slot) = state.bench_slot.try_lock() {
+            if let Some(result) = slot.take() {
+                state.bench = Some(result);
+                state.bench_running = false;
+            }
+        }
+    }
+    let cpu = &cx.snap.cpu;
+    let cores = cx.info.smbios.cpu_cores.max(1) as f64;
+    let threads = cx.info.logical_cpus.max(1) as f64;
+    let freq = cpu.freq_mhz.unwrap_or(cpu.base_mhz.unwrap_or(0.0)) as f64 * 1e6;
+    #[cfg(target_arch = "x86_64")]
+    let (avx512, avx2) = (std::is_x86_feature_detected!("avx512f"), std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma"));
+    #[cfg(not(target_arch = "x86_64"))]
+    let (avx512, avx2) = (false, false);
+    let per_cycle = if avx512 { 32.0 } else if avx2 { 32.0 } else { 8.0 };
+    let theoretical = cores * freq * per_cycle / 1e9;
+    let bench_running = state.bench_running;
+    let bench = state.bench.clone();
+    let slot = Arc::clone(&state.bench_slot);
+    let mut start = false;
+    flow.card(|ui| {
+        section(ui, "FLOPS", Some("FP32 · theoretical from clocks · measured by a real FMA benchmark"));
+        let mut items = vec![
+            ("CPU theoretical now".to_owned(), format!("{theoretical:.0} GFLOPS")),
+            ("Assumption".to_owned(), format!("{cores:.0} cores × {:.2} GHz × {per_cycle:.0} FLOP/cycle ({})", freq / 1e9, if avx512 { "AVX-512 FMA" } else if avx2 { "2× AVX2 FMA" } else { "SSE" })),
+            ("Logical threads".to_owned(), format!("{threads:.0}")),
+        ];
+        match &bench {
+            Some(b) => items.push(("CPU measured".to_owned(), format!("{:.0} GFLOPS ({} threads, {}, {} ms)", b.gflops, b.threads, b.path, b.duration_ms))),
+            None => items.push(("CPU measured".to_owned(), if bench_running { "running…".to_owned() } else { "not measured yet".to_owned() })),
+        }
+        for gpu in &cx.snap.gpus {
+            if let Some(n) = &gpu.nvml {
+                if let (Some(c), Some(cur), Some(max)) = (n.cuda_cores, n.clk_graphics.or(gpu.asleep.then_some(0)), n.max_clk_graphics) {
+                    items.push((format!("{} FP32 now / boost", short_gpu_name(&gpu.name)), format!("{:.2} / {:.2} TFLOPS ({c} CUDA cores × 2 × clock)", c as f64 * 2.0 * cur as f64 * 1e6 / 1e12, c as f64 * 2.0 * max as f64 * 1e6 / 1e12)));
+                }
+            }
+        }
+        stat_grid(ui, "flops", 2, &items);
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(!bench_running, egui::Button::new("Measure CPU FLOPS (1 s, all cores)")).clicked() {
+                start = true;
+            }
+            ui.label(RichText::new("loads every core to 100% for one second — also a quick CPU stress test").size(10.0).color(DIM()));
+        });
+    });
+    if start {
+        state.bench_running = true;
+        std::thread::spawn(move || {
+            let result = crate::bench::measure_cpu(1000);
+            if let Ok(mut s) = slot.lock() {
+                *s = Some(result);
+            }
+        });
+    }
+}
+
+// ---- settings tab ----------------------------------------------------------
+
+fn settings_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+    crate::tabs_settings::settings_panel(ui, cx, state);
+}
+
+// ---- energy / activity flow ------------------------------------------------
+
+/// Builds the Phoenix-style flow diagram from the live snapshot. Every link
+/// states which measurement drives it; unmetered links are drawn grey.
+pub fn system_flow(ui: &mut Ui, rect: Rect, snap: &Snapshot) {
+    let pw = &snap.power;
+    let b = pw.battery.as_ref();
+    let rate_w = b.and_then(|b| b.rate_mw).map(|r| r as f32 / 1000.0);
+    let on_ac = pw.ac_online.unwrap_or(false);
+    let charging = b.map(|b| b.charging).unwrap_or(false);
+
+    let source = FlowNode {
+        label: if on_ac { "AC ADAPTER".to_owned() } else { "BATTERY".to_owned() },
+        value: match (on_ac, rate_w) {
+            (true, Some(r)) if charging => format!("charging +{:.1} W", r.abs()),
+            (true, _) => "mains power".to_owned(),
+            (false, Some(r)) => format!("{:.1} W  ·  {}%", r.abs(), pw.battery_pct.unwrap_or(0)),
+            (false, None) => "discharging".to_owned(),
+        },
+        color: if on_ac { GREEN } else { ORANGE },
+    };
+    let system = FlowNode {
+        label: "SYSTEM".to_owned(),
+        value: match (on_ac, rate_w) {
+            (false, Some(r)) => format!("{:.1} W total draw", r.abs()),
+            _ => "draw not metered on AC".to_owned(),
+        },
+        color: accent(),
+    };
+    let gpu = snap.gpus.first();
+    let gpu_w = gpu.and_then(|g| g.nvml.as_ref()).and_then(|n| n.power_w);
+    let gpu_limit = gpu.and_then(|g| g.nvml.as_ref()).and_then(|n| n.power_limit_w).unwrap_or(60.0);
+    let gpu_load = gpu.and_then(gpu_load).unwrap_or(0.0);
+    let cpu_util = snap.cpu.load.unwrap_or(0.0);
+    let mem_frac = if snap.mem.total > 0 { snap.mem.used as f32 / snap.mem.total as f32 } else { 0.0 };
+    let disk = snap.disks.iter().find(|d| d.name == "_Total");
+    let disk_bps = disk.map(|d| d.read_bps.unwrap_or(0.0) + d.write_bps.unwrap_or(0.0)).unwrap_or(0.0);
+    let net_bps: f64 = snap.nets.iter().map(|n| n.rx_bps.unwrap_or(0.0) + n.tx_bps.unwrap_or(0.0)).sum();
+    let net_bw: f64 = snap.nets.iter().filter_map(|n| n.bandwidth_bps).fold(0.0, f64::max);
+
+    let sinks = vec![
+        FlowNode {
+            label: gpu.map(|g| short_gpu_name(&g.name).to_uppercase()).unwrap_or_else(|| "GPU".to_owned()),
+            value: match gpu_w {
+                _ if gpu.is_some_and(|g| g.asleep) => "asleep".to_owned(),
+                Some(w) => format!("{w:.0} W · {gpu_load:.0}%"),
+                None => format!("{gpu_load:.0}% load"),
+            },
+            color: accent(),
+        },
+        FlowNode {
+            label: "CPU".to_owned(),
+            value: format!("{cpu_util:.0}% · {}", snap.cpu.freq_mhz.map(|f| format!("{:.2} GHz", f / 1000.0)).unwrap_or_default()),
+            color: BLUE,
+        },
+        FlowNode {
+            label: "MEMORY".to_owned(),
+            value: format!("{:.1} GiB · {:.0}%", snap.mem.used as f64 / 1_073_741_824.0, mem_frac * 100.0),
+            color: PURPLE,
+        },
+        FlowNode {
+            label: "STORAGE".to_owned(),
+            value: format!("{} · {}", fmt_rate(disk_bps), disk.and_then(|d| d.busy_pct).map(|b| format!("{:.0}%", b.min(100.0))).unwrap_or_default()),
+            color: AMBER,
+        },
+        FlowNode {
+            label: "NETWORK".to_owned(),
+            value: fmt_net_rate(net_bps),
+            color: GREEN,
+        },
+    ];
+    let columns = vec![vec![source], vec![system], sinks];
+    let links = vec![
+        FlowLink {
+            from: 0,
+            to: 1,
+            label: match rate_w {
+                Some(r) if r.abs() > 0.1 => format!("{:.1} W", r.abs()),
+                _ => String::new(),
+            },
+            intensity: rate_w.map(|r| (r.abs() / 60.0).clamp(0.05, 1.0)).or(if on_ac { Some(0.25) } else { None }),
+            color: if on_ac { GREEN } else { ORANGE },
+        },
+        FlowLink {
+            from: 1,
+            to: 2,
+            label: gpu_w.map(|w| format!("{w:.0} W")).unwrap_or_else(|| format!("{gpu_load:.0}%")),
+            intensity: Some(gpu_w.map(|w| w / gpu_limit).unwrap_or(gpu_load / 100.0)),
+            color: accent(),
+        },
+        FlowLink {
+            from: 1,
+            to: 3,
+            label: format!("{cpu_util:.0}% (W not metered)"),
+            intensity: Some(cpu_util / 100.0),
+            color: BLUE,
+        },
+        FlowLink {
+            from: 1,
+            to: 4,
+            label: format!("{:.0}% used", mem_frac * 100.0),
+            intensity: Some(mem_frac),
+            color: PURPLE,
+        },
+        FlowLink {
+            from: 1,
+            to: 5,
+            label: fmt_rate(disk_bps),
+            intensity: Some((disk_bps / (400.0 * 1_048_576.0)) as f32),
+            color: AMBER,
+        },
+        FlowLink {
+            from: 1,
+            to: 6,
+            label: fmt_net_rate(net_bps),
+            intensity: Some(if net_bw > 0.0 { (net_bps / net_bw) as f32 * 4.0 } else { (net_bps / 12_500_000.0) as f32 }),
+            color: GREEN,
+        },
+    ];
+    flow_diagram(ui, rect, &columns, &links);
+}

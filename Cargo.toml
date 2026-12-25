@@ -1,0 +1,88 @@
+[package]
+name = "pulse"
+version = "0.5.0"
+edition = "2021"
+rust-version = "1.85"
+repository = "https://github.com/therajpoots/pulse-system-monitor"
+publish = false
+description = "System monitor for Windows: real GPU load, FPS, temperatures, network, battery, screen time, disk map and benchmarks in one small file"
+
+[dependencies]
+eframe = "=0.31.1"
+egui = "=0.31.1"
+nvml-wrapper = "0.10"
+image = { version = "0.25", default-features = false, features = ["png"] }
+raw-window-handle = "0.6"
+log = "0.4"
+qrcodegen = "1.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_Performance",
+    "Win32_System_SystemInformation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_IO",
+    "Win32_System_Time",
+    "Win32_System_LibraryLoader",
+    "Win32_Storage_FileSystem",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Graphics_Dwm",
+    "Win32_System_Diagnostics_Etw",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Devices_Properties",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_System_EventLog",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Console",
+    "Win32_System_Environment",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemServices",
+    "Win32_System_Services",
+    "Win32_Media",
+    "Win32_Media_Audio",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+] }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_Media_Audio",
+    "Win32_UI_Shell",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_NetworkManagement_WindowsFirewall",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Variant",
+    "Win32_System_Ole",
+    "Win32_UI_Accessibility",
+] }
+
+[features]
+# `cargo build --release --features dx12` adds the DirectX 12 renderer behind `--wgpu`
+dx12 = ["eframe/wgpu"]
+# made-up traffic for looking at the network window without administrator rights; only for tests
+samples = []
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

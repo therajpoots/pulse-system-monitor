@@ -1,0 +1,57 @@
+# Every change is built and tested on a clean machine of GitHub.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustc -Vv
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: windows-${{ hashFiles('Cargo.lock') }}-
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Release build
+        run: cargo build --release --locked
+
+      - name: The program starts
+        shell: pwsh
+        run: ./.github/start-check.ps1 target/release/pulse.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Pulse-windows
+          path: target/release/pulse.exe
+          retention-days: 14

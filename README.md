@@ -1,0 +1,265 @@
+<div align="center">
+
+# Pulse - system monitor for Windows
+
+**See what your PC really does: true GPU load (also while an AI model trains), FPS of every game, temperatures, network, battery, screen time and much more. One small portable file, written in Rust.**
+
+[![CI](https://github.com/therajpoots/pulse-system-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/therajpoots/pulse-system-monitor/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/therajpoots/pulse-system-monitor?color=76b900)](https://github.com/therajpoots/pulse-system-monitor/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/therajpoots/pulse-system-monitor/total?color=58a6ff)](https://github.com/therajpoots/pulse-system-monitor/releases)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
+![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
+
+### [Download Pulse.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe)
+
+no installer, no account, no advertisements
+
+[Quick start](#quick-start) · [Features](#features) · [Guide](#guide) · [Questions](#questions) · [All capabilities](CAPABILITIES.md) · [What is new](CHANGELOG.md)
+
+![Pulse shows GPU, processor, memory, network and processes live](docs/dashboard.gif)
+
+</div>
+
+Pulse is a performance monitor for Windows in the place of five separate tools: a hardware monitor, an FPS counter with overlay, a network monitor, a disk space viewer and a better Task Manager. Every number is read live from Windows, the drivers or the hardware. What your PC does not report is shown as "not reported", never guessed.
+
+| | Task Manager | Pulse |
+|---|---|---|
+| GPU load while PyTorch, CUDA or another AI job runs | often 0 % | the real load, as `nvidia-smi` sees it |
+| FPS, 1 % lows, stutters of games and programs | no | yes, for several programs at once, with an overlay |
+| History | 60 seconds | 24 hours in detail, the main values for up to a year |
+| Limit a program's processor, memory, GPU or internet speed | no | yes |
+| Which program sends data, how often and where to | no | yes |
+| Stop charging at 50 % (or any level) and run from the charger | no | yes, where the laptop's firmware allows it |
+| Time spent in every program and on every website | no | yes, and it stays on your PC |
+
+## Quick start
+
+1. **[Download `Pulse.exe`](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe)** and put it in any folder, or on a USB stick.
+2. **Start it.** Windows may say "Windows protected your PC", because the file is new and not signed: choose *More info*, then *Run anyway*. [Why?](#windows-or-my-antivirus-warns-about-the-file)
+3. **Look around.** Click a tab, hover over a value to read what it means, double-click a card to see it large.
+
+Everything works without administrator rights except FPS and the data use of each program: Windows tells these only to an administrator. Pulse has a button for it and asks when you want it.
+
+Pulse keeps its settings and history in the folder `Pulse-data` next to the file. To remove Pulse, delete both.
+
+## Features
+
+### Real GPU load, also during AI training
+
+Task Manager looks at the 3D engine of the graphics card and shows 0 % while CUDA works at full power. Pulse asks the driver itself: load, video memory, temperature, power, clocks, throttle reasons, FP32 TFLOPS and the programs behind it. NVIDIA, AMD and Intel cards are supported, also several at once.
+
+![The GPU page while a job runs at full load](docs/gpu.gif)
+
+### FPS counter for every game and program
+
+FPS, average, 1 % and 0.1 % low, the time of every frame and every stutter, for all programs that draw at the same time. When a game is minimised, its last numbers stay on the page. Pulse only listens to what Windows notes about each frame. Nothing is put into the game.
+
+![Frame rates of several programs side by side](docs/fps.gif)
+
+### Overlay for games
+
+FPS, GPU, processor, memory, network and ping on top of the game. Choose the corner, the size, the colours and the lines, with a preview in real size. `Ctrl+Shift+O` shows and hides it.
+
+![Settings of the game overlay with its preview](docs/overlay.gif)
+
+### Battery charge limit: stop at 50 % and run from the charger
+
+A laptop that is always plugged in wears its battery out. Pull the limit to the level you like: the battery charges up to it and rests, and the laptop runs from the charger. *Charge to 100 % once* fills it before a trip. The card only appears on laptops whose firmware lets programs do this.
+
+![The charge limit is pulled from 80 to 50 percent](docs/charge-limit.gif)
+
+### Limits for a program: processor, memory, GPU, internet speed
+
+Right-click a program and choose *Limits...* to keep a render job at 25 % of the processor, or a download at 2 MB/s, while you work or play. Limits can come back each time the program starts, and they include the programs it starts itself.
+
+![A program is held at a quarter of the processor](docs/limits.gif)
+
+### Send a command to a program
+
+What `kill`, `nice`, `renice`, `ionice` and `taskset` do on Linux: 49 commands with their Linux names beside them. Interrupt, pause, pause for an hour, end with everything it started, change the priority, choose the processor cores, give back memory, restart, mute, move or hide its window.
+
+![Commands for a program, with search](docs/commands.gif)
+
+### Network monitor: who sends what, and where to
+
+Speed, ping, jitter and packet loss, and every program with what it sends and receives. Pulse recognises patterns: a program that uploads without a pause, or one that calls home every 41 seconds. One click shows the addresses behind it, another one blocks the program or limits its speed.
+
+![Programs on the network and their patterns](docs/network.gif)
+
+### Disk map: where the space went
+
+Every folder is as large as what lies in it. Double-click to go inside, and find the biggest files, the kinds of files and what came in the last days.
+
+![Walking through the folders of a drive](docs/disk-map.gif)
+
+### Disk cleaner
+
+Finds temporary files, browser and program caches, shader caches, crash dumps, leftovers of updates, old installers and duplicate files. You see everything first and only what you tick is removed. Cookies, logins and passwords are never touched, so you stay signed in.
+
+![The cleaner looks through a drive](docs/cleaner.gif)
+
+### Screen time for programs and websites
+
+How long you used each program and each website, by the hour, day, week or month. It is counted on your PC and stays there.
+
+![Screen time of a day, a week and a month](docs/screen-time.gif)
+
+### 24 hours of history
+
+Every value, second by second at first and minute by minute for a whole day, and the main ones for up to a year. Point at a graph to read all values of that moment, or compare with the day before.
+
+![A day of GPU load, temperature, processor and memory](docs/history.gif)
+
+### Diagnosis: what is wrong with this PC
+
+59 rules look at heat, throttling, memory, drives, drivers, network and battery, and say in plain words what they found and what to do. The *Reliability* page reads what Windows wrote down about crashes, blue screens and failed updates.
+
+![Findings with their explanation](docs/diagnosis.gif)
+
+### Benchmarks with 3D scenes
+
+33 tests for the graphics card, processor, memory, drive and network: a city at dusk, a path-traced studio, a mountain lake, colliding galaxies, AI kernels, digits of pi, video and audio encoding. The scene opens large while it renders. All tests are short and harmless.
+
+![The benchmark scenes](docs/benchmarks.gif)
+
+### Profiles
+
+*Heavy load*, *Gaming* and *Quiet* change the power mode, processor boost, display rate, overlay and more with one click, or by themselves when a game or a GPU job starts. What was set before comes back afterwards.
+
+![Switching from one profile to another](docs/profiles.gif)
+
+### Your own layout
+
+A window, a full-screen dashboard, a slim bar and a small widget that stays on the desktop. Drag the tiles where you want them.
+
+![Tiles are moved and resized](docs/widget.gif)
+
+### Everything in one card
+
+Double-click any card to open it large, with all its rows.
+
+![A card opens with a double click](docs/popup.gif)
+
+### Light, dark and any colour
+
+![The light and the dark theme with different colours](docs/themes.gif)
+
+### Updates with one click
+
+Pulse looks for a new release on GitHub once a day and shows what is new. One click downloads it, checks its fingerprint (SHA-256), swaps the file and starts it again.
+
+![A new version is installed](docs/update.gif)
+
+### And also
+
+- **Load monitoring:** follows long GPU jobs run by run (load, video memory, energy, cost, time left from the progress in the log), keeps the PC awake and can shut it down when the job is done.
+- **Alerts** on the PC or on your phone (ntfy, Telegram, Discord): a job is finished or failed, too hot, a drive is nearly full, the network is down. With quiet hours.
+- **Hardware details** like CPU-Z: caches, instruction sets, memory modules with MT/s, PCIe link, drive generation, SMART health and wear.
+- **Start-up programs** can be switched on and off, and programs can be kept off the internet.
+- **Heavy loads:** the programs that use most of the processor, memory and graphics card, always in view.
+- **Weekly report** about the health of the PC as a page for the browser.
+
+The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
+
+## Guide
+
+**Switch the FPS counter on.** Open *FPS* and press *Switch on*. Windows asks for administrator rights once, and Pulse opens again at the same place. Tick several programs to follow them all.
+
+**Show the overlay in a game.** Press `Ctrl+Shift+O` or the overlay button in the title bar. Place and content are under *Settings > Overlay*. If a game hides it, set the game to *borderless window* or *windowed full screen*: nothing can be drawn over exclusive full screen without putting code into the game, and Pulse does not do that.
+
+**Hold the battery at a level.** Open *Power*, switch *Stop charging at the limit* on and pull the mark. The firmware listens to administrators only, so Windows asks once after each start of the PC. A small battery icon shows the limit while Pulse itself is closed.
+
+**Slow a program down.** *Processes*, right-click the program, *Limits...*, switch a limit on and pull the slider. Limits hold while Pulse runs, also when it is hidden next to the clock.
+
+**Find out what sends data.** *Network > Open the network window > Apps*. Point at a pattern to read what it means. Without administrator rights only the connections are known, not the amounts.
+
+**Free some space.** *Clean > Scan the drive*, look through the list, *Clean selected*. *Disk map* shows the rest.
+
+**Make it yours.** The pencil in the title bar moves, resizes, adds and removes tiles. *Settings > Look* has the theme, colours and size.
+
+**Keep only the widget.** Close the window and choose *Keep the widget*: Pulse then reads much less and needs even less of the PC.
+
+| Key | What it does |
+|---|---|
+| `F11` | full-screen dashboard on and off |
+| `Esc` | leaves the full screen, a large card or the editing of tiles |
+| `Ctrl+Shift+O` | overlay on and off, also in a game |
+| `F9` in *Processes* | send a command |
+| `Del` in *Processes* | end the program |
+| double-click on a card | shows it large |
+
+<details>
+<summary>Options for the command line</summary>
+
+| Option | What it does |
+|---|---|
+| `--widget`, `--board`, `--bar`, `--dashboard` | how Pulse starts |
+| `--tab gpu` | opens a page: overview, diagnosis, gpu, cpu, memory, storage, network, power, fps, training, history, screen, reliability, alerts, processes, clean, control, bench, system, settings |
+| `--overlay`, `--settings`, `--network` | opens that window as well |
+| `--bench cpu,gpu` or `--bench all` | starts benchmarks: cpu, ram, storage, gpu, lan, web |
+| `--interval 500` | reads every 500 ms |
+| `--theme dark`, `light` or `system` | the theme |
+| `--size 1100x800`, `--maximized`, `--tray` | size of the window, or only the icon next to the clock |
+| `--screenshot file.png --delay 10` | saves a picture after 10 seconds and ends |
+
+</details>
+
+## Questions
+
+### Why does Task Manager show 0 % GPU while my model trains?
+
+Task Manager draws the *3D* engine first, and CUDA does not use it. The work runs on a compute engine that Windows often does not count at all. Pulse reads the load from NVIDIA's own library, the same source `nvidia-smi` uses, so PyTorch, TensorFlow, Blender or a local language model show up with their real load.
+
+### Windows or my antivirus warns about the file
+
+The program is new, few people have it yet, and it is not signed with a paid certificate. That is enough for SmartScreen and for guesses such as `Trojan:Win32/Wacatac!ml` (*ml* means that a machine guessed). A tool that reads other programs, measures frames and sets limits also looks unusual to such a guess.
+
+You can check it yourself: every release is built by GitHub from this source, in public, and its SHA-256 is on the release page. `gh attestation verify Pulse.exe --repo therajpoots/pulse-system-monitor` proves where a file comes from. If a scanner complains, please [report the name it gives](https://github.com/therajpoots/pulse-system-monitor/issues), and send the file to [Microsoft](https://www.microsoft.com/wdsi/filesubmission) as *incorrectly detected*.
+
+### Does Pulse send anything about me?
+
+No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page, the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Screen time, history and settings stay in `Pulse-data` on your PC.
+
+### Does cleaning log me out of websites or programs?
+
+No. Only caches are removed. Cookies, logins, passwords, bookmarks and history are left alone.
+
+### How much of my PC does Pulse need itself?
+
+About 0.1 to 0.7 % of the processor and 60 to 110 MB of memory. *Settings > General* shows what it costs right now. The widget alone needs less.
+
+### Which graphics cards and laptops work?
+
+Load, memory and programs are read on every graphics card. Temperature, power, clocks, fans and throttle reasons need an NVIDIA card for now. The charge limit knows HP, Lenovo, ASUS, Acer, MSI, Huawei, LG, Gigabyte, Framework and Dell; it has been tried on real HP hardware only, the others follow what open-source drivers do. Reports are welcome.
+
+### Is there a version for Linux?
+
+It is being worked on.
+
+## What Pulse cannot do
+
+- Draw over a game in exclusive full screen.
+- Set the fan speed of most laptops: their firmware does not offer it.
+- Measure the power of a whole PC that runs from the socket. On battery the laptop reports it.
+- Read the address of a website in browsers that hide the address bar.
+- Hold limits while it is closed. The charge limit is the exception.
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs) and either Microsoft's build tools or MinGW.
+
+```
+git clone https://github.com/therajpoots/pulse-system-monitor
+cd pulse-system-monitor
+cargo build --release
+```
+
+The program is then `target/release/pulse.exe`. `cargo test` runs the tests. Every change is built and tested on GitHub ([ci.yml](.github/workflows/ci.yml)), and a tag like `v0.5.0` makes a release ([release.yml](.github/workflows/release.yml)).
+
+## Help and ideas
+
+Something is wrong or missing? [Open an issue](https://github.com/therajpoots/pulse-system-monitor/issues) and tell the version (*Settings > General*), the graphics card and what you expected. If Pulse is useful to you, a star helps other people find it.
+
+---
+
+<sub>The pictures were made with Pulse itself. Program names, addresses, frame rates, the battery, the drive and the times in them are made up, so that nothing private is shown. Windows, NVIDIA, CUDA and other names belong to their owners. Pulse is not connected with them.</sub>

@@ -1,0 +1,1631 @@
+//! Benchmarks tab (CPU · Memory · Storage · GPU · Local network · Internet) with
+//! live animated readouts, and the CPU-Z-style specification cards that the
+//! System tab shares.
+
+use egui::{pos2, vec2, Align2, Color32, FontId, Id, Rect, RichText, Sense, Stroke, Ui};
+
+use crate::benchmarks::{self, Kind, Live};
+use crate::snapshot::GpuSample;
+use crate::tabs::{anim, flow_salted, TabCtx, TabState};
+use crate::theme::*;
+use crate::widgets::*;
+
+// ---- animated primitives ------------------------------------------------------
+
+/// Horizontal result bar that grows into place; `prev` draws a thin marker for the last run.
+fn result_bar(ui: &mut Ui, id: &str, label: &str, value: f64, max: f64, text: &str, color: Color32, prev: Option<f64>) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let value_font = FontId::monospace(11.5);
+    let label_font = FontId::proportional(11.0);
+    // the columns size to their text so nothing overlaps the bar
+    let text_w = ui.fonts(|f| f.layout_no_wrap(text.to_owned(), value_font.clone(), TEXT()).size().x) + 10.0;
+    let label_w = (ui.fonts(|f| f.layout_no_wrap(label.to_owned(), label_font.clone(), MUTED()).size().x) + 10.0).clamp(90.0, (rect.width() * 0.42).max(90.0));
+    let painter = ui.painter();
+    let (label_shown, label_font) = fit_text(painter, label, 11.0, 9.5, label_w - 6.0, MUTED());
+    painter.text(pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER, label_shown, label_font, MUTED());
+    let bar = Rect::from_min_max(pos2(rect.left() + label_w, rect.top() + 6.0), pos2((rect.right() - text_w).max(rect.left() + label_w + 20.0), rect.bottom() - 6.0));
+    painter.rect_filled(bar, 4.0, TRACK());
+    let frac = if max > 0.0 { (value / max).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let f = anim(ui, Id::new(id).with("bar"), frac);
+    if f > 0.0 {
+        let fill = Rect::from_min_size(bar.min, vec2((bar.width() * f).max(2.0), bar.height()));
+        painter.rect_filled(fill, 4.0, color);
+        painter.rect_filled(Rect::from_min_size(fill.min, vec2(fill.width(), fill.height() * 0.45)), 4.0, Color32::WHITE.gamma_multiply(0.12));
+    }
+    if let Some(p) = prev {
+        if max > 0.0 && p > 0.0 {
+            let x = bar.left() + bar.width() * (p / max).clamp(0.0, 1.0) as f32;
+            painter.line_segment([pos2(x, bar.top() - 3.0), pos2(x, bar.bottom() + 3.0)], Stroke::new(1.5_f32, TEXT().gamma_multiply(0.7)));
+        }
+    }
+    painter.text(pos2(rect.right(), rect.center().y), Align2::RIGHT_CENTER, text, value_font, TEXT());
+}
+
+/// Speedometer with a damped needle; the readout sits in the gap at the bottom of the arc.
+fn gauge(ui: &mut Ui, id: &str, size: f32, value: f64, max: f64, title: &str, text: &str, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size * 1.02), Sense::hover());
+    let painter = ui.painter();
+    let center = pos2(rect.center().x, rect.top() + size * 0.46);
+    let radius = size * 0.40;
+    let start = 135f32.to_radians();
+    let sweep = 270f32.to_radians();
+    let arc = |from: f32, to: f32, r: f32| -> Vec<egui::Pos2> {
+        let n = (((to - from) / sweep) * 80.0).ceil().max(2.0) as usize;
+        (0..=n).map(|i| center + r * vec2((from + (to - from) * i as f32 / n as f32).cos(), (from + (to - from) * i as f32 / n as f32).sin())).collect()
+    };
+    painter.add(egui::Shape::line(arc(start, start + sweep, radius), Stroke::new(size * 0.065, TRACK())));
+    let frac = if max > 0.0 { (value / max).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let f = anim(ui, Id::new(id).with("gauge"), frac);
+    if f > 0.003 {
+        painter.add(egui::Shape::line(arc(start, start + sweep * f, radius), Stroke::new(size * 0.065, color)));
+    }
+    for i in 0..=9 {
+        let a = start + sweep * i as f32 / 9.0;
+        let (c, s) = (a.cos(), a.sin());
+        painter.line_segment([center + (radius - size * 0.055) * vec2(c, s), center + (radius - size * 0.085) * vec2(c, s)], Stroke::new(1.0_f32, DIM()));
+    }
+    let a = start + sweep * f;
+    let tip = center + (radius - size * 0.11) * vec2(a.cos(), a.sin());
+    painter.line_segment([center, tip], Stroke::new(2.5_f32, TEXT()));
+    painter.circle_filled(center, size * 0.03, TEXT());
+    // readout in the gap between the arc ends (shrunk to fit it), scale ends below the arc, title last
+    let gap_w = size * 0.52;
+    let (shown, font) = fit_mono(painter, text, size * 0.115, 9.0, gap_w, TEXT());
+    painter.text(pos2(center.x, center.y + size * 0.2), Align2::CENTER_CENTER, shown, FontId::monospace(font.size), TEXT());
+    painter.text(pos2(center.x - size * 0.3, center.y + size * 0.36), Align2::CENTER_CENTER, "0", FontId::proportional(8.5), DIM());
+    painter.text(pos2(center.x + size * 0.3, center.y + size * 0.36), Align2::CENTER_CENTER, &format!("{max:.0}"), FontId::proportional(8.5), DIM());
+    let (title_shown, title_font) = fit_text(painter, title, size * 0.08, 8.0, size * 0.96, MUTED());
+    painter.text(pos2(center.x, center.y + size * 0.49), Align2::CENTER_CENTER, title_shown, title_font, MUTED());
+}
+
+/// Scrolling digits box with a blinking caret.
+fn digits_ticker(ui: &mut Ui, text: &str, running: bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 6.0, faint(6));
+    painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, CARD_BORDER()), egui::StrokeKind::Inside);
+    let font = FontId::monospace(13.0);
+    let char_w = 8.0;
+    let per_line = ((rect.width() - 16.0) / char_w).max(8.0) as usize;
+    let total = per_line * 2;
+    let shown: String = if text.len() > total { text[text.len() - total..].to_owned() } else { text.to_owned() };
+    let prefix = if text.len() > total { "…" } else { "3." };
+    let line1: String = shown.chars().take(per_line).collect();
+    let line2: String = shown.chars().skip(per_line).collect();
+    let clip = painter.with_clip_rect(rect.shrink(4.0));
+    clip.text(pos2(rect.left() + 8.0, rect.top() + 14.0), Align2::LEFT_CENTER, format!("{prefix}{line1}"), font.clone(), TEXT());
+    let caret = if running && (ui.input(|i| i.time) * 2.0) as i64 % 2 == 0 { "▌" } else { "" };
+    clip.text(pos2(rect.left() + 8.0, rect.top() + 32.0), Align2::LEFT_CENTER, format!("  {line2}{caret}"), font, accent());
+}
+
+fn when_text(when: f64, cx: &TabCtx) -> String {
+    if when <= 0.0 {
+        return String::new();
+    }
+    let ago = cx.snap.t_unix - when;
+    if ago < 90.0 {
+        "just now".to_owned()
+    } else if ago < 86_400.0 {
+        format!("{} ago", fmt_duration(ago))
+    } else {
+        crate::chart::clock(when, cx.utc_offset, false)
+    }
+}
+
+// ---- vector icons + hero header --------------------------------------------------
+
+/// Small 2D icon for a section, drawn with the painter (no font glyphs involved).
+fn section_icon(painter: &egui::Painter, rect: Rect, kind: Kind, color: Color32, t: f64, active: bool) {
+    let c = rect.center();
+    let s = rect.width().min(rect.height());
+    let stroke = Stroke::new(1.6_f32, color);
+    let pulse = if active { 0.5 + 0.5 * ((t * 3.0).sin() as f32) } else { 0.0 };
+    match kind {
+        Kind::Cpu => {
+            let body = Rect::from_center_size(c, vec2(s * 0.5, s * 0.5));
+            painter.rect_filled(body, 3.0, color.gamma_multiply(0.18 + 0.25 * pulse));
+            painter.rect_stroke(body, 3.0, stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(body.shrink(s * 0.12), 2.0, Stroke::new(1.0_f32, color.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+            for i in 0..4 {
+                let f = -0.19 + 0.127 * i as f32;
+                painter.line_segment([pos2(c.x + s * f, body.top()), pos2(c.x + s * f, body.top() - s * 0.12)], stroke);
+                painter.line_segment([pos2(c.x + s * f, body.bottom()), pos2(c.x + s * f, body.bottom() + s * 0.12)], stroke);
+                painter.line_segment([pos2(body.left(), c.y + s * f), pos2(body.left() - s * 0.12, c.y + s * f)], stroke);
+                painter.line_segment([pos2(body.right(), c.y + s * f), pos2(body.right() + s * 0.12, c.y + s * f)], stroke);
+            }
+        }
+        Kind::Ram => {
+            let body = Rect::from_center_size(c, vec2(s * 0.84, s * 0.4));
+            painter.rect_filled(body, 2.0, color.gamma_multiply(0.18 + 0.25 * pulse));
+            painter.rect_stroke(body, 2.0, stroke, egui::StrokeKind::Inside);
+            for i in 0..6 {
+                let x = body.left() + s * 0.08 + i as f32 * s * 0.13;
+                painter.rect_filled(Rect::from_min_size(pos2(x, body.top() + s * 0.07), vec2(s * 0.09, s * 0.17)), 1.0, color.gamma_multiply(0.8));
+                painter.line_segment([pos2(x + s * 0.045, body.bottom()), pos2(x + s * 0.045, body.bottom() + s * 0.08)], stroke);
+            }
+        }
+        Kind::Storage => {
+            let body = Rect::from_center_size(c, vec2(s * 0.8, s * 0.56));
+            painter.rect_filled(body, 3.0, color.gamma_multiply(0.18 + 0.25 * pulse));
+            painter.rect_stroke(body, 3.0, stroke, egui::StrokeKind::Inside);
+            let platter = c + vec2(-s * 0.1, 0.0);
+            painter.circle_stroke(platter, s * 0.18, stroke);
+            let a = if active { (t * 6.0) as f32 } else { 0.8 };
+            painter.line_segment([platter, platter + s * 0.16 * vec2(a.cos(), a.sin())], stroke);
+            painter.circle_filled(pos2(body.right() - s * 0.1, c.y), s * 0.035, color);
+        }
+        Kind::Gpu => {
+            let body = Rect::from_center_size(c + vec2(0.0, s * 0.04), vec2(s * 0.88, s * 0.5));
+            painter.rect_filled(body, 3.0, color.gamma_multiply(0.18 + 0.25 * pulse));
+            painter.rect_stroke(body, 3.0, stroke, egui::StrokeKind::Inside);
+            let fan = pos2(body.left() + s * 0.26, body.center().y);
+            painter.circle_stroke(fan, s * 0.17, stroke);
+            let a0 = if active { (t * 8.0) as f32 } else { 0.4 };
+            for i in 0..3 {
+                let a = a0 + i as f32 * 2.094;
+                painter.line_segment([fan, fan + s * 0.14 * vec2(a.cos(), a.sin())], stroke);
+            }
+            painter.rect_stroke(Rect::from_min_size(pos2(body.left() + s * 0.5, body.top() + s * 0.12), vec2(s * 0.28, s * 0.26)), 2.0, Stroke::new(1.0_f32, color.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+            painter.line_segment([pos2(body.left() + s * 0.05, body.bottom()), pos2(body.left() + s * 0.6, body.bottom())], Stroke::new(2.5_f32, color.gamma_multiply(0.8)));
+        }
+        Kind::Lan => {
+            let router = Rect::from_center_size(c + vec2(0.0, s * 0.22), vec2(s * 0.8, s * 0.22));
+            painter.rect_filled(router, 3.0, color.gamma_multiply(0.18 + 0.25 * pulse));
+            painter.rect_stroke(router, 3.0, stroke, egui::StrokeKind::Inside);
+            painter.circle_filled(pos2(router.left() + s * 0.12, router.center().y), s * 0.03, color);
+            painter.circle_filled(pos2(router.left() + s * 0.24, router.center().y), s * 0.03, if active { color.gamma_multiply(pulse) } else { color.gamma_multiply(0.4) });
+            let ant = pos2(c.x, router.top());
+            painter.line_segment([ant, ant - vec2(0.0, s * 0.2)], stroke);
+            for i in 1..=2 {
+                let r = s * 0.14 * i as f32;
+                let pts: Vec<egui::Pos2> = (0..12).map(|k| ant - vec2(0.0, s * 0.2) + r * vec2((-2.2 + 1.35 * k as f32 / 11.0).cos(), (-2.2 + 1.35 * k as f32 / 11.0).sin())).collect();
+                painter.add(egui::Shape::line(pts, Stroke::new(1.3_f32, color.gamma_multiply(if active { 0.4 + 0.6 * pulse } else { 0.7 }))));
+            }
+        }
+        Kind::Web => {
+            let r = s * 0.4;
+            painter.circle_filled(c, r, color.gamma_multiply(0.14 + 0.2 * pulse));
+            painter.circle_stroke(c, r, stroke);
+            painter.line_segment([pos2(c.x - r, c.y), pos2(c.x + r, c.y)], Stroke::new(1.0_f32, color.gamma_multiply(0.7)));
+            painter.line_segment([pos2(c.x, c.y - r), pos2(c.x, c.y + r)], Stroke::new(1.0_f32, color.gamma_multiply(0.7)));
+            for k in [0.45f32, -0.45] {
+                let pts: Vec<egui::Pos2> = (0..=16).map(|i| {
+                    let a = -1.5708 + 3.1416 * i as f32 / 16.0;
+                    pos2(c.x + r * k * a.cos(), c.y + r * a.sin())
+                }).collect();
+                painter.add(egui::Shape::line(pts, Stroke::new(1.0_f32, color.gamma_multiply(0.7))));
+            }
+            if active {
+                let a = (t * 2.5) as f32;
+                painter.circle_filled(c + r * vec2(a.cos(), a.sin() * 0.45), s * 0.05, color);
+            }
+        }
+    }
+}
+
+/// Moving-gradient band shown while a test runs.
+fn sweep_bar(ui: &mut Ui, color: Color32, fraction: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3.0, TRACK());
+    let done = Rect::from_min_size(rect.min, vec2(rect.width() * fraction.clamp(0.0, 1.0), rect.height()));
+    painter.rect_filled(done, 3.0, color.gamma_multiply(0.55));
+    let t = ui.input(|i| i.time);
+    let phase = ((t * 0.9) % 1.0) as f32;
+    let x = rect.left() + rect.width() * phase;
+    for i in 0..6 {
+        let w = 26.0 - 4.0 * i as f32;
+        let seg = Rect::from_center_size(pos2(x - 8.0 * i as f32, rect.center().y), vec2(w.max(4.0), rect.height()));
+        painter.rect_filled(seg.intersect(rect), 3.0, Color32::WHITE.gamma_multiply(0.25 - 0.04 * i as f32));
+    }
+    crate::theme::repaint_in(ui.ctx(), std::time::Duration::from_millis(40));
+}
+
+/// Row of large numbers with captions; wraps into as many lines as needed.
+fn headline_row(ui: &mut Ui, items: &[(String, String, Color32)]) {
+    let max_w = ui.available_width();
+    let item_w = 150.0f32.min(max_w);
+    let per_row = ((max_w + 10.0) / (item_w + 10.0)).floor().max(1.0) as usize;
+    for chunk in items.chunks(per_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            for (value, caption, color) in chunk {
+                let (rect, _) = ui.allocate_exact_size(vec2(item_w, 46.0), Sense::hover());
+                let painter = ui.painter();
+                painter.rect_filled(rect, 6.0, color.gamma_multiply(0.08));
+                painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 2.0, *color);
+                let (text, font) = fit_mono(painter, value, 19.0, 11.0, rect.width() - 16.0, TEXT());
+                painter.text(pos2(rect.left() + 10.0, rect.top() + 17.0), Align2::LEFT_CENTER, text, FontId::monospace(font.size), TEXT());
+                let (cap, cap_font) = fit_text(painter, caption, 9.5, 8.0, rect.width() - 16.0, MUTED());
+                painter.text(pos2(rect.left() + 10.0, rect.top() + 35.0), Align2::LEFT_CENTER, cap, cap_font, MUTED());
+            }
+        });
+    }
+}
+
+fn live_strip(ui: &mut Ui, live: &Live, color: Color32) {
+    ui.horizontal(|ui| {
+        ring_gauge(ui, 54.0, Some(live.fraction), color, &format!("{:.0}%", live.fraction * 100.0), "progress", "");
+        ui.add_space(4.0);
+        let spark_w = (ui.available_width() * 0.4).clamp(80.0, 320.0);
+        let text_w = (ui.available_width() - spark_w - 16.0).max(120.0);
+        ui.allocate_ui_with_layout(vec2(text_w, 62.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_max_width(text_w);
+            ui.add(egui::Label::new(RichText::new(&live.phase).size(12.0).strong()).truncate());
+            let number = if live.number >= 1000.0 {
+                group_thousands(live.number.round() as u64)
+            } else if live.number >= 100.0 {
+                format!("{:.0}", live.number)
+            } else {
+                format!("{:.2}", live.number)
+            };
+            ui.label(RichText::new(format!("{number} {}", live.unit)).size(22.0).monospace().color(color));
+            if !live.values.is_empty() {
+                ui.add(egui::Label::new(RichText::new(live.values.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join("  ·  ")).size(10.0).color(MUTED())).truncate());
+            }
+        });
+        if !live.series.is_empty() {
+            let max = live.series.iter().copied().fold(0.0f32, f32::max) * 1.15;
+            sparkline(ui, &live.series, max.max(1e-6), color, vec2(spark_w, 54.0), 240);
+        }
+    });
+    if !live.note.is_empty() {
+        ui.add(egui::Label::new(RichText::new(&live.note).size(9.5).color(DIM())).wrap());
+    }
+}
+
+// ---- the tab ---------------------------------------------------------------------
+
+const SECTIONS: [(Kind, &str, &str); 6] = [
+    (Kind::Cpu, "CPU", "ray tracing and a 3D island without the graphics card, π digits, AI, sorting, video and audio"),
+    (Kind::Ram, "Memory", "streaming bandwidth of one and all threads, latency from L1 to DRAM"),
+    (Kind::Storage, "Storage", "sequential 1 MiB and random 4 KiB with the cache bypassed"),
+    (Kind::Gpu, "GPU", "a city like in a game, ray tracing, a landscape, colliding galaxies, AI and memory, on every graphics card"),
+    (Kind::Lan, "Local network", "gateway latency and jitter, TCP connect, DNS resolver, TCP stack"),
+    (Kind::Web, "Internet", "DNS, ping, HTTPS first byte, download and upload"),
+];
+
+pub(crate) fn section_color(kind: Kind) -> Color32 {
+    match kind {
+        Kind::Cpu => BLUE,
+        Kind::Ram => PURPLE,
+        Kind::Storage => AMBER,
+        Kind::Gpu => NV_GREEN,
+        Kind::Lan => TEAL,
+        Kind::Web => CYAN,
+    }
+}
+
+pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+    let hub = state.bench_hub.clone();
+    // options always follow the settings; the volume too unless the user picked none
+    if let Ok(mut s) = hub.lock() {
+        if !s.running {
+            s.options = benchmarks::Options::from_settings(&state.settings);
+            if !state.settings.bench_volume.is_empty() && s.volumes.iter().any(|v| v.letter == state.settings.bench_volume) {
+                s.volume = state.settings.bench_volume.clone();
+            }
+            // the chosen adapter must still exist and be up; otherwise Windows' own route
+            s.net_adapter = cx.snap.adapters.iter().find(|a| a.up && a.name == state.settings.bench_adapter).cloned();
+        }
+    }
+    let (running, live, results, previous, queue, volume, volumes, adapters) = {
+        let s = hub.lock().unwrap();
+        (s.running, s.live.clone(), s.results.clone(), s.previous.clone(), s.queue.clone(), s.volume.clone(), s.volumes.clone(), s.gpu_adapters.clone())
+    };
+    if running {
+        crate::theme::repaint_in(ui.ctx(), std::time::Duration::from_millis(80));
+    }
+    let section = state.bench_section.min(SECTIONS.len() - 1);
+    let (kind, name, blurb) = SECTIONS[section];
+    let color = section_color(kind);
+    let t = ui.input(|i| i.time);
+
+    // ---- section strip ----
+    card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for (i, (k, label, _)) in SECTIONS.iter().enumerate() {
+                let selected = section == i;
+                let busy = live.kind == Some(*k) && running;
+                let col = section_color(*k);
+                let (rect, resp) = ui.allocate_exact_size(vec2(118.0, 34.0), Sense::click());
+                if resp.clicked() {
+                    state.bench_section = i;
+                }
+                let painter = ui.painter();
+                let fill = if selected { col.gamma_multiply(0.22) } else if resp.hovered() { faint(14) } else { faint(6) };
+                painter.rect_filled(rect, 8.0, fill);
+                if selected {
+                    painter.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, col.gamma_multiply(0.8)), egui::StrokeKind::Inside);
+                }
+                section_icon(painter, Rect::from_min_size(rect.min + vec2(6.0, 4.0), vec2(26.0, 26.0)), *k, if selected || busy { col } else { MUTED() }, t, busy);
+                painter.text(pos2(rect.left() + 38.0, rect.center().y), Align2::LEFT_CENTER, *label, FontId::proportional(11.5), if selected { TEXT() } else { MUTED() });
+                if busy {
+                    painter.circle_filled(pos2(rect.right() - 9.0, rect.top() + 9.0), 3.0, col.gamma_multiply(0.5 + 0.5 * ((t * 4.0).sin() as f32)));
+                }
+            }
+        });
+        ui.add_space(6.0);
+        // ---- hero: icon, title, blurb, controls ----
+        ui.horizontal(|ui| {
+            let (icon_rect, _) = ui.allocate_exact_size(vec2(54.0, 54.0), Sense::hover());
+            ui.painter().rect_filled(icon_rect, 10.0, color.gamma_multiply(0.14));
+            section_icon(ui.painter(), icon_rect.shrink(8.0), kind, color, t, running && live.kind == Some(kind));
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(name).size(18.0).strong());
+                ui.add(egui::Label::new(RichText::new(blurb).size(10.5).color(MUTED())).wrap());
+                ui.add_space(2.0);
+                let options = hub.lock().map(|s| s.options).unwrap_or_else(|_| benchmarks::Options::from_settings(&state.settings));
+                let gpu_count = adapters.len().max(1);
+                let selected_in = |k: Kind| k.tests().iter().filter(|t| options.has(**t)).count();
+                let est = |kinds: &[Kind]| benchmarks::estimate(kinds, &options, gpu_count);
+                ui.horizontal_wrapped(|ui| {
+                    let gpu_loads: Vec<(String, f32)> = cx.snap.gpus.iter().map(|g| (g.name.clone(), crate::tabs::gpu_load(g).unwrap_or(0.0))).collect();
+                    let ctx = ui.ctx().clone();
+                    let launch = |kinds: Vec<Kind>| {
+                        if let Ok(mut s) = hub.lock() {
+                            s.gpu_loads = gpu_loads.clone();
+                        }
+                        benchmarks::start(&hub, kinds, ctx.clone());
+                    };
+                    if running {
+                        if ghost_button(ui, Some(crate::icons::Icon::Close), "Stop", RED).clicked() {
+                            if let Ok(s) = hub.lock() {
+                                s.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                        if !state.bench_stage.is_open() {
+                            let watch = action_button(ui, Some(crate::icons::Icon::Expand), "Watch", live.kind.map_or(color, section_color), true);
+                            if watch.on_hover_text("Shows the test in large").clicked() {
+                                state.bench_stage.open(ui.ctx());
+                            }
+                        }
+                        let queued = if queue.is_empty() { String::new() } else { format!(" · then {}", queue.iter().map(|k| k.label()).collect::<Vec<_>>().join(", ")) };
+                        ui.label(RichText::new(format!("running {}{}", live.kind.map(|k| k.label()).unwrap_or(""), queued)).size(10.5).color(DIM()));
+                    } else {
+                        let n_sel = selected_in(kind);
+                        let run_tip = if n_sel == 0 {
+                            "no test of this section is selected - tick some below".to_owned()
+                        } else {
+                            format!("{n_sel} of {} tests · about {}", kind.tests().len(), fmt_est(est(&[kind])))
+                        };
+                        let run = action_button(ui, Some(crate::icons::Icon::Play), &format!("Run {name}"), color, n_sel > 0);
+                        if run.on_hover_text(run_tip).clicked() {
+                            launch(vec![kind]);
+                        }
+                        let all: Vec<Kind> = Kind::ALL.iter().copied().filter(|k| selected_in(*k) > 0).collect();
+                        let all_tip = format!(
+                            "{} - one after another, about {}",
+                            all.iter().map(|k| format!("{} ({})", k.label(), selected_in(*k))).collect::<Vec<_>>().join(", "),
+                            fmt_est(est(&all))
+                        );
+                        if ghost_button(ui, Some(crate::icons::Icon::Play), "Run everything", color).on_hover_text(all_tip).clicked() && !all.is_empty() {
+                            launch(all.clone());
+                        }
+                        // pick sections
+                        let some = egui::Button::new(RichText::new("Run some…").size(11.5)).min_size(vec2(0.0, 26.0)).corner_radius(8.0).fill(faint(4));
+                        egui::menu::menu_custom_button(ui, some, |ui| {
+                            ui.set_min_width(300.0);
+                            ui.label(RichText::new("Sections to run, with the tests selected in each").size(10.5).color(MUTED()));
+                            for (i, k) in Kind::ALL.iter().enumerate() {
+                                let n = selected_in(*k);
+                                let mut on = state.bench_pick & (1 << i) != 0 && n > 0;
+                                let label = if n == 0 {
+                                    format!("{} · no test selected", k.label())
+                                } else {
+                                    format!("{} · {n} of {} tests · ≈ {}", k.label(), k.tests().len(), fmt_est(est(&[*k])))
+                                };
+                                if ui.add_enabled(n > 0, egui::Checkbox::new(&mut on, RichText::new(label).size(11.0))).changed() {
+                                    if on {
+                                        state.bench_pick |= 1 << i;
+                                    } else {
+                                        state.bench_pick &= !(1 << i);
+                                    }
+                                }
+                            }
+                            let picked: Vec<Kind> = Kind::ALL.iter().enumerate().filter(|(i, k)| state.bench_pick & (1 << i) != 0 && selected_in(**k) > 0).map(|(_, k)| *k).collect();
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                if ui.add_enabled(!picked.is_empty(), egui::Button::new(RichText::new(format!("Start {} section{} · ≈ {}", picked.len(), if picked.len() == 1 { "" } else { "s" }, fmt_est(est(&picked)))).size(11.5).strong().color(Color32::BLACK)).fill(color)).clicked() {
+                                    launch(picked.clone());
+                                    ui.close_menu();
+                                }
+                                if ui.small_button("all").clicked() {
+                                    state.bench_pick = 0x3F;
+                                }
+                                if ui.small_button("none").clicked() {
+                                    state.bench_pick = 0;
+                                }
+                            });
+                        });
+                    }
+                    ui.add_space(6.0);
+                    let st = &mut state.settings;
+                    match kind {
+                        Kind::Cpu => {
+                            ui.label(RichText::new("π").size(10.5).color(MUTED()));
+                            egui::ComboBox::from_id_salt("pi_secs").width(58.0).selected_text(format!("{} s", st.bench_pi_seconds)).show_ui(ui, |ui| {
+                                for v in [10u64, 30, 60] {
+                                    ui.selectable_value(&mut st.bench_pi_seconds, v, format!("{v} s"));
+                                }
+                            });
+                        }
+                        Kind::Storage => {
+                            ui.label(RichText::new("volume").size(10.5).color(MUTED()));
+                            let mut vol = volume.clone();
+                            egui::ComboBox::from_id_salt("bench_volume").width(180.0).selected_text(volume_label(&volumes, &vol)).show_ui(ui, |ui| {
+                                for v in &volumes {
+                                    ui.selectable_value(&mut vol, v.letter.clone(), volume_label(&volumes, &v.letter));
+                                }
+                            });
+                            if vol != volume {
+                                st.bench_volume = vol.clone();
+                                hub.lock().unwrap().volume = vol;
+                            }
+                        }
+                        Kind::Lan | Kind::Web => {
+                            ui.label(RichText::new("adapter").size(10.5).color(MUTED()));
+                            let usable: Vec<&crate::snapshot::AdapterInfo> = cx.snap.adapters.iter().filter(|a| a.up && a.kind != "loopback" && a.addresses.iter().any(|ip| ip.is_ipv4())).collect();
+                            let current = if usable.iter().any(|a| a.name == st.bench_adapter) { st.bench_adapter.clone() } else { String::new() };
+                            let shown = |name: &str| -> String {
+                                if name.is_empty() {
+                                    return "Automatic (Windows route)".to_owned();
+                                }
+                                match usable.iter().find(|a| a.name == name) {
+                                    Some(a) => format!("{} · {}", a.name, a.addresses.iter().find(|ip| ip.is_ipv4()).map(|ip| ip.to_string()).unwrap_or_default()),
+                                    None => name.to_owned(),
+                                }
+                            };
+                            let mut pick = current.clone();
+                            egui::ComboBox::from_id_salt("bench_adapter").width(260.0).selected_text(shown(&pick)).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut pick, String::new(), shown(""));
+                                for a in &usable {
+                                    let gw = a.gateways.iter().find(|g| g.is_ipv4()).map(|g| format!("gateway {g}")).unwrap_or_else(|| "no gateway".to_owned());
+                                    ui.selectable_value(&mut pick, a.name.clone(), format!("{} ({}) · {gw}", shown(&a.name), a.kind));
+                                }
+                            });
+                            if pick != current {
+                                st.bench_adapter = pick;
+                            }
+                            let tip = "Automatic: Windows picks the route (HTTPS through WinHTTP, proxy-aware). A specific adapter: every socket is bound to that adapter's address, so ping, DNS and the speed test all go out through it (plain HTTP to the same Cloudflare endpoint). Lets you compare Wi-Fi with Ethernet, or test a VPN / USB tether.";
+                            ui.label(RichText::new("?").size(10.5).color(DIM())).on_hover_text(tip);
+                        }
+                        _ => {}
+                    }
+                    if ghost_button(ui, Some(crate::icons::Icon::Sliders), "Settings", color).on_hover_text("Threads, seconds, file size, internet streams").clicked() {
+                        state.settings_view.open("Benchmarks");
+                        state.actions.open_settings = true;
+                    }
+                });
+                // ---- which tests of this section run ----
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                    ui.label(RichText::new("tests").size(10.5).color(MUTED()));
+                    let st = &mut state.settings;
+                    let mut mask = benchmarks::Test::mask_from_skip(&st.bench_skip);
+                    let before = mask;
+                    for t in kind.tests() {
+                        let on = mask & t.bit() != 0;
+                        if test_chip(ui, t.label(), on, color).on_hover_text(t.help()).clicked() && !running {
+                            mask ^= t.bit();
+                        }
+                    }
+                    if ui.small_button("all").clicked() && !running {
+                        for t in kind.tests() {
+                            mask |= t.bit();
+                        }
+                    }
+                    if ui.small_button("none").clicked() && !running {
+                        for t in kind.tests() {
+                            mask &= !t.bit();
+                        }
+                    }
+                    if mask != before {
+                        st.bench_skip = benchmarks::Test::skip_from_mask(mask);
+                        if let Ok(mut s) = hub.lock() {
+                            s.options.tests = mask;
+                        }
+                    }
+                    let n = selected_in(kind);
+                    ui.label(RichText::new(format!("{n} of {} · ≈ {}", kind.tests().len(), fmt_est(est(&[kind])))).size(10.0).color(DIM()));
+                });
+            });
+        });
+        if running && live.kind.is_some() {
+            ui.add_space(4.0);
+            sweep_bar(ui, live.kind.map(section_color).unwrap_or(color), live.fraction);
+            ui.add_space(4.0);
+            live_strip(ui, &live, live.kind.map(section_color).unwrap_or(color));
+        }
+    });
+
+    match kind {
+        Kind::Cpu => cpu_section(ui, cx, state, &results, &previous, running && live.kind == Some(Kind::Cpu), &live),
+        Kind::Ram => ram_section(ui, cx, &results, &previous),
+        Kind::Storage => storage_section(ui, cx, &results, &previous, &volumes),
+        Kind::Gpu => gpu_section(ui, cx, state, &results, &previous, &adapters, &live, running && live.kind == Some(Kind::Gpu)),
+        Kind::Lan => lan_section(ui, cx, &results, &previous),
+        Kind::Web => web_section(ui, cx, &results, &previous),
+    }
+    crate::bench_stage::show(ui.ctx(), cx, state);
+}
+
+/// Short estimate text: "18 s", "1 min 20 s", "1 h 05 min".
+fn fmt_est(secs: f64) -> String {
+    let s = secs.round().max(0.0) as u64;
+    if s < 60 {
+        format!("{s} s")
+    } else if s < 3600 {
+        format!("{} min {:02} s", s / 60, s % 60)
+    } else {
+        format!("{} h {:02} min", s / 3600, (s / 60) % 60)
+    }
+}
+
+/// Toggle chip for one test: a check square and the name; filled with the section colour when on.
+fn test_chip(ui: &mut Ui, label: &str, on: bool, color: Color32) -> egui::Response {
+    let font = FontId::proportional(10.5);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, TEXT());
+    let pad = vec2(8.0, 4.0);
+    let box_w = 14.0;
+    let size = vec2(galley.size().x + box_w + pad.x * 2.0, galley.size().y + pad.y * 2.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let painter = ui.painter();
+    let fill = if on { color.gamma_multiply(0.2) } else if response.hovered() { HOVER() } else { faint(4) };
+    painter.rect_filled(rect, 7.0, fill);
+    painter.rect_stroke(rect, 7.0, Stroke::new(1.0_f32, if on { color.gamma_multiply(0.7) } else { CARD_BORDER() }), egui::StrokeKind::Inside);
+    let sq = Rect::from_center_size(pos2(rect.left() + pad.x + 5.0, rect.center().y), vec2(10.0, 10.0));
+    if on {
+        painter.rect_filled(sq, 2.0, color);
+        painter.line_segment([pos2(sq.left() + 2.5, sq.center().y), pos2(sq.center().x - 0.5, sq.bottom() - 2.5)], Stroke::new(1.6_f32, Color32::BLACK));
+        painter.line_segment([pos2(sq.center().x - 0.5, sq.bottom() - 2.5), pos2(sq.right() - 2.0, sq.top() + 2.5)], Stroke::new(1.6_f32, Color32::BLACK));
+    } else {
+        painter.rect_stroke(sq, 2.0, Stroke::new(1.0_f32, MUTED()), egui::StrokeKind::Inside);
+    }
+    painter.galley(pos2(rect.left() + pad.x + box_w, rect.top() + pad.y), galley, if on { TEXT() } else { MUTED() });
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Card shown before a section has ever run.
+fn idle_card(ui: &mut Ui, kind: Kind, title: &str, text: &str) {
+    let color = section_color(kind);
+    if !title.is_empty() {
+        section(ui, title, None);
+    }
+    ui.horizontal(|ui| {
+        let (icon_rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+        ui.painter().rect_filled(icon_rect, 8.0, color.gamma_multiply(0.1));
+        section_icon(ui.painter(), icon_rect.shrink(7.0), kind, color.gamma_multiply(0.8), 0.0, false);
+        ui.add_space(4.0);
+        ui.vertical(|ui| {
+            ui.label(RichText::new("Not run yet").size(12.0).strong().color(MUTED()));
+            ui.add(egui::Label::new(RichText::new(text).size(10.5).color(DIM())).wrap());
+        });
+    });
+}
+
+fn volume_label(volumes: &[benchmarks::storage::Volume], letter: &str) -> String {
+    match volumes.iter().find(|v| v.letter == letter) {
+        Some(v) => format!("{} {} · {} free", v.letter, if v.label.is_empty() { v.fs.clone() } else { v.label.clone() }, fmt_gib(v.free)),
+        None => letter.to_owned(),
+    }
+}
+
+// ---- CPU -------------------------------------------------------------------------
+
+fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchmarks::Results, previous: &benchmarks::Results, running: bool, live: &Live) {
+    let mut flow = flow_salted(ui, cx, 1);
+    let r = results.cpu.as_ref();
+    let p = previous.cpu.as_ref();
+    let x = |key: &str| r.and_then(|r| benchmarks::extra(&r.extras, key));
+    let px = |key: &str| p.and_then(|p| benchmarks::extra(&p.extras, key));
+    let threads = r.map(|r| r.threads).unwrap_or(cx.info.logical_cpus.max(1));
+    flow.card(|ui| {
+        section(ui, "π DIGITS IN THE TIME BUDGET", r.map(|r| when_text(r.when, cx)).as_deref());
+        let text = if running { live.text.clone() } else { r.map(|r| r.hex_prefix.clone()).unwrap_or_default() };
+        if !text.is_empty() || running {
+            digits_ticker(ui, &text, running);
+        }
+        ui.add_space(4.0);
+        match r {
+            Some(r) => {
+                let scaling = if r.single_terms_per_s > 0.0 { r.multi_terms_per_s / r.single_terms_per_s } else { 0.0 };
+                headline_row(ui, &[
+                    (group_thousands(r.multi_digits), format!("hex digits · {} threads · {:.0} s", r.threads, r.seconds), CYAN),
+                    (group_thousands(r.single_digits), format!("hex digits · 1 thread · {:.0} s", r.seconds), BLUE),
+                    (format!("{:.1} M/s", r.multi_terms_per_s / 1e6), "series terms · all threads".to_owned(), CYAN),
+                    (format!("×{scaling:.1}"), "multi-thread scaling".to_owned(), if scaling > r.threads as f64 * 0.6 { GREEN } else { AMBER }),
+                ]);
+                ui.add_space(6.0);
+                let max = (r.multi_digits.max(r.single_digits) as f64).max(1.0);
+                result_bar(ui, "pi_single", "single thread", r.single_digits as f64, max, &format!("{} digits", group_thousands(r.single_digits)), BLUE, p.map(|p| p.single_digits as f64));
+                result_bar(ui, "pi_multi", &format!("{} threads", r.threads), r.multi_digits as f64, max, &format!("{} digits", group_thousands(r.multi_digits)), CYAN, p.map(|p| p.multi_digits as f64));
+                let rate_max = r.multi_terms_per_s.max(r.single_terms_per_s).max(1.0);
+                result_bar(ui, "rate_single", "series terms · 1 thread", r.single_terms_per_s, rate_max, &format!("{:.1} M/s", r.single_terms_per_s / 1e6), BLUE, p.map(|p| p.single_terms_per_s));
+                result_bar(ui, "rate_multi", "series terms · all", r.multi_terms_per_s, rate_max, &format!("{:.1} M/s", r.multi_terms_per_s / 1e6), CYAN, p.map(|p| p.multi_terms_per_s));
+                let verified = if r.verified { "digits verified against the known expansion" } else { "digits not verified" };
+                let decimal = format!("≈ {} decimal digits (multi)", group_thousands((r.multi_digits as f64 * 1.2041) as u64));
+                tag_row(ui, &[(verified, if r.verified { GREEN } else { RED }), (decimal.as_str(), DIM()), ("BBP digit extraction", DIM())]);
+            }
+            None if running => {
+                ui.label(RichText::new("measuring…").size(10.5).color(DIM()));
+            }
+            None => {
+                ui.add(egui::Label::new(RichText::new("The test computes hexadecimal digits of π one by one (Bailey–Borwein–Plouffe): first on one thread, then on every thread, each for the chosen time. Later digits cost more series terms, so the term rate is the score that scales with cores.").size(10.5).color(DIM())).wrap());
+            }
+        }
+    });
+    flow.card(|ui| {
+        section(ui, "FP32 FMA THROUGHPUT", Some("8-wide AVX2 FMA loop, measured"));
+        match r {
+            Some(r) => {
+                headline_row(ui, &[
+                    (format!("{:.2} TFLOPS", r.multi_gflops / 1000.0), format!("FP32 · all {} threads", r.threads), CYAN),
+                    (format!("{:.0} GFLOPS", r.single_gflops), "FP32 · one core".to_owned(), BLUE),
+                ]);
+                ui.add_space(6.0);
+                let max = r.multi_gflops.max(r.single_gflops).max(1.0);
+                result_bar(ui, "fl_single", "one core", r.single_gflops, max, &format!("{:.0} GFLOPS", r.single_gflops), BLUE, p.map(|p| p.single_gflops));
+                result_bar(ui, "fl_multi", "all cores", r.multi_gflops, max, &format!("{:.0} GFLOPS", r.multi_gflops), CYAN, p.map(|p| p.multi_gflops));
+            }
+            None => {
+                ui.label(RichText::new("Runs with the π test.").size(10.5).color(DIM()));
+            }
+        }
+    });
+    // ---- what the CPU draws ----
+    let groups: Vec<(String, Vec<(String, String)>)> = r.map(|r| vec![("software renderers".to_owned(), r.previews.clone())]).unwrap_or_default();
+    flow.card(|ui| scene_card_for(ui, state, live, running, Kind::Cpu, "WHAT THE CPU IS DRAWING", &groups));
+    // ---- rendering · 3D ----
+    flow.card(|ui| {
+        section(ui, "RAY TRACING AND 3D", Some("by the processor alone, all threads"));
+        match (x("render_mrays"), x("raster_mtris")) {
+            (Some(mrays), Some(mtris)) => {
+                headline_row(ui, &[
+                    (format!("{mrays:.0} M rays/s"), format!("flower of mirrors, {:.0} fps", x("render_fps").unwrap_or(0.0)), PURPLE),
+                    (format!("{mtris:.1} M tri/s"), format!("island, {:.0} fps", x("raster_fps").unwrap_or(0.0)), BLUE),
+                ]);
+                ui.add_space(6.0);
+                let m1 = mrays.max(px("render_mrays").unwrap_or(0.0)).max(1.0);
+                result_bar(ui, "cpu_rt", "ray tracing", mrays, m1, &format!("{mrays:.1} M rays/s"), PURPLE, px("render_mrays"));
+                let m2 = mtris.max(px("raster_mtris").unwrap_or(0.0)).max(1.0);
+                result_bar(ui, "cpu_rs", "triangles", mtris, m2, &format!("{mtris:.1} M tri/s"), BLUE, px("raster_mtris"));
+                tag_row(ui, &[("shadows", DIM()), ("reflections", DIM()), ("smooth edges", DIM()), (&format!("{threads} threads"), DIM())]);
+            }
+            _ => idle_card(ui, Kind::Cpu, "", "A flower of 1,200 mirrors by ray tracing, and an island of 41,000 triangles drawn the way games do it. No graphics card is involved: this is what the processor manages by itself."),
+        }
+    });
+    // ---- AI ----
+    flow.card(|ui| {
+        section(ui, "AI WORKLOAD", Some("FP32 · SGEMM · convolution · MLP inference"));
+        match (x("ai_gemm_gflops"), x("ai_conv_gflops"), x("ai_inferences")) {
+            (Some(gemm), Some(conv), Some(inf)) => {
+                let peak = r.map(|r| r.multi_gflops).unwrap_or(0.0);
+                headline_row(ui, &[
+                    (format!("{gemm:.0} GFLOPS"), "matrix multiply 512³".to_owned(), NV_GREEN),
+                    (format!("{conv:.0} GFLOPS"), "3×3 convolution 32-32 ch".to_owned(), GREEN),
+                    (format!("{}/s", group_thousands(inf as u64)), "MLP inferences 784-256-10".to_owned(), CYAN),
+                ]);
+                ui.add_space(6.0);
+                let max = gemm.max(conv).max(peak).max(1.0);
+                result_bar(ui, "cpu_gemm", "SGEMM", gemm, max, &format!("{gemm:.0} GFLOPS"), NV_GREEN, px("ai_gemm_gflops"));
+                result_bar(ui, "cpu_conv", "convolution", conv, max, &format!("{conv:.0} GFLOPS"), GREEN, px("ai_conv_gflops"));
+                if peak > 0.0 {
+                    result_bar(ui, "cpu_aipeak", "FMA peak · all cores", peak, max, &format!("{peak:.0} GFLOPS"), DIM(), None);
+                    ui.label(RichText::new(format!("the matrix multiply reaches {:.0} % of the FMA peak — the rest is memory traffic, the usual gap between a kernel and the peak", 100.0 * gemm / peak)).size(10.0).color(MUTED()));
+                }
+            }
+            _ => idle_card(ui, Kind::Cpu, "", "The kernels behind training and inference: a 512×512×512 FP32 matrix multiply, a 3×3 convolution layer and an MLP forward pass (batch 64), all threads."),
+        }
+    });
+    // ---- mathematics · parallel compute ----
+    flow.card(|ui| {
+        section(ui, "MATHEMATICS · PARALLEL COMPUTE", Some("prime sieve · sorting · scaling"));
+        match (x("primes_mnums"), x("sort_single"), x("sort_multi")) {
+            (Some(mnums), Some(s1), Some(sn)) => {
+                let scaling = sn / s1.max(1e-9);
+                let pi_scaling = r.map(|r| if r.single_terms_per_s > 0.0 { r.multi_terms_per_s / r.single_terms_per_s } else { 0.0 }).unwrap_or(0.0);
+                headline_row(ui, &[
+                    (format!("{mnums:.0} M/s"), "integers sieved · 1 thread".to_owned(), AMBER),
+                    (format!("{sn:.0} M keys/s"), format!("parallel sort · {threads} threads"), CYAN),
+                    (format!("×{scaling:.1}"), "sort scaling vs 1 thread".to_owned(), if scaling > 2.0 { GREEN } else { AMBER }),
+                ]);
+                ui.add_space(6.0);
+                let max = sn.max(s1).max(1.0);
+                result_bar(ui, "cpu_sort1", "sort 16 M keys · one thread", s1, max, &format!("{s1:.0} M keys/s"), BLUE, px("sort_single"));
+                result_bar(ui, "cpu_sortn", "sort 16 M keys · all threads", sn, max, &format!("{sn:.0} M keys/s"), CYAN, px("sort_multi"));
+                let primes_ok = x("primes_ok").map(|v| v > 0.5).unwrap_or(false);
+                let count = x("primes_count").map(|v| group_thousands(v as u64)).unwrap_or_default();
+                tag_row(ui, &[
+                    (&format!("{count} primes below 10⁸{}", if primes_ok { " - verified" } else { " (unexpected)" }), if primes_ok { GREEN } else { RED }),
+                    (&format!("π terms scale ×{pi_scaling:.1}"), DIM()),
+                    (if x("sort_ok").map(|v| v > 0.5).unwrap_or(false) { "parallel sort verified" } else { "sort not verified" }, DIM()),
+                ]);
+            }
+            _ => idle_card(ui, Kind::Cpu, "", "Integer mathematics: a sieve of Eratosthenes to 100 000 000 (checked against the known prime count). Parallel compute: 16 million keys sorted on one thread and on all threads, results compared."),
+        }
+    });
+    // ---- video · audio ----
+    flow.card(|ui| {
+        section(ui, "VIDEO · AUDIO ENCODING (SOFTWARE)", Some("transform stages · not a hardware encoder"));
+        match (x("video_fps"), x("audio_single_x"), x("audio_multi_x")) {
+            (Some(vfps), Some(a1), Some(an)) => {
+                headline_row(ui, &[
+                    (format!("{vfps:.0} fps"), format!("1080p intra transform · {:.0} Mpix/s", x("video_mpix").unwrap_or(0.0)), ORANGE),
+                    (format!("×{an:.0}"), "audio coder · realtime · all threads".to_owned(), PINK),
+                    (format!("×{a1:.0}"), "audio coder · realtime · 1 thread".to_owned(), PURPLE),
+                ]);
+                ui.add_space(6.0);
+                let vmax = vfps.max(px("video_fps").unwrap_or(0.0)).max(1.0);
+                result_bar(ui, "cpu_video", "video · RGB-YUV 4:2:0 · 8×8 DCT · quantisation", vfps, vmax, &format!("{vfps:.0} frames/s"), ORANGE, px("video_fps"));
+                let amax = an.max(a1).max(1.0);
+                result_bar(ui, "cpu_audio1", "audio · 2048-FFT band coder · 1 thread", a1, amax, &format!("×{a1:.0} realtime"), PURPLE, px("audio_single_x"));
+                result_bar(ui, "cpu_audion", "audio · all threads", an, amax, &format!("×{an:.0} realtime"), PINK, px("audio_multi_x"));
+                ui.label(RichText::new("These are the compute-heavy stages of an encoder (colour conversion, DCT, quantisation / windowed FFT and bit allocation) written here in Rust — comparable between machines, not the speed of a specific codec.").size(10.0).color(DIM()));
+            }
+            _ => idle_card(ui, Kind::Cpu, "", "The transform stages of a video encoder on 1920×1080 frames and of a transform audio coder on 48 kHz stereo, written in plain Rust: how fast this CPU would encode in software."),
+        }
+    });
+    cpu_spec_card(&mut flow, cx);
+    cache_spec_card(&mut flow, cx);
+}
+
+// ---- memory ----------------------------------------------------------------------
+
+fn ram_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results) {
+    let mut flow = flow_salted(ui, cx, 2);
+    let r = results.ram.as_ref();
+    let p = previous.ram.as_ref();
+    let theoretical = memory_theoretical_gbs(cx);
+    flow.card(|ui| {
+        section(ui, "BANDWIDTH", r.map(|r| when_text(r.when, cx)).as_deref());
+        match r {
+            Some(r) => {
+                let dram = r.latency.last().map(|(_, v)| *v).unwrap_or(0.0);
+                headline_row(ui, &[
+                    (format!("{:.1} GB/s", r.read_gbs), format!("read · {} threads", r.threads), PURPLE),
+                    (format!("{:.1} GB/s", r.write_gbs), "write · all threads".to_owned(), PINK),
+                    (format!("{:.1} GB/s", r.copy_gbs), "copy · all threads".to_owned(), BLUE),
+                    (if dram > 0.0 { format!("{dram:.0} ns") } else { dash() }, "DRAM latency".to_owned(), TEAL),
+                ]);
+                ui.add_space(6.0);
+                let max = [r.read_gbs, r.write_gbs, r.copy_gbs, r.single_read_gbs, r.single_write_gbs, theoretical].iter().cloned().fold(1.0, f64::max);
+                result_bar(ui, "ram_read", &format!("read · {} threads", r.threads), r.read_gbs, max, &format!("{:.1} GB/s", r.read_gbs), PURPLE, p.map(|p| p.read_gbs));
+                result_bar(ui, "ram_write", "write · all", r.write_gbs, max, &format!("{:.1} GB/s", r.write_gbs), PINK, p.map(|p| p.write_gbs));
+                result_bar(ui, "ram_copy", "copy · all", r.copy_gbs, max, &format!("{:.1} GB/s", r.copy_gbs), BLUE, p.map(|p| p.copy_gbs));
+                result_bar(ui, "ram_sread", "read · one thread", r.single_read_gbs, max, &format!("{:.1} GB/s", r.single_read_gbs), PURPLE.gamma_multiply(0.6), p.map(|p| p.single_read_gbs));
+                result_bar(ui, "ram_swrite", "write · one thread", r.single_write_gbs, max, &format!("{:.1} GB/s", r.single_write_gbs), PINK.gamma_multiply(0.6), p.map(|p| p.single_write_gbs));
+                if theoretical > 0.0 {
+                    result_bar(ui, "ram_theory", "bus ceiling (MT/s × 8 B × channels)", theoretical, max, &format!("{theoretical:.1} GB/s"), DIM(), None);
+                    ui.label(RichText::new(format!("read reaches {:.0} % of the bus ceiling", 100.0 * r.read_gbs / theoretical)).size(10.5).color(MUTED()));
+                }
+            }
+            None => {
+                idle_card(ui, Kind::Ram, "", "Streaming read, write and copy over 24 MiB buffers per thread on every thread, then one thread over 128 MiB, compared with the bus ceiling.");
+            }
+        }
+    });
+    flow.card(|ui| {
+        section(ui, "LATENCY LADDER", Some("one dependent load after another"));
+        match r {
+            Some(r) if !r.latency.is_empty() => {
+                let max = r.latency.iter().map(|(_, v)| *v).fold(1.0, f64::max);
+                for (i, (label, ns)) in r.latency.iter().enumerate() {
+                    let color = [GREEN, TEAL, CYAN, BLUE, PURPLE][i.min(4)];
+                    let prev = p.and_then(|p| p.latency.iter().find(|(k, _)| k == label).map(|(_, v)| *v));
+                    result_bar(ui, &format!("lat{i}"), label, *ns, max, &format!("{ns:.1} ns"), color, prev);
+                }
+                ui.label(RichText::new("Working sets that fit a cache show that cache's latency; the 512 MiB chase is DRAM + TLB walks, what pointer-heavy code feels.").size(9.5).color(DIM()));
+            }
+            _ => {
+                ui.label(RichText::new("Runs with the bandwidth test.").size(10.5).color(DIM()));
+            }
+        }
+    });
+    memory_spec_card(&mut flow, cx);
+}
+
+fn memory_theoretical_gbs(cx: &TabCtx) -> f64 {
+    let modules = &cx.info.smbios.memory;
+    let mts = modules.iter().map(|m| if m.configured_mts > 0 { m.configured_mts } else { m.speed_mts }).max().unwrap_or(0) as f64;
+    let channels = modules.len().clamp(1, 8) as f64;
+    let width = modules.iter().map(|m| m.data_width).filter(|w| *w > 0).max().unwrap_or(64) as f64;
+    mts * 1e6 * (width / 8.0) * channels / 1e9
+}
+
+// ---- storage ---------------------------------------------------------------------
+
+fn storage_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results, volumes: &[benchmarks::storage::Volume]) {
+    let mut flow = flow_salted(ui, cx, 3);
+    if results.storage.is_empty() {
+        flow.card(|ui| {
+            idle_card(ui, Kind::Storage, "SEQUENTIAL · RANDOM", "A 50 MB file (size in Settings) written and read in 1 MiB blocks with the Windows cache bypassed, then one second each of random 4 KiB reads and writes at queue depth 1. Pick the volume in the header.");
+        });
+    }
+    for r in &results.storage {
+        let p = previous.storage.iter().find(|x| x.volume == r.volume);
+        flow.card(|ui| {
+            section(ui, &format!("VOLUME {}", r.volume), Some(&when_text(r.when, cx)));
+            if !r.error.is_empty() {
+                ui.label(RichText::new(&r.error).size(10.5).color(RED));
+            }
+            headline_row(ui, &[
+                (format!("{:.0} MB/s", r.seq_read_mbs), "sequential read".to_owned(), ORANGE),
+                (format!("{:.0} MB/s", r.seq_write_mbs), "sequential write".to_owned(), AMBER),
+                (format!("{:.0} IOPS", r.rand_read_iops), format!("4K random read · {:.0} µs", r.rand_read_us), GREEN),
+                (format!("{:.0} IOPS", r.rand_write_iops), format!("4K random write · {:.0} µs", r.rand_write_us), TEAL),
+            ]);
+            ui.add_space(6.0);
+            let max = r.seq_read_mbs.max(r.seq_write_mbs).max(1.0);
+            result_bar(ui, &format!("sw{}", r.volume), "sequential write · 1 MiB", r.seq_write_mbs, max, &format!("{:.0} MB/s", r.seq_write_mbs), AMBER, p.map(|p| p.seq_write_mbs));
+            result_bar(ui, &format!("sr{}", r.volume), "sequential read · 1 MiB", r.seq_read_mbs, max, &format!("{:.0} MB/s", r.seq_read_mbs), ORANGE, p.map(|p| p.seq_read_mbs));
+            let imax = r.rand_read_iops.max(r.rand_write_iops).max(1.0);
+            result_bar(ui, &format!("rr{}", r.volume), "random 4K read · QD1", r.rand_read_iops, imax, &format!("{:.0} IOPS · {:.0} µs", r.rand_read_iops, r.rand_read_us), GREEN, p.map(|p| p.rand_read_iops));
+            result_bar(ui, &format!("rw{}", r.volume), "random 4K write · QD1", r.rand_write_iops, imax, &format!("{:.0} IOPS · {:.0} µs", r.rand_write_iops, r.rand_write_us), TEAL, p.map(|p| p.rand_write_iops));
+            if let Some(v) = volumes.iter().find(|v| v.letter == r.volume) {
+                if let Some(idx) = v.disk_index {
+                    if let Some(d) = cx.info.specs.disk(idx) {
+                        if let Some(pci) = &d.pci {
+                            let ceiling = crate::specs::pcie_gbs(pci.cur_gen, pci.cur_lanes) * 1000.0;
+                            if ceiling > 0.0 {
+                                ui.label(RichText::new(format!("interface {} · sequential read uses {:.0} % of the link", pci.link_text(), 100.0 * r.seq_read_mbs / ceiling)).size(10.0).color(MUTED()));
+                            }
+                        }
+                    }
+                }
+            }
+            ui.label(RichText::new(format!("{} MB file, cache bypassed; the file deleted itself", r.file_mb)).size(9.5).color(DIM()));
+        });
+    }
+    storage_spec_card(&mut flow, cx, volumes);
+}
+
+// ---- GPU -------------------------------------------------------------------------
+
+/// Loads a PNG thumbnail into the texture cache (once per path).
+pub(crate) fn preview_texture(ui: &Ui, state: &mut TabState, key: &str, path: &str) -> Option<egui::TextureHandle> {
+    if let Some(t) = state.bench_textures.get(key) {
+        return Some(t.clone());
+    }
+    let img = image::open(path).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
+    let tex = ui.ctx().load_texture(key.to_owned(), color, egui::TextureOptions::LINEAR);
+    state.bench_textures.insert(key.to_owned(), tex.clone());
+    Some(tex)
+}
+
+/// The scene the GPU is drawing right now, as a texture refreshed whenever a new frame arrives.
+pub(crate) fn live_texture(ctx: &egui::Context, state: &mut TabState, live: &Live) -> Option<egui::TextureHandle> {
+    let frame = live.frame.as_ref()?;
+    if state.bench_live_seq != live.frame_seq || !state.bench_textures.contains_key("live") {
+        let color = egui::ColorImage { size: [frame.0, frame.1], pixels: frame.2.chunks_exact(4).map(|p| Color32::from_rgb(p[0], p[1], p[2])).collect() };
+        match state.bench_textures.get_mut("live") {
+            // the same place on the graphics card is written again
+            Some(texture) => texture.set(color, egui::TextureOptions::LINEAR),
+            None => {
+                state.bench_textures.insert("live".to_owned(), ctx.load_texture("bench-live", color, egui::TextureOptions::LINEAR));
+            }
+        }
+        state.bench_live_seq = live.frame_seq;
+    }
+    state.bench_textures.get("live").cloned()
+}
+
+fn scene_card(ui: &mut Ui, state: &mut TabState, live: &Live, running: bool, results: &benchmarks::Results) {
+    // all cards draw the same: the pictures of one are enough
+    let groups: Vec<(String, Vec<(String, String)>)> = results.gpu.iter().filter(|r| !r.previews.is_empty()).take(1).map(|r| (r.name.clone(), r.previews.clone())).collect();
+    scene_card_for(ui, state, live, running, Kind::Gpu, "WHAT THE GPU IS DRAWING", &groups);
+}
+
+/// What a benchmark is drawing: the picture of the moment while it runs, the kept ones afterwards.
+/// A click opens the large view.
+fn scene_card_for(ui: &mut Ui, state: &mut TabState, live: &Live, running: bool, kind: Kind, title: &str, groups: &[(String, Vec<(String, String)>)]) {
+    let note = if running { "as it is being drawn" } else { "from the last run; click one to see it large" };
+    crate::widgets::section_icon(ui, crate::icons::Icon::Fps, title, Some(note));
+    let width = ui.available_width();
+    if running {
+        let (rect, response) = ui.allocate_exact_size(vec2(width, width * 9.0 / 16.0), Sense::click());
+        match (live_texture(ui.ctx(), state, live), live.test) {
+            (Some(texture), _) => {
+                let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                ui.painter().add(egui::epaint::RectShape::filled(rect, 8.0, Color32::WHITE).with_texture(texture.id(), whole));
+            }
+            (None, Some(test)) if test.scene().is_none() => crate::bench_pictures::draw(ui.painter(), rect, test, ui.input(|i| i.time), live, section_color(kind)),
+            _ => {
+                ui.painter().rect_filled(rect, 8.0, TRACK());
+            }
+        }
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click to watch it large").clicked() {
+            state.bench_stage.open(ui.ctx());
+        }
+        return;
+    }
+    let mut any = false;
+    for (name, previews) in groups {
+        if previews.is_empty() {
+            continue;
+        }
+        any = true;
+        if groups.len() > 1 {
+            ui.label(RichText::new(name).size(11.0).strong());
+        }
+        let gap = 8.0;
+        let columns = ((width + gap) / (150.0 + gap)).floor().clamp(1.0, previews.len() as f32);
+        let thumb_w = ((width - gap * (columns - 1.0)) / columns).min(420.0);
+        for row in previews.chunks(columns as usize) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (file, path) in row {
+                    let title = benchmarks::scene_title(file);
+                    let (rect, response) = ui.allocate_exact_size(vec2(thumb_w, thumb_w * 9.0 / 16.0 + 18.0), Sense::click());
+                    let response = named(response, title);
+                    let picture = Rect::from_min_size(rect.min, vec2(thumb_w, thumb_w * 9.0 / 16.0));
+                    match preview_texture(ui, state, path, path) {
+                        Some(texture) => {
+                            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                            ui.painter().add(egui::epaint::RectShape::filled(picture, 6.0, Color32::WHITE).with_texture(texture.id(), whole));
+                        }
+                        None => {
+                            ui.painter().rect_filled(picture, 6.0, TRACK());
+                        }
+                    }
+                    let edge = if response.hovered() { section_color(kind) } else { CARD_BORDER() };
+                    ui.painter().rect_stroke(picture, 6.0, Stroke::new(1.0_f32, edge), egui::StrokeKind::Inside);
+                    let (words, font) = fit_text(ui.painter(), title, 10.5, 9.0, thumb_w, MUTED());
+                    ui.painter().text(pos2(rect.left() + 1.0, rect.bottom() - 7.0), Align2::LEFT_CENTER, words, font, MUTED());
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        state.bench_stage.look_at(ui.ctx(), kind, path);
+                    }
+                }
+            });
+        }
+    }
+    if !any {
+        ui.label(RichText::new("The scenes appear here while the test runs, and stay as pictures afterwards.").size(10.5).color(DIM()));
+    }
+}
+
+fn gpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchmarks::Results, previous: &benchmarks::Results, adapters: &[String], live: &Live, running: bool) {
+    let mut flow = flow_salted(ui, cx, 4);
+    flow.card(|ui| scene_card(ui, state, live, running, results));
+    if results.gpu.is_empty() {
+        flow.card(|ui| {
+            idle_card(ui, Kind::Gpu, "ADAPTERS", "A flight through a city at dusk, built like a game. A studio by ray tracing. A mountain lake. City lights for the fill rate. Two galaxies of 16,384 stars that fall into each other. Then the numbers for AI and memory: matrix multiplication, convolution, copying. Every graphics card of the PC takes its turn; only its own working time is counted.");
+            for a in adapters {
+                tag_row(ui, &[(a.as_str(), NV_GREEN)]);
+            }
+        });
+    }
+    for r in &results.gpu {
+        let p = previous.gpu.iter().find(|x| x.name == r.name);
+        let live = cx.snap.gpus.iter().find(|g| g.name == r.name);
+        flow.card(|ui| {
+            section(ui, &r.name.to_uppercase(), Some(&when_text(r.when, cx)));
+            if !r.error.is_empty() {
+                ui.label(RichText::new(&r.error).size(10.5).color(RED));
+            }
+            if !r.busy_note.is_empty() {
+                tag(ui, &r.busy_note, AMBER);
+            }
+            let peak = live.and_then(|g| crate::tabs::gpu_tflops(g)).map(|(_, peak, _)| peak).unwrap_or(0.0) as f64;
+            headline_row(ui, &[
+                (format!("{:.2} TFLOPS", r.fp32_tflops), "AI · FP32 matrix multiply".to_owned(), NV_GREEN),
+                (format!("{:.0} fps", r.game_fps), "city, like a game".to_owned(), BLUE),
+                (format!("{:.0} M paths/s", benchmarks::extra(&r.extras, "trace_mpaths").unwrap_or(0.0)), "studio, ray tracing".to_owned(), PURPLE),
+                (format!("{:.0} GB/s", r.vram_gbs), "VRAM copy".to_owned(), AMBER),
+            ]);
+            ui.add_space(6.0);
+            let max = r.fp32_tflops.max(r.fp16_tflops).max(peak).max(r.fma_tflops).max(0.1);
+            result_bar(ui, &format!("gfma{}", r.name), "FP32 FMA peak · shader cores", r.fma_tflops, max, &format!("{:.2} TFLOPS", r.fma_tflops), TEAL, p.map(|p| p.fma_tflops));
+            result_bar(ui, &format!("g32{}", r.name), "AI · FP32 matrix multiply", r.fp32_tflops, max, &format!("{:.2} TFLOPS", r.fp32_tflops), NV_GREEN, p.map(|p| p.fp32_tflops));
+            if r.fp16_tflops > 0.0 {
+                result_bar(ui, &format!("g16{}", r.name), "AI · FP16 matrix multiply", r.fp16_tflops, max, &format!("{:.2} TFLOPS", r.fp16_tflops), GREEN, p.map(|p| p.fp16_tflops));
+            }
+            if peak > 0.0 {
+                result_bar(ui, &format!("gpk{}", r.name), "FP32 peak at boost clock", peak, max, &format!("{peak:.2} TFLOPS"), DIM(), None);
+            }
+            ui.add_space(4.0);
+            let traced = |r: &benchmarks::GpuResult| benchmarks::extra(&r.extras, "trace_fps").unwrap_or(0.0);
+            let fmax = r.game_fps.max(r.render_fps).max(traced(r)).max(1.0);
+            result_bar(ui, &format!("gg{}", r.name), "city, 1920×1080", r.game_fps, fmax, &format!("{:.0} fps, {:.0} M tri/s", r.game_fps, r.game_mtris_s), BLUE, p.map(|p| p.game_fps));
+            result_bar(ui, &format!("gt{}", r.name), "studio, ray tracing, 1280×720", traced(r), fmax, &format!("{:.0} fps", traced(r)), PURPLE, p.map(traced));
+            result_bar(ui, &format!("gr{}", r.name), "mountain lake, 1280×720", r.render_fps, fmax, &format!("{:.0} fps", r.render_fps), CYAN, p.map(|p| p.render_fps));
+            ui.add_space(4.0);
+            let bmax = r.vram_gbs.max(r.fill_gpix_s * 4.0).max(1.0);
+            result_bar(ui, &format!("gv{}", r.name), "VRAM copy bandwidth", r.vram_gbs, bmax, &format!("{:.0} GB/s", r.vram_gbs), AMBER, p.map(|p| p.vram_gbs));
+            result_bar(ui, &format!("gf{}", r.name), "fill rate · blended", r.fill_gpix_s * 4.0, bmax, &format!("{:.1} Gpix/s", r.fill_gpix_s), ORANGE, p.map(|p| p.fill_gpix_s * 4.0));
+        });
+        let x = |key: &str| benchmarks::extra(&r.extras, key);
+        let px = |key: &str| p.and_then(|p| benchmarks::extra(&p.extras, key));
+        if !r.extras.is_empty() {
+            flow.card(|ui| {
+                section(ui, &format!("{} · COMPUTE WORKLOADS", crate::tabs::short_gpu_name(&r.name).to_uppercase()), Some("mathematics · parallel compute · AI · video"));
+                let fp64 = x("fp64_gflops");
+                headline_row(ui, &[
+                    (x("nbody_gflops").map(|v| format!("{v:.0} GFLOPS")).unwrap_or_else(dash), format!("N-body · {:.1} G interactions/s", x("nbody_ginter").unwrap_or(0.0)), NV_GREEN),
+                    (x("conv_gflops").map(|v| format!("{v:.0} GFLOPS")).unwrap_or_else(dash), "AI · 3×3 convolution 64-64 ch".to_owned(), GREEN),
+                    (fp64.map(|v| format!("{v:.0} GFLOPS")).unwrap_or_else(|| "n/a".to_owned()), if fp64.is_some() { "FP64 peak (mathematics)".to_owned() } else { "FP64 not supported by this driver".to_owned() }, TEAL),
+                    (x("dct_fps").map(|v| format!("{} fps", group_thousands(v as u64))).unwrap_or_else(dash), "video · 1080p 8×8 DCT + quantisation".to_owned(), ORANGE),
+                ]);
+                ui.add_space(6.0);
+                let fmax = [x("nbody_gflops"), x("conv_gflops"), fp64, Some(r.fma_tflops * 1000.0)].iter().flatten().cloned().fold(1.0, f64::max);
+                result_bar(ui, &format!("gnb{}", r.name), "parallel compute · N-body 16 384 bodies", x("nbody_gflops").unwrap_or(0.0), fmax, &format!("{:.0} GFLOPS", x("nbody_gflops").unwrap_or(0.0)), NV_GREEN, px("nbody_gflops"));
+                result_bar(ui, &format!("gcv{}", r.name), "AI · convolution layer", x("conv_gflops").unwrap_or(0.0), fmax, &format!("{:.0} GFLOPS", x("conv_gflops").unwrap_or(0.0)), GREEN, px("conv_gflops"));
+                if let Some(v) = fp64 {
+                    result_bar(ui, &format!("g64{}", r.name), "FP64 dependent chains", v, fmax, &format!("{v:.0} GFLOPS"), TEAL, px("fp64_gflops"));
+                }
+                result_bar(ui, &format!("gpk2{}", r.name), "FP32 FMA peak (for scale)", r.fma_tflops * 1000.0, fmax, &format!("{:.0} GFLOPS", r.fma_tflops * 1000.0), DIM(), None);
+                ui.add_space(4.0);
+                if let Some(gbs) = x("reduce_gbs") {
+                    let m = gbs.max(r.vram_gbs).max(1.0);
+                    result_bar(ui, &format!("grd{}", r.name), &format!("parallel reduction · 16 M values · {:.1} G values/s", x("reduce_gelem").unwrap_or(0.0)), gbs, m, &format!("{gbs:.0} GB/s"), CYAN, px("reduce_gbs"));
+                    result_bar(ui, &format!("gvr{}", r.name), "VRAM copy (for scale)", r.vram_gbs, m, &format!("{:.0} GB/s", r.vram_gbs), DIM(), None);
+                }
+                ui.label(RichText::new("Compute shaders through Direct3D 11, timed with GPU timestamp queries. The video number is the DCT/quantisation stage on the shader cores, not the NVENC/AMF/QuickSync hardware encoder.").size(10.0).color(DIM()));
+            });
+        }
+    }
+    gpu_spec_card(&mut flow, cx);
+}
+
+// ---- networks --------------------------------------------------------------------
+
+fn lan_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results) {
+    let mut flow = flow_salted(ui, cx, 5);
+    let r = results.lan.as_ref();
+    let p = previous.lan.as_ref();
+    flow.card(|ui| {
+        section(ui, "GATEWAY", r.map(|r| when_text(r.when, cx)).as_deref());
+        match r {
+            Some(r) => {
+                if !r.error.is_empty() {
+                    ui.label(RichText::new(&r.error).size(10.5).color(RED));
+                }
+                let size = ((ui.available_width() - 40.0) / 3.0).clamp(96.0, 190.0);
+                ui.horizontal_wrapped(|ui| {
+                    gauge(ui, "lan_ping", size, r.ping_avg, 20.0, &format!("ping {}", r.gateway), &format!("{:.1} ms", r.ping_avg), TEAL);
+                    gauge(ui, "lan_jit", size, r.jitter, 5.0, "jitter", &format!("{:.2} ms", r.jitter), CYAN);
+                    gauge(ui, "lan_loss", size, if r.sent > 0 { 100.0 * (r.sent - r.received) as f64 / r.sent as f64 } else { 0.0 }, 10.0, "loss", &format!("{} / {}", r.received, r.sent), if r.received < r.sent { RED } else { GREEN });
+                });
+                ui.add_space(6.0);
+                let rows = vec![
+                    ("min / avg / max".to_owned(), format!("{:.2} / {:.2} / {:.2} ms", r.ping_min, r.ping_avg, r.ping_max)),
+                    ("TCP connect".to_owned(), if r.tcp_port > 0 { format!("{:.2} ms (port {})", r.tcp_connect_ms, r.tcp_port) } else { "no open TCP port on the gateway".to_owned() }),
+                    ("DNS resolver".to_owned(), if r.dns_ms > 0.0 { format!("{:.1} ms via {}", r.dns_ms, r.dns_server) } else { "no answer".to_owned() }),
+                    ("TCP stack · loopback".to_owned(), format!("{:.1} Gb/s", r.loopback_gbs)),
+                    ("adapter".to_owned(), if r.link_mbps > 0.0 { format!("{} · link {:.0} Mb/s", r.adapter, r.link_mbps) } else { r.adapter.clone() }),
+                ];
+                kv_list(ui, "lan_rows", &rows);
+                if let Some(p) = p {
+                    ui.label(RichText::new(format!("last run: ping {:.2} ms · jitter {:.2} ms · loopback {:.1} Gb/s", p.ping_avg, p.jitter, p.loopback_gbs)).size(9.5).color(DIM()));
+                }
+            }
+            None => {
+                idle_card(ui, Kind::Lan, "", "40 ICMP echoes to the default gateway every 100 ms, TCP connect to the gateway, a raw DNS query to the configured resolver, and the TCP stack over loopback.");
+            }
+        }
+    });
+    flow.card(|ui| {
+        section(ui, "TCP · DNS · LOOPBACK", Some("the local hops"));
+        match r {
+            Some(r) => {
+                headline_row(ui, &[
+                    (if r.tcp_port > 0 { format!("{:.2} ms", r.tcp_connect_ms) } else { dash() }, if r.tcp_port > 0 { format!("TCP connect · gateway port {}", r.tcp_port) } else { "TCP connect · no open port".to_owned() }, BLUE),
+                    (if r.dns_ms > 0.0 { format!("{:.1} ms", r.dns_ms) } else { dash() }, format!("DNS query · {}", r.dns_server), PURPLE),
+                    (format!("{:.1} Gb/s", r.loopback_gbs), "TCP stack over loopback".to_owned(), CYAN),
+                    (format!("{:.0} Mb/s", r.link_mbps), format!("{} link", r.adapter), GREEN),
+                ]);
+                ui.add_space(6.0);
+                let lmax = r.ping_avg.max(r.tcp_connect_ms).max(r.dns_ms).max(p.map(|p| p.ping_avg).unwrap_or(0.0)).max(1.0);
+                result_bar(ui, "lan_ping_b", "gateway ping (ICMP)", r.ping_avg, lmax, &format!("{:.2} ms", r.ping_avg), TEAL, p.map(|p| p.ping_avg));
+                if r.tcp_port > 0 {
+                    result_bar(ui, "lan_tcp_b", "TCP connect to the gateway", r.tcp_connect_ms, lmax, &format!("{:.2} ms", r.tcp_connect_ms), BLUE, p.map(|p| p.tcp_connect_ms));
+                }
+                if r.dns_ms > 0.0 {
+                    result_bar(ui, "lan_dns_b", "DNS query to the resolver", r.dns_ms, lmax, &format!("{:.1} ms", r.dns_ms), PURPLE, p.map(|p| p.dns_ms));
+                }
+                let verdict = if r.ping_avg < 2.0 { ("wired-class latency to the router", GREEN) } else if r.ping_avg < 10.0 { ("normal Wi-Fi latency", TEAL) } else if r.ping_avg < 30.0 { ("slow Wi-Fi: interference or distance", AMBER) } else { ("very slow local hop", RED) };
+                tag_row(ui, &[verdict, (if r.received < r.sent { "packets lost on the local link" } else { "no local packet loss" }, if r.received < r.sent { RED } else { DIM() })]);
+            }
+            None => {
+                ui.label(RichText::new("TCP connect time to the router, a raw DNS query to the configured resolver and the throughput of the TCP stack over loopback (which is bounded by the CPU and the network stack, not by any link).").size(10.5).color(DIM()));
+            }
+        }
+    });
+    flow.card(|ui| {
+        section(ui, "LIVE LINK", Some("all interfaces · last 90 s"));
+        let snap = cx.snap;
+        let rx: f64 = snap.nets.iter().filter_map(|n| n.rx_bps).sum();
+        let tx: f64 = snap.nets.iter().filter_map(|n| n.tx_bps).sum();
+        let recent = |key: &str| -> Vec<f32> {
+            crate::history::metric_index(key).map(|i| cx.shared.lock().map(|s| s.history.recent(i, 90)).unwrap_or_default()).unwrap_or_default()
+        };
+        let rx_hist = recent("net.rx");
+        let tx_hist = recent("net.tx");
+        let max = rx_hist.iter().chain(tx_hist.iter()).copied().filter(|v| v.is_finite()).fold(0.0f32, f32::max).max(0.1) * 1.1;
+        crate::tabs::metric_row(ui, "Download", &fmt_net_rate(rx), &rx_hist, max, GREEN);
+        crate::tabs::metric_row(ui, "Upload", &fmt_net_rate(tx), &tx_hist, max, BLUE);
+        if let Some(q) = snap.net_quality.iter().find(|q| q.label.to_ascii_lowercase().contains("gateway")).or_else(|| snap.net_quality.get(1)) {
+            ui.label(RichText::new(format!("live gateway ping {} · loss {:.0} %", q.last_ms.map(|v| format!("{v:.0} ms")).unwrap_or_else(|| "lost".to_owned()), q.loss_pct)).size(10.0).color(MUTED()));
+        }
+        ui.add_space(4.0);
+        crate::tabs::fill_history(ui, cx, &[("packets", "net.packets", CYAN, None, "/s", 0), ("TCP connections", "net.tcp", PURPLE, None, "", 0)]);
+    });
+    adapter_spec_card(&mut flow, cx);
+}
+
+fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous: &benchmarks::Results) {
+    let mut flow = flow_salted(ui, cx, 6);
+    let r = results.web.as_ref();
+    let p = previous.web.as_ref();
+    let snap = cx.snap;
+    let rx: f64 = snap.nets.iter().filter_map(|n| n.rx_bps).sum();
+    let tx: f64 = snap.nets.iter().filter_map(|n| n.tx_bps).sum();
+    let active = snap.nets.iter().filter(|n| n.bandwidth_bps.map(|l| l > 0.0 && l < 1e15).unwrap_or(false)).max_by(|a, b| {
+        (a.rx_bps.unwrap_or(0.0) + a.tx_bps.unwrap_or(0.0)).partial_cmp(&(b.rx_bps.unwrap_or(0.0) + b.tx_bps.unwrap_or(0.0))).unwrap()
+    });
+    // ---- speed ----
+    flow.card(|ui| {
+        section(ui, "INTERNET SPEED", r.map(|r| when_text(r.when, cx)).as_deref());
+        match r {
+            Some(r) => {
+                if !r.error.is_empty() {
+                    ui.label(RichText::new(&r.error).size(10.5).color(RED));
+                }
+                let route = if r.adapter.is_empty() {
+                    format!("Windows' own route · {}", if r.protocol.is_empty() { "HTTPS · WinHTTP" } else { r.protocol.as_str() })
+                } else {
+                    format!("through {} · {}", r.adapter, r.protocol)
+                };
+                tag_row(ui, &[(&route, if r.adapter.is_empty() { DIM() } else { CYAN }), (&format!("server {}", r.server), DIM())]);
+                let top = r.download_mbps.max(r.upload_mbps).max(p.map(|p| p.download_mbps.max(p.upload_mbps)).unwrap_or(0.0));
+                let scale = [50.0, 100.0, 200.0, 500.0, 1000.0, 2500.0, 10000.0].into_iter().find(|s| *s >= top * 1.1).unwrap_or(10000.0);
+                let size = ((ui.available_width() - 40.0) / 3.0).clamp(96.0, 210.0);
+                ui.horizontal_wrapped(|ui| {
+                    gauge(ui, "web_down", size, r.download_mbps, scale, "download", &format!("{:.1} Mb/s", r.download_mbps), CYAN);
+                    gauge(ui, "web_up", size, r.upload_mbps, scale, "upload", &format!("{:.1} Mb/s", r.upload_mbps), BLUE);
+                    gauge(ui, "web_ping", size, r.ping_avg, 100.0, &format!("ping {}", r.ping_target), &format!("{:.0} ms", r.ping_avg), TEAL);
+                });
+                ui.add_space(6.0);
+                let max = r.download_mbps.max(r.upload_mbps).max(p.map(|p| p.download_mbps.max(p.upload_mbps)).unwrap_or(0.0)).max(1.0);
+                result_bar(ui, "web_dl", &format!("download · {:.1} MB/s · {:.0} MB moved", r.download_mbps / 8.0, r.download_mb), r.download_mbps, max, &format!("{:.1} Mb/s", r.download_mbps), CYAN, p.map(|p| p.download_mbps));
+                result_bar(ui, "web_ul", &format!("upload · {:.1} MB/s · {:.0} MB moved", r.upload_mbps / 8.0, r.upload_mb), r.upload_mbps, max, &format!("{:.1} Mb/s", r.upload_mbps), BLUE, p.map(|p| p.upload_mbps));
+                if let Some(a) = active {
+                    if let Some(link) = a.bandwidth_bps.map(|l| l * 8.0 / 1e6).filter(|l| *l > 0.0) {
+                        let note = if link >= r.download_mbps {
+                            format!("{} link {:.0} Mb/s right now: the download used {:.0} % of it; the rest of the limit is beyond this PC", a.name, link, 100.0 * r.download_mbps / link)
+                        } else {
+                            format!("{} link rate right now {:.0} Mb/s (a Wi-Fi rate moves with the signal); the test measured {:.0} Mb/s at the time", a.name, link, r.download_mbps)
+                        };
+                        ui.add(egui::Label::new(RichText::new(note).size(10.0).color(MUTED())).wrap());
+                    }
+                }
+                if let Some(p) = p {
+                    ui.label(RichText::new(format!("last run: {:.1} / {:.1} Mb/s · ping {:.0} ms", p.download_mbps, p.upload_mbps, p.ping_avg)).size(9.5).color(DIM()));
+                }
+            }
+            None => {
+                idle_card(ui, Kind::Web, "", "DNS lookups, 20 echoes to 1.1.1.1, then HTTPS to speed.cloudflare.com: first byte, download and upload for the configured seconds and streams. Moves up to a few hundred MB on fast links.");
+            }
+        }
+    });
+    // ---- latency ----
+    flow.card(|ui| {
+        section(ui, "LATENCY · DNS · FIRST BYTE", Some("what makes pages feel slow"));
+        match r {
+            Some(r) => {
+                headline_row(ui, &[
+                    (format!("{:.0} ms", r.ping_avg), format!("ping · min {:.1} · jitter {:.2} ms", r.ping_min, r.jitter), TEAL),
+                    (format!("{:.0} ms", r.dns_ms), "DNS lookup average".to_owned(), PURPLE),
+                    (format!("{:.0} ms", r.ttfb_ms), if r.adapter.is_empty() { "HTTPS first byte".to_owned() } else { "HTTP first byte".to_owned() }, AMBER),
+                    (format!("{:.0} %", r.loss_pct), "packet loss".to_owned(), if r.loss_pct >= 1.0 { RED } else { GREEN }),
+                ]);
+                ui.add_space(6.0);
+                let max = r.ttfb_ms.max(r.ping_avg).max(r.dns_ms).max(p.map(|p| p.ttfb_ms).unwrap_or(0.0)).max(1.0);
+                result_bar(ui, "web_ping_b", "ping to 1.1.1.1 (ICMP)", r.ping_avg, max, &format!("{:.1} ms", r.ping_avg), TEAL, p.map(|p| p.ping_avg));
+                let dns_label = if r.adapter.is_empty() { "DNS lookups (system resolver)".to_owned() } else { format!("DNS queries ({} resolver)", r.adapter) };
+                let ttfb_label = if r.adapter.is_empty() { "HTTPS first byte (TLS + request + response start)" } else { "HTTP first byte (request + response start)" };
+                result_bar(ui, "web_dns_b", &dns_label, r.dns_ms, max, &format!("{:.1} ms", r.dns_ms), PURPLE, p.map(|p| p.dns_ms));
+                result_bar(ui, "web_ttfb_b", ttfb_label, r.ttfb_ms, max, &format!("{:.0} ms", r.ttfb_ms), AMBER, p.map(|p| p.ttfb_ms));
+                let verdict = if r.ping_avg < 20.0 && r.jitter < 5.0 { ("excellent for gaming and calls", GREEN) } else if r.ping_avg < 60.0 { ("fine for calls and most games", TEAL) } else if r.ping_avg < 150.0 { ("noticeable in games and video calls", AMBER) } else { ("high latency: distant or congested route", RED) };
+                tag_row(ui, &[verdict, (&format!("server {}", r.server), DIM())]);
+            }
+            None => {
+                ui.label(RichText::new("Ping, jitter and loss to 1.1.1.1, the time the system resolver needs for a lookup, and the time to the first byte of an HTTPS response — the numbers behind \"the internet feels slow\" when the speed itself is fine.").size(10.5).color(DIM()));
+            }
+        }
+    });
+    // ---- live activity ----
+    flow.card(|ui| {
+        section(ui, "LIVE NETWORK ACTIVITY", Some("all interfaces · last 90 s"));
+        let recent = |key: &str| -> Vec<f32> {
+            crate::history::metric_index(key).map(|i| cx.shared.lock().map(|s| s.history.recent(i, 90)).unwrap_or_default()).unwrap_or_default()
+        };
+        let rx_hist = recent("net.rx");
+        let tx_hist = recent("net.tx");
+        let max = rx_hist.iter().chain(tx_hist.iter()).copied().filter(|v| v.is_finite()).fold(0.0f32, f32::max).max(0.1) * 1.1;
+        crate::tabs::metric_row(ui, "Download", &fmt_net_rate(rx), &rx_hist, max, GREEN);
+        crate::tabs::metric_row(ui, "Upload", &fmt_net_rate(tx), &tx_hist, max, BLUE);
+        if let Some(a) = active {
+            ui.label(RichText::new(format!("{} · link {}", a.name, a.bandwidth_bps.filter(|l| *l > 0.0).map(fmt_link).unwrap_or_else(dash))).size(10.0).color(MUTED()));
+        }
+        if let Some(q) = snap.net_quality.first() {
+            ui.label(RichText::new(format!("live ping {} · loss {:.0} % (background probe every second)", q.last_ms.map(|v| format!("{v:.0} ms")).unwrap_or_else(|| "lost".to_owned()), q.loss_pct)).size(10.0).color(MUTED()));
+        }
+        ui.add_space(4.0);
+        crate::tabs::fill_history(ui, cx, &[("packets", "net.packets", CYAN, None, "/s", 0), ("TCP connections", "net.tcp", PURPLE, None, "", 0)]);
+    });
+    // ---- how ----
+    flow.card(|ui| {
+        section(ui, "HOW THE INTERNET TEST WORKS", None);
+        for (title, body) in [
+            ("Measured, not estimated", "Every number comes from this PC during the run: the Windows HTTP stack (WinHTTP) talks to speed.cloudflare.com, ICMP echoes go to 1.1.1.1, the lookups use the configured resolver."),
+            ("Download / upload", "Several parallel HTTPS streams each fetch or post 25 MB chunks for the configured seconds; the rate is bytes moved over the wall-clock time of the whole phase, like a browser speed test."),
+            ("Why it can differ from the plan", "Wi-Fi link rate, the router, the ISP route to Cloudflare and anything else using the line at that moment all cap the result; run it twice at a quiet moment for the best figure."),
+            ("Choosing an adapter", "With \"Automatic\" Windows picks the route and the HTTPS stack is used. Pick an adapter and every socket is bound to its address: the echoes leave from it, the DNS queries go to its resolver and the speed test runs as plain HTTP to the same endpoint through that interface - so Wi-Fi and Ethernet, a VPN or a phone tether can be measured one at a time. An adapter without a gateway reports \"unreachable network\"."),
+            ("Safe to repeat", "Nothing is stored on disk; the only cost is the data moved (up to a few hundred MB on fast links), which matters on metered connections."),
+        ] {
+            ui.label(RichText::new(title).size(11.5).strong());
+            ui.add(egui::Label::new(RichText::new(body).size(10.5).color(MUTED())).wrap());
+            ui.add_space(4.0);
+        }
+    });
+}
+
+// ---- CPU-Z style specification cards (shared with the System tab) -----------------
+
+pub fn cpu_spec_card(flow: &mut Flow, cx: &TabCtx) {
+    let c = &cx.info.specs.cpuid;
+    let t = &cx.info.specs.topology;
+    let sm = &cx.info.smbios;
+    flow.card(|ui| {
+        section(ui, "PROCESSOR", Some("CPUID · SMBIOS · Windows topology"));
+        let classes = if t.classes.len() > 1 {
+            t.classes.iter().map(|(class, n)| format!("{n} {}", if *class == t.classes[0].0 { "performance" } else { "efficient" })).collect::<Vec<_>>().join(" + ")
+        } else {
+            String::new()
+        };
+        let mut rows = vec![
+            ("Name".to_owned(), if c.brand.is_empty() { cx.info.cpu_name.clone() } else { c.brand.clone() }),
+            ("Vendor".to_owned(), format!("{}{}", c.vendor, if c.hypervisor { " · hypervisor present (Hyper-V / VBS)" } else { "" })),
+            ("Family / model / stepping".to_owned(), format!("{} / {} (0x{:X}) / {} · signature 0x{:X}", c.family, c.model, c.model, c.stepping, c.signature)),
+            ("Cores / threads".to_owned(), format!("{} cores · {} threads{}{}", t.physical_cores, t.logical, if t.smt { " · SMT" } else { "" }, if classes.is_empty() { String::new() } else { format!(" · {classes}") })),
+            ("Packages / NUMA".to_owned(), format!("{} / {}", t.packages.max(1), t.numa_nodes.max(1))),
+        ];
+        if !sm.cpu_family.is_empty() || !sm.cpu_socket.is_empty() {
+            rows.push(("Socket (SMBIOS)".to_owned(), format!("{} · family {}", sm.cpu_socket, sm.cpu_family).trim_matches(&[' ', '·'][..]).to_owned()));
+        }
+        let mut clocks = Vec::new();
+        if c.base_mhz > 0 {
+            clocks.push(format!("base {} MHz", c.base_mhz));
+        }
+        if c.max_mhz > 0 {
+            clocks.push(format!("max {} MHz", c.max_mhz));
+        }
+        if c.bus_mhz > 0 {
+            clocks.push(format!("bus {} MHz", c.bus_mhz));
+        }
+        if sm.cpu_external_mhz > 0 {
+            clocks.push(format!("external clock {} MHz", sm.cpu_external_mhz));
+        }
+        if sm.cpu_max_mhz > 0 {
+            clocks.push(format!("SMBIOS max {} MHz", sm.cpu_max_mhz));
+        }
+        if let Some(f) = cx.snap.cpu.freq_mhz {
+            clocks.push(format!("now {f:.0} MHz"));
+        }
+        rows.push(("Clocks".to_owned(), clocks.join(" · ")));
+        if sm.cpu_voltage_v > 0.0 {
+            rows.push(("Core voltage (SMBIOS)".to_owned(), format!("{:.1} V", sm.cpu_voltage_v)));
+        }
+        if c.address_bits.0 > 0 {
+            rows.push(("Address bits".to_owned(), format!("{} physical · {} virtual", c.address_bits.0, c.address_bits.1)));
+        }
+        if !sm.cpu_characteristics.is_empty() {
+            rows.push(("Characteristics".to_owned(), sm.cpu_characteristics.join(", ")));
+        }
+        kv_list(ui, "spec_cpu", &rows);
+        ui.add_space(4.0);
+        ui.label(RichText::new("INSTRUCTION SETS").size(9.5).color(DIM())).on_hover_text("What the CPU can execute (from CPUID). Hover a pill for what that extension does and which software uses it.");
+        let tags: Vec<(&str, Color32, &str)> = c
+            .features
+            .iter()
+            .map(|f| (*f, if f.starts_with("AVX-512") || f.starts_with("AMX") { PURPLE } else if f.starts_with("AVX") || *f == "FMA3" { BLUE } else { DIM() }, isa_help(f)))
+            .collect();
+        tag_row_tips(ui, &tags);
+    });
+}
+
+/// Plain-language explanation of a CPUID feature flag.
+pub fn isa_help(name: &str) -> &'static str {
+    match name {
+        "MMX" => "1997 64-bit integer SIMD. Legacy; still used by some old codecs.",
+        "SSE" => "128-bit single-precision float SIMD (1999). Baseline for every modern program.",
+        "SSE2" => "128-bit double-precision and integer SIMD. Required by 64-bit Windows itself.",
+        "SSE3" => "Horizontal adds and a few extra SIMD ops; used in codecs and physics.",
+        "SSSE3" => "Byte shuffles and absolute values in SIMD; video encoders (x264 / x265) lean on it.",
+        "SSE4.1" => "Dot products, rounding, blends and packed min/max for SIMD; image and video filters.",
+        "SSE4.2" => "String / text search and CRC32 instructions; used by parsers and checksums.",
+        "AVX" => "256-bit float SIMD (2011): twice the width of SSE for scientific and media code.",
+        "AVX2" => "256-bit integer SIMD + gather loads: the workhorse of today's codecs, compression and AI inference on the CPU.",
+        "FMA3" => "Fused multiply-add: a×b+c in one rounded step. Doubles the peak FLOPS of AVX; the FMA benchmark here uses it.",
+        "F16C" => "Conversion between 16-bit and 32-bit floats; half-precision AI weights and HDR images.",
+        "AES-NI" => "Hardware AES encryption: BitLocker, TLS, VPNs and ZIP encryption run many times faster.",
+        "PCLMULQDQ" => "Carry-less multiply: speeds up AES-GCM (TLS) and CRC calculations.",
+        "POPCNT" => "Counts set bits in one instruction; bitmaps, chess engines, databases.",
+        "MOVBE" => "Loads / stores with byte swapping; network protocols and big-endian file formats.",
+        "RDRAND" => "Hardware random numbers from the CPU for cryptographic keys.",
+        "RDSEED" => "Hardware entropy source that seeds random generators.",
+        "HTT" => "Hyper-Threading: two hardware threads share one core (8 cores show as 16 threads here).",
+        "BMI1" => "Bit-manipulation set 1: fast bit-field extraction for compression and parsers.",
+        "BMI2" => "Bit-manipulation set 2 (PDEP / PEXT, variable shifts): compression (zstd, LZ4) and chess engines.",
+        "ADX" => "Multi-precision add with two carry flags: big-number arithmetic in RSA / ECC crypto.",
+        "SHA" => "Hardware SHA-1 / SHA-256 hashing: file integrity, git, TLS certificates, blockchains.",
+        "AVX-512F" => "512-bit SIMD foundation: 2× AVX2 width for HPC, AI and media; this CPU has it, consumer Alder/Raptor Lake do not.",
+        "AVX-512DQ" => "AVX-512 double-word and quad-word integer / float conversions.",
+        "AVX-512IFMA" => "52-bit integer fused multiply-add: big-number crypto and hashing.",
+        "AVX-512CD" => "Conflict detection for vectorising loops with scattered writes (histograms).",
+        "AVX-512BW" => "AVX-512 byte and word operations: strings, image processing, video.",
+        "AVX-512VL" => "Lets AVX-512 instructions work on 128 / 256-bit registers too.",
+        "AVX-512VBMI" => "Byte permutes across 512 bits: text processing, base64, compression.",
+        "AVX-512VBMI2" => "Compress / expand bytes and words; parsing and decompression.",
+        "GFNI" => "Galois-field byte operations: AES-like ciphers, error-correcting codes, bit matrices.",
+        "VAES" => "AES on 256 / 512-bit registers: four blocks per instruction for disk and network encryption.",
+        "VPCLMULQDQ" => "Wide carry-less multiply for faster TLS and CRC.",
+        "AVX-512VNNI" => "Vector neural-network instructions: INT8 / INT16 dot products for AI inference (OpenVINO, oneDNN use it).",
+        "AVX-512BITALG" => "Bit counting and bit shuffles per byte for compression and bioinformatics.",
+        "AVX-512VPOPCNTDQ" => "Population count on 512-bit vectors.",
+        "AVX-512BF16" => "bfloat16 dot products for AI training and inference.",
+        "AVX-512FP16" => "Half-precision float arithmetic in AVX-512 (Sapphire Rapids).",
+        "AMX-TILE" | "AMX-INT8" | "AMX-BF16" => "Advanced Matrix Extensions: tile registers for matrix multiply, the AI accelerator in Sapphire Rapids and newer Xeons.",
+        "x86-64" => "64-bit mode: more than 4 GB of address space and 16 general registers.",
+        "NX" => "No-execute page protection: data pages cannot run as code (DEP).",
+        "RDTSCP" => "Serialising time-stamp counter read; precise timing and profiling (Pulse's benchmarks use it).",
+        "LZCNT" => "Count leading zeros in one instruction; compression and maths libraries.",
+        "ABM" => "Advanced bit manipulation (LZCNT + POPCNT) on AMD.",
+        "SSE4a" => "AMD's SSE4 subset: streaming stores and bit extraction.",
+        "FMA4" => "AMD four-operand fused multiply-add (Bulldozer family).",
+        "XOP" => "AMD extended operations (Bulldozer family).",
+        "TSX" | "RTM" | "HLE" => "Transactional memory for lock-free data structures (often disabled by microcode).",
+        "SGX" => "Software Guard Extensions: encrypted enclaves for secrets.",
+        "CET" => "Control-flow Enforcement: shadow stacks against return-oriented exploits.",
+        "VMX" | "SVM" | "VT-x" | "AMD-V" => "Hardware virtualisation: Hyper-V, WSL2, Docker and VirtualBox need it.",
+        "AVX-VNNI" => "INT8 / INT16 dot products on 256-bit registers for AI inference without AVX-512.",
+        "SSE4A" => "AMD's SSE4 subset: streaming stores and bit extraction.",
+        "hypervisor" => "A hypervisor is present (Hyper-V / VBS): Windows itself runs as a guest, which slightly changes timing and counters.",
+        _ => "",
+    }
+}
+
+pub fn cache_spec_card(flow: &mut Flow, cx: &TabCtx) {
+    let t = &cx.info.specs.topology;
+    let sm = &cx.info.smbios;
+    flow.card(|ui| {
+        section(ui, "CACHES", Some("Windows processor topology"));
+        if t.caches.is_empty() {
+            ui.label(RichText::new("no cache topology reported").size(10.5).color(DIM()));
+        } else {
+            // narrow cards fold the sharing into the ways column
+            let wide = ui.available_width() >= 430.0;
+            egui::Grid::new("spec_caches").num_columns(if wide { 5 } else { 4 }).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
+                for (h, on) in [("Level", true), ("Size", true), ("Count", true), ("Ways · line", true), ("Shared by", wide)] {
+                    if on {
+                        th(ui, h);
+                    }
+                }
+                ui.end_row();
+                for c in &t.caches {
+                    mono(ui, &format!("L{} {}", c.level, c.kind));
+                    mono(ui, &fmt_bytes(c.size));
+                    mono(ui, &format!("× {} = {}", c.count, fmt_bytes(c.size * c.count as u64)));
+                    if wide {
+                        mono(ui, &format!("{}-way · {} B", c.associativity, c.line));
+                        mono(ui, &format!("{} threads", c.shared_by));
+                    } else {
+                        mono(ui, &format!("{}-way · {} B · {} thr", c.associativity, c.line, c.shared_by));
+                    }
+                    ui.end_row();
+                }
+            });
+        }
+        if !sm.caches.is_empty() {
+            ui.add_space(4.0);
+            ui.label(RichText::new(format!("firmware view: {}", sm.caches.iter().map(|c| format!("{} {} {}{}", c.designation, fmt_bytes(c.size_bytes), c.kind, if c.associativity.is_empty() { String::new() } else { format!(" {}", c.associativity) })).collect::<Vec<_>>().join(" · "))).size(9.5).color(DIM()));
+        }
+    });
+}
+
+pub fn memory_spec_card(flow: &mut Flow, cx: &TabCtx) {
+    let sm = &cx.info.smbios;
+    let modules = &sm.memory;
+    flow.card(|ui| {
+        section(ui, "MEMORY", Some("SMBIOS type 16 / 17"));
+        let total: u64 = modules.iter().map(|m| m.size_bytes).sum();
+        let kind = modules.first().map(|m| m.type_name.clone()).unwrap_or_default();
+        let rated = modules.iter().map(|m| m.speed_mts).max().unwrap_or(0);
+        let configured = modules.iter().map(|m| m.configured_mts).max().unwrap_or(0);
+        let width = modules.iter().map(|m| m.data_width).max().unwrap_or(0);
+        let ecc = modules.iter().any(|m| m.total_width > m.data_width && m.data_width > 0) || sm.mem_error_correction.contains("ECC");
+        let channels = modules.len();
+        let channel_name = match channels {
+            1 => "single channel",
+            2 => "dual channel",
+            3 => "triple channel",
+            4 => "quad channel",
+            _ => "",
+        };
+        let mut rows = vec![
+            ("Installed".to_owned(), format!("{} in {} module(s) · {}{}", fmt_gib(total), channels, channel_name, if sm.mem_slots > 0 { format!(" · {} slot(s)", sm.mem_slots) } else { String::new() })),
+            ("Type".to_owned(), format!("{kind}{}{}", if width > 0 { format!(" · {width}-bit data bus") } else { String::new() }, if ecc { " · ECC" } else { "" })),
+            ("Rated speed".to_owned(), if rated > 0 { format!("{rated} MT/s ({kind}-{rated}) · DRAM clock {} MHz", rated / 2) } else { dash() }),
+            ("Configured speed".to_owned(), if configured > 0 { format!("{configured} MT/s · DRAM clock {} MHz", configured / 2) } else { dash() }),
+            ("Bus ceiling".to_owned(), {
+                let gbs = memory_theoretical_gbs(cx);
+                if gbs > 0.0 { format!("{gbs:.1} GB/s = {} MT/s × {} B × {} channel(s)", if configured > 0 { configured } else { rated }, width.max(64) / 8, channels) } else { dash() }
+            }),
+        ];
+        if sm.mem_max_capacity > 0 {
+            rows.push(("Maximum capacity".to_owned(), fmt_gib(sm.mem_max_capacity)));
+        }
+        if !sm.mem_error_correction.is_empty() {
+            rows.push(("Error correction".to_owned(), sm.mem_error_correction.clone()));
+        }
+        rows.push(("Timings (CL-tRCD-tRP-tRAS)".to_owned(), "not readable without SPD access (needs a kernel driver)".to_owned()));
+        kv_list(ui, "spec_mem", &rows);
+        if modules.is_empty() {
+            return;
+        }
+        ui.add_space(4.0);
+        // one compact line per module (CPU-Z SPD style), wrapping inside the card instead of scrolling sideways
+        for m in modules {
+            let voltage = {
+                let mut v = Vec::new();
+                if m.configured_mv > 0 {
+                    v.push(format!("{:.2} V", m.configured_mv as f32 / 1000.0));
+                }
+                if m.min_mv > 0 || m.max_mv > 0 {
+                    v.push(format!("({:.2}–{:.2} V)", m.min_mv as f32 / 1000.0, m.max_mv as f32 / 1000.0));
+                }
+                v.join(" ")
+            };
+            ui.label(RichText::new(format!("{} {}", m.locator, m.bank).trim().to_owned()).size(11.0).strong());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "{} · {} {}{} · rated {} MT/s · configured {} MT/s · {}R · {} / {} bit{}",
+                        fmt_gib(m.size_bytes),
+                        m.type_name,
+                        m.form_factor,
+                        if m.technology.is_empty() { String::new() } else { format!(" · {}", m.technology) },
+                        m.speed_mts,
+                        m.configured_mts,
+                        m.ranks,
+                        m.data_width,
+                        m.total_width,
+                        if voltage.is_empty() { String::new() } else { format!(" · {voltage}") }
+                    ))
+                    .size(10.5)
+                    .color(MUTED()),
+                )
+                .wrap(),
+            );
+            ui.add(egui::Label::new(RichText::new(format!("{} · {}{}", m.manufacturer, m.part_number, if m.serial.is_empty() { String::new() } else { format!(" · S/N {}", m.serial) })).size(10.5).color(DIM())).wrap());
+            ui.add_space(2.0);
+        }
+    });
+}
+
+pub fn storage_spec_card(flow: &mut Flow, cx: &TabCtx, volumes: &[benchmarks::storage::Volume]) {
+    let specs = &cx.info.specs;
+    flow.card(|ui| {
+        section(ui, "DRIVES", Some("NVMe identify · PCI link · SMART"));
+        let mut any = false;
+        for d in &cx.snap.disks {
+            let Some(h) = &d.health else { continue };
+            any = true;
+            let index: Option<u32> = d.name.split_whitespace().next().and_then(|s| s.parse().ok());
+            let spec = index.and_then(|i| specs.disk(i));
+            let vols: Vec<String> = volumes.iter().filter(|v| v.disk_index == index).map(|v| v.letter.clone()).collect();
+            let suffix = if vols.is_empty() || d.name.contains(':') { String::new() } else { format!("  ·  {}", vols.join(" ")) };
+            ui.label(RichText::new(format!("{}  ·  physical disk {}{}", h.model, d.name, suffix)).size(12.0).strong());
+            let mut rows = vec![("Bus".to_owned(), format!("{} · firmware {} · serial {}", h.bus_type, h.firmware, h.serial))];
+            if let Some(s) = spec {
+                if let Some(pci) = &s.pci {
+                    let gen_text = pci.link_text();
+                    rows.push(("Interface".to_owned(), format!("{}{}", gen_text, if pci.cur_gen > 0 { " per direction = link ceiling (rated speed is not stored on the drive)" } else { "" })));
+                }
+                if let Some(n) = &s.nvme {
+                    rows.push(("NVMe".to_owned(), format!("version {} · {} namespace(s) · capacity {}", n.version, n.namespaces, fmt_bytes(n.capacity_bytes as u64))));
+                    rows.push((
+                        "Transfer".to_owned(),
+                        format!(
+                            "max {} per command · sector {} B · write cache {}",
+                            if n.max_transfer_kib > 0 { format!("{} KiB", n.max_transfer_kib) } else { dash() },
+                            n.lba_bytes,
+                            if n.volatile_write_cache { "volatile (present)" } else { "none" }
+                        ),
+                    ));
+                    if !n.power_states.is_empty() {
+                        let ps: Vec<String> = n.power_states.iter().enumerate().map(|(i, (w, en, ex))| format!("PS{i} {w:.2} W ({en}/{ex} µs)")).collect();
+                        rows.push(("Power states".to_owned(), ps.join(" · ")));
+                    }
+                    if let (Some(w), Some(c)) = (n.warning_temp_c, n.critical_temp_c) {
+                        rows.push(("Thermal limits".to_owned(), format!("warning {w:.0} °C · critical {c:.0} °C")));
+                    }
+                }
+            }
+            if let Some(n) = &h.nvme {
+                rows.push(("Health".to_owned(), format!("{} % used · spare {} % · {} written · {} read · {} h on · {} power cycles · {} unsafe shutdowns · {} media errors", n.percentage_used, n.available_spare, fmt_bytes(n.data_written_bytes as u64), fmt_bytes(n.data_read_bytes as u64), n.power_on_hours, n.power_cycles, n.unsafe_shutdowns, n.media_errors)));
+            }
+            if let Some(t) = h.temperature_c {
+                rows.push(("Temperature".to_owned(), fmt_temp(t, 0)));
+            }
+            kv_list(ui, &format!("spec_disk_{}", d.name), &rows);
+            ui.add_space(6.0);
+        }
+        if !any {
+            ui.label(RichText::new("no drive identity available yet (read every 30 s)").size(10.5).color(DIM()));
+        }
+    });
+}
+
+pub fn gpu_spec_card(flow: &mut Flow, cx: &TabCtx) {
+    let specs = &cx.info.specs;
+    flow.card(|ui| {
+        section(ui, "GRAPHICS", Some("DXGI · NVML · PCI link"));
+        for gpu in &cx.snap.gpus {
+            ui.label(RichText::new(&gpu.name).size(12.0).strong());
+            let rows = gpu_spec_rows(gpu, specs);
+            kv_list(ui, &format!("spec_gpu_{}", gpu.luid), &rows);
+            ui.add_space(6.0);
+        }
+    });
+}
+
+pub fn gpu_spec_rows(gpu: &GpuSample, specs: &crate::specs::Specs) -> Vec<(String, String)> {
+    let mut rows = vec![
+        ("Vendor · IDs".to_owned(), format!("{} · vendor 0x{:04X} · device 0x{:04X}", gpu.vendor, gpu.vendor_id, gpu.device_id)),
+        ("Memory".to_owned(), format!("dedicated {} · shared {}", fmt_gib(gpu.dedicated_total), fmt_gib(gpu.shared_total))),
+    ];
+    if let Some(pci) = specs.gpu_link(gpu.vendor_id, gpu.device_id) {
+        rows.push(("Bus interface".to_owned(), pci.link_text()));
+    }
+    if let Some(n) = &gpu.nvml {
+        rows.push(("Driver".to_owned(), format!("{} · CUDA {} · VBIOS {} · bus {}", n.driver, n.cuda, n.vbios, n.bus_id)));
+        rows.push((
+            "Silicon".to_owned(),
+            format!("{} · compute capability {} · {} CUDA cores · {}-bit memory bus", n.arch, n.compute_capability, n.cuda_cores.map(|c| c.to_string()).unwrap_or_else(dash), n.mem_bus_width.map(|w| w.to_string()).unwrap_or_else(dash)),
+        ));
+        rows.push((
+            "Clocks (max)".to_owned(),
+            format!(
+                "graphics {} · SM {} · memory {} · video {} MHz",
+                n.max_clk_graphics.map(|v| v.to_string()).unwrap_or_else(dash),
+                n.max_clk_sm.map(|v| v.to_string()).unwrap_or_else(dash),
+                n.max_clk_mem.map(|v| v.to_string()).unwrap_or_else(dash),
+                n.max_clk_video.map(|v| v.to_string()).unwrap_or_else(dash)
+            ),
+        ));
+        rows.push(("Power limit".to_owned(), n.power_limit_w.map(|p| format!("{p:.0} W")).unwrap_or_else(dash)));
+    }
+    rows
+}
+
+pub fn adapter_spec_card(flow: &mut Flow, cx: &TabCtx) {
+    flow.card(|ui| {
+        section(ui, "NETWORK ADAPTERS", None);
+        for a in cx.snap.adapters.iter().filter(|a| a.kind != "loopback") {
+            let link = if a.rx_speed_bps > 0 && a.rx_speed_bps != u64::MAX { format!("{} Mb/s", a.rx_speed_bps / 1_000_000) } else { "no link".to_owned() };
+            ui.horizontal_wrapped(|ui| {
+                tag(ui, if a.up { "UP" } else { "DOWN" }, if a.up { GREEN } else { DIM() });
+                ui.label(RichText::new(format!("{} · {} · {} · {}", a.name, a.kind, link, a.mac)).size(11.0).color(if a.up { TEXT() } else { DIM() }));
+            });
+        }
+        if let Some(w) = &cx.snap.wifi {
+            ui.label(RichText::new(format!("Wi-Fi: {} · signal {} % · {} · rx {:.0} / tx {:.0} Mb/s · {}", w.ssid, w.signal_pct, w.phy, w.rx_rate_mbps, w.tx_rate_mbps, w.security)).size(10.5).color(MUTED()));
+        }
+    });
+}

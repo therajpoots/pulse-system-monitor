@@ -1,0 +1,825 @@
+//! The icon next to the clock: a small tile with one live number, a menu with the common
+//! switches, and Windows notifications. Its hidden window also catches the overlay hotkey, a
+//! second start of Pulse and the end of the Windows session.
+//!
+//! The thread sleeps in `GetMessage` and is only woken when the number on the tile changed.
+
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::ptr::null;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, SIZE, WPARAM};
+use windows_sys::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON, NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+use crate::alerts::Level;
+use crate::engine::{self, UiCmd};
+use crate::settings::UserSettings;
+use crate::snapshot::Snapshot;
+use crate::sources::win::wide;
+use crate::tabs::{gpu_load, gpu_temp, gpu_vram};
+use crate::theme::fmt_temp;
+use crate::training::Run;
+use crate::widgets::{fmt_duration, fmt_gib};
+
+pub(crate) const CLASS: &str = "PulseTrayWindow";
+const ICON_ID: u32 = 1;
+
+const CALLBACK: u32 = WM_APP + 1;
+const REFRESH: u32 = WM_APP + 2;
+const BALLOON: u32 = WM_APP + 3;
+const SCREEN_OFF: u32 = WM_APP + 4;
+
+// shell notifications windows-sys does not list
+pub(crate) const NIN_SELECT: u32 = WM_USER;
+pub(crate) const NIN_KEYSELECT: u32 = WM_USER + 1;
+const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
+
+type Rgb = (u8, u8, u8);
+
+const GREEN: Rgb = (56, 132, 32);
+const BLUE: Rgb = (30, 108, 208);
+const PURPLE: Rgb = (128, 78, 208);
+const TEAL: Rgb = (0, 126, 126);
+const AMBER: Rgb = (190, 108, 0);
+const RED: Rgb = (204, 46, 46);
+const GREY: Rgb = (86, 94, 108);
+
+/// What the icon shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Look {
+    pub on: bool,
+    /// Up to three characters; empty = the Pulse line.
+    pub text: String,
+    pub color: Rgb,
+    pub tip: String,
+}
+
+struct Balloon {
+    title: String,
+    text: String,
+    level: Level,
+}
+
+struct Shared {
+    hwnd: AtomicIsize,
+    look: Mutex<(Look, Option<Instant>)>,
+    balloons: Mutex<VecDeque<Balloon>>,
+    hotkey: Arc<AtomicBool>,
+}
+
+static SHARED: OnceLock<Shared> = OnceLock::new();
+
+/// Starts the tray window. `hotkey` is set when Ctrl+Shift+O is pressed anywhere.
+pub fn start(hotkey: Arc<AtomicBool>) {
+    let shared = Shared { hwnd: AtomicIsize::new(0), look: Mutex::default(), balloons: Mutex::default(), hotkey };
+    if SHARED.set(shared).is_ok() {
+        let _ = std::thread::Builder::new().name("tray".to_owned()).stack_size(256 << 10).spawn(|| unsafe { run() });
+    }
+}
+
+fn post(message: u32) {
+    if let Some(shared) = SHARED.get() {
+        let hwnd = shared.hwnd.load(Ordering::Acquire);
+        if hwnd != 0 {
+            unsafe {
+                PostMessageW(hwnd, message, 0, 0);
+            }
+        }
+    }
+}
+
+/// Redraws the icon when the number changed, at most every two seconds.
+pub fn set(look: Look) {
+    let Some(shared) = SHARED.get() else { return };
+    let Ok(mut current) = shared.look.lock() else { return };
+    let (old, at) = &*current;
+    let rest = at.map(|t| t.elapsed()).unwrap_or(Duration::MAX);
+    let changed = old.on != look.on
+        || (look.on && (old.text != look.text || old.color != look.color) && rest >= Duration::from_secs(2))
+        || (look.on && old.tip != look.tip && rest >= Duration::from_secs(6));
+    if changed {
+        *current = (look, Some(Instant::now()));
+        drop(current);
+        post(REFRESH);
+    }
+}
+
+/// Shows a Windows notification. False when the tray window is not there.
+pub fn notify(title: &str, text: &str, level: Level) -> bool {
+    let Some(shared) = SHARED.get() else { return false };
+    if shared.hwnd.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    if let Ok(mut queue) = shared.balloons.lock() {
+        queue.push_back(Balloon { title: title.to_owned(), text: text.to_owned(), level });
+    }
+    post(BALLOON);
+    true
+}
+
+/// Switches the screens off; a Modern Standby PC then goes to sleep.
+pub fn screen_off() {
+    post(SCREEN_OFF);
+}
+
+/// Takes the icon away (Pulse is closing).
+pub fn remove() {
+    if let Some(shared) = SHARED.get() {
+        let hwnd = shared.hwnd.load(Ordering::Acquire);
+        if hwnd != 0 {
+            unsafe {
+                Shell_NotifyIconW(NIM_DELETE, &blank(hwnd));
+            }
+        }
+    }
+}
+
+// ---- what the icon says ---------------------------------------------------------------
+
+/// Tile and tooltip for the current readings.
+pub fn look(snap: &Snapshot, set: &UserSettings, run: Option<&Run>) -> Look {
+    if !set.tray_icon {
+        return Look::default();
+    }
+    let gpu = snap.gpus.first();
+    let load = gpu.and_then(gpu_load);
+    let temp = gpu.and_then(gpu_temp);
+    let vram = gpu.map(gpu_vram).and_then(|(used, total)| used.filter(|_| total > 0).map(|used| (used, total)));
+    let vram_pct = vram.map(|(used, total)| used as f32 / total as f32 * 100.0);
+    let cpu = snap.cpu.load;
+
+    let number = |value: Option<f32>, color: Rgb| match value {
+        Some(v) => (format!("{:.0}", v.clamp(0.0, 100.0)), if v < 1.0 { GREY } else { color }),
+        None => (String::new(), GREY),
+    };
+    let (text, color) = match set.tray_value.as_str() {
+        "cpu" => number(cpu, BLUE),
+        "ram" => number(Some(snap.mem.load_pct), PURPLE),
+        "vram" => number(vram_pct, TEAL),
+        "temp" => match temp {
+            Some(c) => (fmt_temp(c, 0).chars().take_while(|c| c.is_ascii_digit()).collect(), heat(c)),
+            None => (String::new(), GREY),
+        },
+        "logo" => (String::new(), GREEN),
+        // a PC without a readable GPU still gets a number
+        _ => match load {
+            Some(load) => number(Some(load), GREEN),
+            None => number(cpu, BLUE),
+        },
+    };
+
+    let mut tip = String::from("Pulse");
+    let gpu_line: Vec<String> = [load.map(|l| format!("{l:.0} %")), temp.map(|c| fmt_temp(c, 0)), vram.map(|(used, total)| format!("{} of {}", fmt_gib(used), fmt_gib(total)))]
+        .into_iter()
+        .flatten()
+        .collect();
+    if !gpu_line.is_empty() {
+        tip += &format!("\nGPU {}", gpu_line.join(" · "));
+    }
+    let cpu_part = cpu.map(|c| format!("CPU {c:.0} % · ")).unwrap_or_default();
+    tip += &format!("\n{cpu_part}RAM {:.0} %", snap.mem.load_pct);
+    if let Some(run) = run {
+        tip += &format!("\n{}", training_line(run, snap.t_unix));
+    }
+    Look { on: true, text, color, tip }
+}
+
+/// "night_run, 2h 05m, about 40m left"
+fn training_line(run: &Run, now: f64) -> String {
+    let mut line = format!("{}, {}", run.record.title, fmt_duration(run.record.seconds(now)));
+    if let Some((left, _)) = run.time_left(now) {
+        line += &format!(", about {} left", fmt_duration(left));
+    }
+    line
+}
+
+fn heat(celsius: f32) -> Rgb {
+    match celsius {
+        c if c >= 85.0 => RED,
+        c if c >= 72.0 => AMBER,
+        c if c >= 45.0 => TEAL,
+        _ => BLUE,
+    }
+}
+
+// ---- the hidden window ----------------------------------------------------------------
+
+#[derive(Default)]
+struct Own {
+    icon: Cell<isize>,
+    /// What the present icon was drawn from.
+    drawn: Cell<Option<(u64, Rgb)>>,
+    added: Cell<bool>,
+    /// The icon is only there to carry a notification.
+    temporary: Cell<bool>,
+}
+
+thread_local! {
+    static OWN: Own = Own::default();
+}
+
+pub(crate) fn message_id(cell: &'static OnceLock<u32>, name: &str) -> u32 {
+    *cell.get_or_init(|| unsafe { RegisterWindowMessageW(wide(name).as_ptr()) })
+}
+
+/// Explorer tells every window when it built a new taskbar.
+pub(crate) fn taskbar_created() -> u32 {
+    static ID: OnceLock<u32> = OnceLock::new();
+    message_id(&ID, "TaskbarCreated")
+}
+
+/// A second start of Pulse asks the first one to come to the front.
+fn raise_message() -> u32 {
+    static ID: OnceLock<u32> = OnceLock::new();
+    message_id(&ID, "Pulse.Raise")
+}
+
+/// "Run as administrator" while a normal Pulse is running: that one saves and quits.
+fn hand_over_message() -> u32 {
+    static ID: OnceLock<u32> = OnceLock::new();
+    message_id(&ID, "Pulse.HandOver")
+}
+
+/// The tray window of the running Pulse and its process.
+fn running() -> Option<(HWND, u32)> {
+    unsafe {
+        let hwnd = FindWindowW(wide(CLASS).as_ptr(), null());
+        let mut pid = 0;
+        (hwnd != 0 && GetWindowThreadProcessId(hwnd, &mut pid) != 0).then_some((hwnd, pid))
+    }
+}
+
+/// Called by a second start: wakes the running Pulse, wherever it hides.
+pub fn raise_running() -> bool {
+    let Some((hwnd, pid)) = running() else { return false };
+    unsafe {
+        // only the program the user just started may hand the foreground on
+        AllowSetForegroundWindow(pid);
+        PostMessageW(hwnd, raise_message(), 0, 0) != 0
+    }
+}
+
+/// Called by a second start with administrator rights: asks a Pulse without them to quit.
+pub fn ask_to_hand_over() -> Option<u32> {
+    let (hwnd, pid) = running()?;
+    if crate::sources::win::is_elevated_process(pid) != Some(false) {
+        return None;
+    }
+    unsafe { (PostMessageW(hwnd, hand_over_message(), 0, 0) != 0).then_some(pid) }
+}
+
+unsafe fn run() {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
+    let Some(shared) = SHARED.get() else { return };
+    let class = wide(CLASS);
+    let module = GetModuleHandleW(null());
+    let mut wc: WNDCLASSEXW = std::mem::zeroed();
+    wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
+    wc.lpfnWndProc = Some(window_proc);
+    wc.hInstance = module;
+    wc.lpszClassName = class.as_ptr();
+    if RegisterClassExW(&wc) == 0 {
+        return;
+    }
+    // a real (never shown) top-level window: message-only windows get no broadcasts
+    let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), wide("Pulse tray").as_ptr(), WS_POPUP, 0, 0, 0, 0, 0, 0, module, null());
+    if hwnd == 0 {
+        return;
+    }
+    shared.hwnd.store(hwnd, Ordering::Release);
+    // let these through when Pulse runs as administrator and the sender does not
+    for id in [CALLBACK, raise_message(), taskbar_created()] {
+        ChangeWindowMessageFilterEx(hwnd, id, MSGFLT_ALLOW, std::ptr::null_mut());
+    }
+    dark_menus();
+    RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, b'O' as u32);
+    refresh(hwnd);
+    show_balloons(hwnd);
+    let mut msg: MSG = std::mem::zeroed();
+    while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
+unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let send = |command: UiCmd| {
+        if let Some(services) = engine::get() {
+            services.send(command);
+        }
+    };
+    match msg {
+        CALLBACK => {
+            match lparam as u32 & 0xffff {
+                NIN_SELECT | NIN_KEYSELECT => send(UiCmd::Show),
+                NIN_BALLOONUSERCLICK => send(UiCmd::OpenTab("alerts")),
+                WM_CONTEXTMENU => open_menu(hwnd, wparam as u16 as i16 as i32, (wparam >> 16) as u16 as i16 as i32),
+                _ => {}
+            }
+            0
+        }
+        REFRESH => {
+            refresh(hwnd);
+            0
+        }
+        BALLOON => {
+            show_balloons(hwnd);
+            0
+        }
+        SCREEN_OFF => {
+            DefWindowProcW(hwnd, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2);
+            0
+        }
+        WM_TIMER => {
+            KillTimer(hwnd, wparam);
+            OWN.with(|own| own.temporary.set(false));
+            refresh(hwnd);
+            0
+        }
+        WM_HOTKEY => {
+            if let Some(shared) = SHARED.get() {
+                shared.hotkey.store(true, Ordering::Relaxed);
+            }
+            if let Some(services) = engine::get() {
+                services.ctx.request_repaint_of(egui::ViewportId::ROOT);
+            }
+            0
+        }
+        WM_QUERYENDSESSION => 1,
+        WM_ENDSESSION => {
+            // Windows ends the process right after this returns
+            if wparam != 0 {
+                if let Some(services) = engine::get() {
+                    services.save_all();
+                }
+                crate::limits::finish();
+                crate::profiles::put_back(&engine::settings(), false);
+            }
+            0
+        }
+        m if m != 0 && m == taskbar_created() => {
+            OWN.with(|own| own.added.set(false));
+            refresh(hwnd);
+            0
+        }
+        m if m != 0 && m == raise_message() => {
+            send(UiCmd::Show);
+            0
+        }
+        m if m != 0 && m == hand_over_message() => {
+            send(UiCmd::Quit);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+pub(crate) fn blank(hwnd: HWND) -> NOTIFYICONDATAW {
+    let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+    data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    data.hWnd = hwnd;
+    data.uID = ICON_ID;
+    data
+}
+
+/// Copies as much as fits, whole characters only, and ends with a zero.
+pub(crate) fn put(field: &mut [u16], text: &str) {
+    let mut at = 0;
+    let mut pair = [0u16; 2];
+    for c in text.chars() {
+        let units = c.encode_utf16(&mut pair);
+        if at + units.len() >= field.len() {
+            break;
+        }
+        field[at..at + units.len()].copy_from_slice(units);
+        at += units.len();
+    }
+    field[at] = 0;
+}
+
+fn text_key(text: &str) -> u64 {
+    text.bytes().fold(1u64, |key, b| key.wrapping_mul(257).wrapping_add(b as u64))
+}
+
+unsafe fn refresh(hwnd: HWND) {
+    let Some(look) = SHARED.get().and_then(|s| s.look.lock().ok().map(|l| l.0.clone())) else { return };
+    OWN.with(|own| {
+        if !look.on && !own.temporary.get() {
+            if own.added.replace(false) {
+                Shell_NotifyIconW(NIM_DELETE, &blank(hwnd));
+            }
+            return;
+        }
+        let want = Some((text_key(&look.text), look.color));
+        let mut old = 0;
+        if own.drawn.get() != want || own.icon.get() == 0 {
+            let color = if look.on { look.color } else { GREEN };
+            let art = if look.text.is_empty() { Art::Lines(LOGO, 0.095) } else { Art::Text(&look.text) };
+            old = own.icon.replace(tile_icon(GetSystemMetrics(SM_CXSMICON).max(16), color, &art));
+            own.drawn.set(want);
+        }
+        let mut data = blank(hwnd);
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        data.uCallbackMessage = CALLBACK;
+        data.hIcon = own.icon.get();
+        put(&mut data.szTip, if look.tip.is_empty() { "Pulse" } else { &look.tip });
+        if !own.added.get() || Shell_NotifyIconW(NIM_MODIFY, &data) == 0 {
+            // also fails while Explorer is still starting: TaskbarCreated brings us back here
+            let added = Shell_NotifyIconW(NIM_ADD, &data) != 0;
+            own.added.set(added);
+            if added {
+                data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+                Shell_NotifyIconW(NIM_SETVERSION, &data);
+            }
+        }
+        if old != 0 {
+            DestroyIcon(old);
+        }
+    });
+}
+
+unsafe fn show_balloons(hwnd: HWND) {
+    let Some(shared) = SHARED.get() else { return };
+    loop {
+        let Some(balloon) = shared.balloons.lock().ok().and_then(|mut q| q.pop_front()) else { return };
+        let shown = shared.look.lock().map(|l| l.0.on).unwrap_or(false);
+        if !shown {
+            OWN.with(|own| own.temporary.set(true));
+            refresh(hwnd);
+            SetTimer(hwnd, 1, 20_000, None);
+        }
+        let (color, lines) = match balloon.level {
+            Level::Good => (GREEN, CHECK),
+            Level::Info => (BLUE, LETTER_I),
+            Level::Warn => (AMBER, EXCLAMATION),
+            Level::Bad => (RED, EXCLAMATION),
+        };
+        let icon = tile_icon(GetSystemMetrics(SM_CXICON).max(32), color, &Art::Lines(lines, 0.11));
+        let mut data = blank(hwnd);
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+        data.hBalloonIcon = icon;
+        put(&mut data.szInfoTitle, &balloon.title);
+        // an empty text would take the notification away instead of showing it
+        put(&mut data.szInfo, if balloon.text.is_empty() { " " } else { &balloon.text });
+        Shell_NotifyIconW(NIM_MODIFY, &data);
+        DestroyIcon(icon);
+    }
+}
+
+// ---- the menu -------------------------------------------------------------------------
+
+const OPEN: usize = 1;
+const QUIT: usize = 2;
+const WIDGET: usize = 3;
+const OVERLAY: usize = 4;
+const ALERTS: usize = 5;
+const UPDATE: usize = 6;
+const KEEP: usize = 10;
+const AFTER: usize = 20;
+const PROFILE: usize = 30;
+
+const KEEP_CHOICES: [(&str, &str); 3] = [("off", "Off"), ("training", "While a GPU job runs"), ("always", "Always")];
+const AFTER_CHOICES: [(&str, &str); 4] = [("none", "Do nothing"), ("sleep", "Sleep"), ("hibernate", "Hibernate"), ("shutdown", "Shut down")];
+const PROFILE_CHOICES: [(&str, &str); 4] = [("", "None"), ("training", "Heavy load"), ("gaming", "Gaming"), ("quiet", "Quiet")];
+
+pub(crate) unsafe fn item(menu: HMENU, flags: u32, id: usize, text: &str) {
+    AppendMenuW(menu, MF_STRING | flags, id, wide(&text.replace('&', "&&")).as_ptr());
+}
+
+unsafe fn choices(menu: HMENU, title: &str, first: usize, list: &[(&str, &str)], current: &str) {
+    let sub = CreatePopupMenu();
+    for (i, (key, name)) in list.iter().enumerate() {
+        item(sub, if *key == current { MF_CHECKED } else { 0 }, first + i, name);
+    }
+    item(menu, MF_POPUP, sub as usize, title);
+}
+
+unsafe fn open_menu(hwnd: HWND, x: i32, y: i32) {
+    let Some(services) = engine::get() else { return };
+    let set = engine::settings();
+    let menu = CreatePopupMenu();
+    item(menu, 0, OPEN, "Open Pulse");
+    SetMenuDefaultItem(menu, OPEN as u32, 0);
+    let now = crate::when::now();
+    if let Some(line) = services.training.lock().ok().and_then(|t| t.main_run().map(|r| training_line(r, now))) {
+        item(menu, MF_GRAYED, 0, &line);
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    choices(menu, "Keep the PC awake", KEEP, &KEEP_CHOICES, &set.keep_awake);
+    choices(menu, "When the GPU job is over", AFTER, &AFTER_CHOICES, &set.after_finish);
+    choices(menu, "Profile", PROFILE, &PROFILE_CHOICES, crate::profiles::in_force(&set));
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    let widget = services.widget_shown.load(Ordering::Relaxed);
+    item(menu, if widget { MF_CHECKED } else { 0 }, WIDGET, "Widget");
+    item(menu, if set.overlay_visible { MF_CHECKED } else { 0 }, OVERLAY, "Overlay\tCtrl+Shift+O");
+    let unseen = services.alerts.lock().map(|a| a.unseen).unwrap_or(0);
+    item(menu, 0, ALERTS, &if unseen > 0 { format!("Alerts ({unseen} new)") } else { "Alerts".to_owned() });
+    if let Some(release) = crate::update_panel::wanted(&set) {
+        item(menu, 0, UPDATE, &format!("Update to {}\u{2026}", release.version));
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    item(menu, 0, QUIT, "Quit Pulse");
+
+    // without the foreground the menu would stay open when the user clicks elsewhere
+    SetForegroundWindow(hwnd);
+    let picked = TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, x, y, hwnd, null()) as usize;
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+
+    let choice = |first: usize, list: &'static [(&'static str, &'static str)]| picked.checked_sub(first).and_then(|i| list.get(i)).map(|c| c.0);
+    let command = match picked {
+        OPEN => Some(UiCmd::Show),
+        QUIT => Some(UiCmd::Quit),
+        WIDGET => Some(UiCmd::ToggleWidget),
+        OVERLAY => Some(UiCmd::ToggleOverlay),
+        ALERTS => Some(UiCmd::OpenTab("alerts")),
+        UPDATE => Some(UiCmd::OpenUpdate),
+        KEEP..=12 => choice(KEEP, &KEEP_CHOICES).map(UiCmd::KeepAwake),
+        AFTER..=23 => choice(AFTER, &AFTER_CHOICES).map(UiCmd::AfterFinish),
+        PROFILE..=33 => choice(PROFILE, &PROFILE_CHOICES).map(|p| UiCmd::Profile(p.to_owned())),
+        _ => None,
+    };
+    if let Some(command) = command {
+        services.send(command);
+    }
+}
+
+/// Classic menus follow the dark mode of Windows only after these two exports of uxtheme were
+/// called; they have no name, but are the same in every version since 1903.
+pub(crate) unsafe fn dark_menus() {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    let build = crate::sources::win::registry_string(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|b| b.trim().parse::<u32>().ok()).unwrap_or(0);
+    if build < 18_362 {
+        return;
+    }
+    let theme = LoadLibraryExW(wide("uxtheme.dll").as_ptr(), 0, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if theme == 0 {
+        return;
+    }
+    if let (Some(allow), Some(flush)) = (GetProcAddress(theme, 135 as *const u8), GetProcAddress(theme, 136 as *const u8)) {
+        let allow: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(allow);
+        let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+        allow(1);
+        flush();
+    }
+}
+
+// ---- drawing the tile -----------------------------------------------------------------
+
+type Lines = &'static [&'static [(f32, f32)]];
+
+/// The Pulse line; coordinates are shares of the tile.
+const LOGO: Lines = &[&[(0.13, 0.52), (0.31, 0.52), (0.42, 0.24), (0.57, 0.78), (0.67, 0.42), (0.73, 0.52), (0.87, 0.52)]];
+const CHECK: Lines = &[&[(0.27, 0.52), (0.44, 0.69), (0.74, 0.33)]];
+const EXCLAMATION: Lines = &[&[(0.5, 0.25), (0.5, 0.55)], &[(0.5, 0.74), (0.5, 0.74)]];
+const LETTER_I: Lines = &[&[(0.5, 0.27), (0.5, 0.27)], &[(0.5, 0.46), (0.5, 0.75)]];
+/// A half-full battery.
+const BATTERY: Lines = &[
+    &[(0.17, 0.33), (0.74, 0.33), (0.74, 0.67), (0.17, 0.67), (0.17, 0.33)],
+    &[(0.86, 0.45), (0.86, 0.55)],
+    &[(0.32, 0.46), (0.32, 0.54)],
+    &[(0.43, 0.46), (0.43, 0.54)],
+];
+
+enum Art<'a> {
+    Text(&'a str),
+    /// Lines and their width as a share of the tile.
+    Lines(Lines, f32),
+}
+
+/// How far a point is from a line segment.
+fn distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = dx * dx + dy * dy;
+    let t = if length > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / length).clamp(0.0, 1.0) } else { 0.0 };
+    ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
+}
+
+/// How much of each pixel the lines cover, 0..1.
+fn line_coverage(size: usize, lines: Lines, width: f32) -> Vec<f32> {
+    let s = size as f32;
+    (0..size * size)
+        .map(|i| {
+            let p = ((i % size) as f32 + 0.5, (i / size) as f32 + 0.5);
+            let near = lines.iter().flat_map(|l| l.windows(2)).map(|w| distance(p, (w[0].0 * s, w[0].1 * s), (w[1].0 * s, w[1].1 * s))).fold(f32::MAX, f32::min);
+            (width * s / 2.0 + 0.5 - near).clamp(0.0, 1.0)
+        })
+        .collect()
+}
+
+/// Pixels (0xAARRGGBB, straight alpha) of a rounded tile with white art on it.
+fn tile_pixels(size: usize, color: Rgb, art: &[f32]) -> Vec<u32> {
+    let half = size as f32 / 2.0;
+    let radius = size as f32 * 0.24;
+    (0..size * size)
+        .map(|i| {
+            let x = ((i % size) as f32 + 0.5 - half).abs() - (half - radius);
+            let y = ((i / size) as f32 + 0.5 - half).abs() - (half - radius);
+            let edge = (x.max(0.0).powi(2) + y.max(0.0).powi(2)).sqrt() + x.max(y).min(0.0) - radius;
+            let alpha = (0.5 - edge).clamp(0.0, 1.0);
+            let white = art.get(i).copied().unwrap_or(0.0);
+            let mix = |c: u8| (c as f32 + (255.0 - c as f32) * white).round() as u32;
+            ((alpha * 255.0).round() as u32) << 24 | mix(color.0) << 16 | mix(color.1) << 8 | mix(color.2)
+        })
+        .collect()
+}
+
+/// Draws digits with GDI and returns how much of each pixel they cover, centred by their ink.
+unsafe fn text_coverage(size: usize, text: &str) -> Vec<f32> {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    let mut out = vec![0.0; size * size];
+    let dc = CreateCompatibleDC(0);
+    let (bitmap, bits) = pixel_bitmap(dc, size);
+    if bitmap == 0 {
+        DeleteDC(dc);
+        return out;
+    }
+    let letters: Vec<u16> = text.encode_utf16().collect();
+    let face = wide("Segoe UI");
+    let height = -(size as f32 * if letters.len() > 2 { 0.80 } else { 0.94 }).round() as i32;
+    let font = |width: i32| {
+        CreateFontW(height, width, 0, 0, FW_BOLD as i32, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_DEFAULT_PRECIS as u32, CLIP_DEFAULT_PRECIS as u32, ANTIALIASED_QUALITY as u32, 0, face.as_ptr())
+    };
+    let old_bitmap = SelectObject(dc, bitmap);
+    let mut current = font(0);
+    let old_font = SelectObject(dc, current);
+    let mut extent: SIZE = std::mem::zeroed();
+    GetTextExtentPoint32W(dc, letters.as_ptr(), letters.len() as i32, &mut extent);
+    let room = size as f32 * 0.94;
+    if extent.cx as f32 > room {
+        // too wide: the same height with narrower letters
+        let mut metrics: TEXTMETRICW = std::mem::zeroed();
+        GetTextMetricsW(dc, &mut metrics);
+        let narrow = font(((metrics.tmAveCharWidth as f32 * room / extent.cx as f32).floor() as i32).max(1));
+        SelectObject(dc, narrow);
+        DeleteObject(current);
+        current = narrow;
+        GetTextExtentPoint32W(dc, letters.as_ptr(), letters.len() as i32, &mut extent);
+    }
+    SetBkMode(dc, TRANSPARENT as i32);
+    SetTextColor(dc, 0x00ff_ffff);
+    TextOutW(dc, (size as i32 - extent.cx) / 2, (size as i32 - extent.cy) / 2, letters.as_ptr(), letters.len() as i32);
+    GdiFlush();
+    let drawn: Vec<f32> = std::slice::from_raw_parts(bits, size * size).iter().map(|p| (p >> 8 & 0xff) as f32 / 255.0).collect();
+    SelectObject(dc, old_font);
+    SelectObject(dc, old_bitmap);
+    DeleteObject(current);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+
+    let ink = |i: usize| drawn[i] > 0.25;
+    let rows: Vec<usize> = (0..size).filter(|y| (0..size).any(|x| ink(y * size + x))).collect();
+    let columns: Vec<usize> = (0..size).filter(|x| (0..size).any(|y| ink(y * size + x))).collect();
+    let shift = |used: &[usize]| match (used.first(), used.last()) {
+        (Some(first), Some(last)) => (size as i32 - 1 - (first + last) as i32).div_euclid(2),
+        _ => 0,
+    };
+    let (dx, dy) = (shift(&columns), shift(&rows));
+    for y in 0..size as i32 {
+        for x in 0..size as i32 {
+            let (from_x, from_y) = (x - dx, y - dy);
+            if (0..size as i32).contains(&from_x) && (0..size as i32).contains(&from_y) {
+                out[(y * size as i32 + x) as usize] = drawn[(from_y * size as i32 + from_x) as usize];
+            }
+        }
+    }
+    out
+}
+
+/// A 32-bit bitmap, first row on top, and its pixels.
+unsafe fn pixel_bitmap(dc: windows_sys::Win32::Graphics::Gdi::HDC, size: usize) -> (isize, *mut u32) {
+    use windows_sys::Win32::Graphics::Gdi::{CreateDIBSection, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS};
+    let mut info: BITMAPINFO = std::mem::zeroed();
+    info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = size as i32;
+    info.bmiHeader.biHeight = -(size as i32);
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    let mut bits = std::ptr::null_mut();
+    let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, 0, 0);
+    if bits.is_null() {
+        return (0, std::ptr::null_mut());
+    }
+    (bitmap, bits.cast())
+}
+
+/// For the keeper of the charge limit while Pulse is closed.
+pub(crate) unsafe fn battery_icon(size: i32) -> HICON {
+    tile_icon(size, GREEN, &Art::Lines(BATTERY, 0.085))
+}
+
+unsafe fn tile_icon(size: i32, color: Rgb, art: &Art) -> HICON {
+    use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
+    let size = size as usize;
+    let coverage = match art {
+        Art::Text(text) => text_coverage(size, text),
+        Art::Lines(lines, width) => line_coverage(size, lines, *width),
+    };
+    let pixels = tile_pixels(size, color, &coverage);
+    let (picture, bits) = pixel_bitmap(0, size);
+    if picture == 0 {
+        return 0;
+    }
+    std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits, pixels.len());
+    let empty = vec![0u8; size.div_ceil(16) * 2 * size];
+    let mask = CreateBitmap(size as i32, size as i32, 1, 1, empty.as_ptr().cast());
+    let icon = CreateIconIndirect(&ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: picture });
+    DeleteObject(mask);
+    DeleteObject(picture);
+    icon
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tile_has_round_corners_and_readable_digits() {
+        let digits = unsafe { text_coverage(20, "100") };
+        let pixels = tile_pixels(20, GREEN, &digits);
+        assert_eq!(pixels[0] >> 24, 0);
+        assert_eq!(pixels[10 * 20] >> 24, 255);
+        let white = pixels.iter().filter(|p| **p == 0xffff_ffff).count();
+        assert!((20..200).contains(&white), "{white} white pixels");
+        // centred: about as much room above as below and left as right
+        let ink: Vec<(usize, usize)> = (0..400).filter(|i| digits[*i] > 0.25).map(|i| (i % 20, i / 20)).collect();
+        let room = |values: Vec<usize>| (*values.iter().min().unwrap() as i32, 19 - *values.iter().max().unwrap() as i32);
+        let (left, right) = room(ink.iter().map(|p| p.0).collect());
+        let (top, bottom) = room(ink.iter().map(|p| p.1).collect());
+        assert!((left - right).abs() <= 1 && (top - bottom).abs() <= 1, "{left} {right} {top} {bottom}");
+    }
+
+    /// `cargo test draws_a_sheet -- --ignored` writes the tiles to a picture to look at.
+    #[test]
+    #[ignore]
+    fn draws_a_sheet() {
+        let arts = [
+            (GREEN, Art::Text("98")),
+            (GREEN, Art::Text("100")),
+            (GREY, Art::Text("0")),
+            (BLUE, Art::Text("37")),
+            (PURPLE, Art::Text("61")),
+            (TEAL, Art::Text("78")),
+            (AMBER, Art::Text("74")),
+            (RED, Art::Text("88")),
+            (GREEN, Art::Lines(LOGO, 0.095)),
+            (GREEN, Art::Lines(CHECK, 0.11)),
+            (BLUE, Art::Lines(LETTER_I, 0.11)),
+            (RED, Art::Lines(EXCLAMATION, 0.11)),
+        ];
+        let sizes = [16usize, 20, 24, 32];
+        let cell = 36;
+        let mut sheet = image::RgbaImage::from_pixel((cell * arts.len()) as u32, (cell * sizes.len()) as u32, image::Rgba([32, 32, 36, 255]));
+        for (row, size) in sizes.iter().enumerate() {
+            for (column, (color, art)) in arts.iter().enumerate() {
+                let coverage = match art {
+                    Art::Text(text) => unsafe { text_coverage(*size, text) },
+                    Art::Lines(lines, width) => line_coverage(*size, lines, *width),
+                };
+                for (i, p) in tile_pixels(*size, *color, &coverage).into_iter().enumerate() {
+                    let alpha = (p >> 24) as f32 / 255.0;
+                    let at = sheet.get_pixel_mut((column * cell + 2 + i % size) as u32, (row * cell + 2 + i / size) as u32);
+                    for (channel, shift) in [(0, 16), (1, 8), (2, 0)] {
+                        at.0[channel] = (at.0[channel] as f32 * (1.0 - alpha) + (p >> shift & 0xff) as f32 * alpha) as u8;
+                    }
+                }
+            }
+        }
+        sheet.save("shots/tray-tiles.png").unwrap();
+    }
+
+    #[test]
+    fn the_number_follows_the_setting() {
+        let mut snap = Snapshot::default();
+        snap.cpu.load = Some(37.4);
+        snap.mem.load_pct = 0.0;
+        let mut set = UserSettings { tray_icon: true, ..Default::default() };
+        set.tray_value = "cpu".to_owned();
+        let cpu = look(&snap, &set, None);
+        assert_eq!((cpu.text.as_str(), cpu.color), ("37", BLUE));
+        assert!(cpu.tip.contains("CPU 37 %"));
+        // no GPU that can be read: the processor instead of an empty tile
+        set.tray_value = "gpu".to_owned();
+        assert_eq!(look(&snap, &set, None).text, "37");
+        set.tray_value = "ram".to_owned();
+        assert_eq!(look(&snap, &set, None).color, GREY);
+        set.tray_icon = false;
+        assert!(!look(&snap, &set, None).on);
+    }
+
+    #[test]
+    fn long_texts_are_cut_between_characters() {
+        let mut field = [0xffffu16; 6];
+        put(&mut field, "ab\u{1F600}\u{1F600}\u{1F600}");
+        assert_eq!(&field[..5], &[97, 98, 0xD83D, 0xDE00, 0]);
+    }
+}

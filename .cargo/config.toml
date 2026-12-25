@@ -1,0 +1,8 @@
+# Use the MinGW tools bundled with the Rust GNU toolchain instead of whatever
+# gcc/dlltool happens to be on PATH (an old Dev-C++ install breaks linking).
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=yes"]
+
+# One file that needs nothing installed: the C runtime goes into the exe.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

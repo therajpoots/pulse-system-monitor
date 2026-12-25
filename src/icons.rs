@@ -1,0 +1,481 @@
+//! Vector icons drawn with the painter (the bundled font has no icon glyphs).
+//! Every icon fits a square `rect`; `color` is the line colour.
+
+use std::f32::consts::PI;
+
+use egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Shape, Stroke};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Icon {
+    Pulse,
+    Home,
+    Grid,
+    Search,
+    Chip,
+    Ram,
+    Disk,
+    Gauge,
+    Gear,
+    Doc,
+    Sliders,
+    Globe,
+    Battery,
+    List,
+    Clock,
+    Info,
+    Play,
+    Refresh,
+    Check,
+    Database,
+    Chart,
+    Bolt,
+    User,
+    Windows,
+    Net,
+    Thermo,
+    Fps,
+    Dot,
+    Clean,
+    Bell,
+    Brain,
+    Shield,
+    Power,
+    Moon,
+    Close,
+    Block,
+    Trash,
+    Folder,
+    Phone,
+    Warn,
+    Pause,
+    /// An arrow into a tray: hide next to the clock, save a file.
+    Tray,
+    Calendar,
+    /// Two arrows pointing away from each other: show it large.
+    Expand,
+}
+
+/// Icon that fits a card title (first matching keyword wins).
+pub fn for_title(title: &str) -> Icon {
+    let t = title.to_ascii_uppercase();
+    let has = |k: &str| t.contains(k);
+    if has("HEAVY") {
+        Icon::Gauge
+    } else if has("LIMITS") {
+        Icon::Sliders
+    } else if has("DOWNLOAD") || has("UPLOAD") {
+        Icon::Net
+    } else if t == "SPEED" {
+        Icon::Gauge
+    } else if t == "TCP" {
+        Icon::Globe
+    } else if has("ANSWER TIMES") {
+        Icon::Clock
+    } else if has("WITHOUT INTERNET") {
+        Icon::Block
+    } else if has("PROGRAMS") {
+        Icon::List
+    } else if has("OTHER ADAPTERS") {
+        Icon::Net
+    } else if has("INSTRUCTION") || has("FLOPS") {
+        Icon::Bolt
+    } else if has("CACHE") || has("DATA SOURCES") || has("DATA") {
+        Icon::Database
+    } else if has("DIGITS") || has("BANDWIDTH") || has("THROUGHPUT") || has("LATENCY") || has("SEQUENTIAL") || has("HISTORY") || has("TRAFFIC") {
+        Icon::Chart
+    } else if has("GPU") || has("NVIDIA") || has("GRAPHICS") || has("ADAPTERS") && !has("NETWORK") {
+        Icon::Chip
+    } else if has("MEMORY") || has("MODULES") {
+        Icon::Ram
+    } else if has("DISK") || has("STORAGE") || has("DRIVE") || has("VOLUME") || has("WHAT IS ON") {
+        Icon::Disk
+    } else if title == "WHEN" || title == "WHAT THE RULES WATCH" {
+        Icon::Chart
+    } else if title == "WHAT PULSE FOUND" {
+        Icon::Search
+    } else if title == "CHECKS BY AREA" {
+        Icon::Check
+    } else if title == "COUNTING" {
+        Icon::Sliders
+    } else if has("NETWORK") || has("WEBSITES") || has("INTERNET") || has("ETHERNET") || has("WI-FI") || has("WIRELESS") || has("GATEWAY") || has("LINK") || has("CONNECTIONS") || has("TALKING") || has("WHERE") {
+        Icon::Globe
+    } else if has("POWER") || has("BATTERY") || has("ENERGY") || has("CHARGE") {
+        Icon::Battery
+    } else if has("THERMAL") || has("TEMPERATURE") {
+        Icon::Thermo
+    } else if has("PROCESS") && !has("PROCESSOR") {
+        Icon::List
+    } else if has("FPS") || has("FRAME") {
+        Icon::Fps
+    } else if has("DIAGNOS") || has("FINDINGS") {
+        Icon::Search
+    } else if has("SETTINGS") || has("GENERAL") || has("LOOK") || has("OVERLAY") || has("CAPTURE") || has("THRESHOLD") || has("WIDGET") || has("BENCHMARKS") {
+        Icon::Sliders
+    } else if has("PROCESSOR") || has("CPU") || has("CORE") && !has("SCORE") || has("RYZEN") || has("INTEL") {
+        Icon::Chip
+    } else if has("SYSTEM") || has("HARDWARE") || has("OPERATING") || has("ABOUT") {
+        Icon::Gear
+    } else if has("CLOCK") || has("UPTIME") || has("TIME BREAKDOWN") {
+        Icon::Clock
+    } else if has("LOSS") || has("PROGRESS") {
+        Icon::Chart
+    } else if has("FINISHES") {
+        Icon::Moon
+    } else if has("RUN") || has("TRACKER") || has("MONITORING") || has("GPU JOB") {
+        Icon::Brain
+    } else if has("CLEAN") || has("OPTIMIZE") {
+        Icon::Clean
+    } else if has("NVML") || has("ENGINES") {
+        Icon::Chip
+    } else if has("WHAT HAPPENED") || has("ALERT") {
+        Icon::Bell
+    } else if has("TELL ME") || has("PROFILE") {
+        Icon::Sliders
+    } else if has("THIS PC") {
+        Icon::Windows
+    } else if has("PHONE") {
+        Icon::Phone
+    } else if has("STARTS WITH") || has("STARTUP") {
+        Icon::Power
+    } else if has("BLOCKED") || has("FIREWALL") {
+        Icon::Block
+    } else if has("EVENTS") || has("TROUBLE") || has("CRASH") {
+        Icon::Shield
+    } else if has("FOLDER") {
+        Icon::Folder
+    } else if has("GRAPHS") || has("BY KIND") {
+        Icon::Chart
+    } else if has("VALUES") {
+        Icon::List
+    } else if has("PATTERN") {
+        Icon::Grid
+    } else if has("FILES") || has("REPORT") {
+        Icon::Doc
+    } else if has("SCHEDULE") || has("FORECAST") || has("NEW IN") || has("IS IT FULL") || has("BY ITSELF") {
+        Icon::Calendar
+    } else if has("WHAT YOU") || has("HOW ") || has("DETAILS") {
+        Icon::Info
+    } else {
+        Icon::Dot
+    }
+}
+
+pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
+    let s = rect.width().min(rect.height());
+    let c = rect.center();
+    let w = (s * 0.09).clamp(1.2, 2.0);
+    let st = Stroke::new(w, color);
+    let thin = Stroke::new((w * 0.7).max(1.0), color.gamma_multiply(0.8));
+    let p = |dx: f32, dy: f32| -> Pos2 { pos2(c.x + s * dx, c.y + s * dy) };
+    let line = |a: Pos2, b: Pos2, stroke: Stroke| painter.line_segment([a, b], stroke);
+    let poly = |pts: Vec<Pos2>, stroke: Stroke| painter.add(Shape::line(pts, stroke));
+    let arc = |center: Pos2, radius: f32, from: f32, to: f32, steps: usize| -> Vec<Pos2> {
+        (0..=steps)
+            .map(|i| {
+                let angle = from + (to - from) * i as f32 / steps as f32;
+                center + radius * vec2(angle.cos(), angle.sin())
+            })
+            .collect()
+    };
+    match icon {
+        Icon::Pulse => {
+            poly(vec![p(-0.46, 0.0), p(-0.28, 0.0), p(-0.18, -0.3), p(-0.04, 0.34), p(0.08, -0.2), p(0.16, 0.0), p(0.46, 0.0)], Stroke::new(w * 1.1, color));
+        }
+        Icon::Home => {
+            poly(vec![p(-0.42, 0.02), p(0.0, -0.38), p(0.42, 0.02)], st);
+            poly(vec![p(-0.3, -0.08), p(-0.3, 0.38), p(0.3, 0.38), p(0.3, -0.08)], st);
+            painter.rect_stroke(Rect::from_min_max(p(-0.09, 0.1), p(0.09, 0.38)), 1.0, thin, egui::StrokeKind::Inside);
+        }
+        Icon::Grid => {
+            for (x, y) in [(-0.38, -0.38), (0.04, -0.38), (-0.38, 0.04), (0.04, 0.04)] {
+                painter.rect_stroke(Rect::from_min_size(p(x, y), vec2(s * 0.34, s * 0.34)), 2.0, st, egui::StrokeKind::Inside);
+            }
+        }
+        Icon::Search => {
+            painter.circle_stroke(p(-0.08, -0.08), s * 0.26, st);
+            line(p(0.12, 0.12), p(0.4, 0.4), Stroke::new(w * 1.3, color));
+        }
+        Icon::Chip => {
+            let body = Rect::from_min_max(p(-0.28, -0.28), p(0.28, 0.28));
+            painter.rect_stroke(body, 2.0, st, egui::StrokeKind::Inside);
+            painter.rect_stroke(body.shrink(s * 0.12), 1.0, thin, egui::StrokeKind::Inside);
+            for f in [-0.16f32, 0.0, 0.16] {
+                line(p(f, -0.28), p(f, -0.44), thin);
+                line(p(f, 0.28), p(f, 0.44), thin);
+                line(p(-0.28, f), p(-0.44, f), thin);
+                line(p(0.28, f), p(0.44, f), thin);
+            }
+        }
+        Icon::Ram => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.46, -0.22), p(0.46, 0.18)), 2.0, st, egui::StrokeKind::Inside);
+            for i in 0..5 {
+                let x = -0.36 + 0.17 * i as f32;
+                painter.rect_filled(Rect::from_min_max(p(x, -0.12), p(x + 0.1, 0.06)), 1.0, color.gamma_multiply(0.8));
+                line(p(x + 0.05, 0.18), p(x + 0.05, 0.3), thin);
+            }
+        }
+        Icon::Disk => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.44, -0.3), p(0.44, 0.3)), 3.0, st, egui::StrokeKind::Inside);
+            painter.circle_stroke(p(-0.12, 0.0), s * 0.17, st);
+            painter.circle_filled(p(-0.12, 0.0), s * 0.04, color);
+            painter.circle_filled(p(0.3, 0.16), s * 0.04, color);
+        }
+        Icon::Gauge => {
+            let r = s * 0.38;
+            let pts: Vec<Pos2> = (0..=20).map(|i| {
+                let a = std::f32::consts::PI * (1.0 + i as f32 / 20.0);
+                pos2(c.x + r * a.cos(), c.y + s * 0.12 + r * a.sin())
+            }).collect();
+            poly(pts, st);
+            line(p(0.0, 0.12), p(0.22, -0.18), Stroke::new(w * 1.2, color));
+            painter.circle_filled(p(0.0, 0.12), s * 0.05, color);
+        }
+        Icon::Gear => {
+            painter.circle_stroke(c, s * 0.2, st);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                line(pos2(c.x + s * 0.28 * a.cos(), c.y + s * 0.28 * a.sin()), pos2(c.x + s * 0.44 * a.cos(), c.y + s * 0.44 * a.sin()), Stroke::new(w * 1.3, color));
+            }
+        }
+        Icon::Doc => {
+            poly(vec![p(-0.3, -0.42), p(0.1, -0.42), p(0.3, -0.22), p(0.3, 0.42), p(-0.3, 0.42), p(-0.3, -0.42)], st);
+            poly(vec![p(0.1, -0.42), p(0.1, -0.22), p(0.3, -0.22)], thin);
+            for y in [-0.05f32, 0.1, 0.25] {
+                line(p(-0.16, y), p(0.16, y), thin);
+            }
+        }
+        Icon::Sliders => {
+            for (i, k) in [0.3f32, -0.2, 0.1].iter().enumerate() {
+                let y = -0.28 + 0.28 * i as f32;
+                line(p(-0.42, y), p(0.42, y), thin);
+                painter.circle_filled(p(*k, y), s * 0.08, color);
+            }
+        }
+        Icon::Globe => {
+            let r = s * 0.4;
+            painter.circle_stroke(c, r, st);
+            line(pos2(c.x - r, c.y), pos2(c.x + r, c.y), thin);
+            line(pos2(c.x, c.y - r), pos2(c.x, c.y + r), thin);
+            for k in [0.45f32, -0.45] {
+                let pts: Vec<Pos2> = (0..=16).map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 16.0;
+                    pos2(c.x + r * k * a.cos(), c.y + r * a.sin())
+                }).collect();
+                poly(pts, thin);
+            }
+        }
+        Icon::Battery => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.44, -0.22), p(0.34, 0.22)), 2.0, st, egui::StrokeKind::Inside);
+            painter.rect_filled(Rect::from_min_max(p(0.36, -0.1), p(0.44, 0.1)), 1.0, color);
+            painter.rect_filled(Rect::from_min_max(p(-0.38, -0.15), p(0.1, 0.15)), 1.0, color.gamma_multiply(0.8));
+        }
+        Icon::List => {
+            for y in [-0.26f32, 0.0, 0.26] {
+                painter.circle_filled(p(-0.36, y), s * 0.05, color);
+                line(p(-0.22, y), p(0.42, y), st);
+            }
+        }
+        Icon::Clock => {
+            painter.circle_stroke(c, s * 0.4, st);
+            line(c, p(0.0, -0.24), st);
+            line(c, p(0.18, 0.1), st);
+        }
+        Icon::Info => {
+            painter.circle_stroke(c, s * 0.4, st);
+            painter.circle_filled(p(0.0, -0.18), s * 0.05, color);
+            line(p(0.0, -0.04), p(0.0, 0.22), Stroke::new(w * 1.2, color));
+        }
+        Icon::Play => {
+            painter.add(Shape::convex_polygon(vec![p(-0.26, -0.38), p(0.38, 0.0), p(-0.26, 0.38)], color, Stroke::NONE));
+        }
+        Icon::Refresh => {
+            let r = s * 0.36;
+            let pts: Vec<Pos2> = (0..=18).map(|i| {
+                let a = -2.2 + 4.6 * i as f32 / 18.0;
+                pos2(c.x + r * a.cos(), c.y + r * a.sin())
+            }).collect();
+            poly(pts, st);
+            let tip = pos2(c.x + r * (2.4f32).cos(), c.y + r * (2.4f32).sin());
+            painter.add(Shape::convex_polygon(vec![tip + vec2(-s * 0.12, -s * 0.02), tip + vec2(s * 0.08, -s * 0.16), tip + vec2(0.06 * s, 0.1 * s)], color, Stroke::NONE));
+        }
+        Icon::Check => {
+            painter.circle_filled(c, s * 0.42, color.gamma_multiply(0.25));
+            painter.circle_stroke(c, s * 0.42, st);
+            poly(vec![p(-0.2, 0.02), p(-0.05, 0.18), p(0.24, -0.16)], Stroke::new(w * 1.3, color));
+        }
+        Icon::Database => {
+            for y in [-0.3f32, 0.0, 0.3] {
+                let pts: Vec<Pos2> = (0..=16).map(|i| {
+                    let a = std::f32::consts::PI * i as f32 / 16.0;
+                    pos2(c.x + s * 0.36 * a.cos(), c.y + s * y + s * 0.12 * a.sin())
+                }).collect();
+                poly(pts, if y < 0.0 { st } else { thin });
+            }
+            let top: Vec<Pos2> = (0..=16).map(|i| {
+                let a = std::f32::consts::PI + std::f32::consts::PI * i as f32 / 16.0;
+                pos2(c.x + s * 0.36 * a.cos(), c.y - s * 0.3 + s * 0.12 * a.sin())
+            }).collect();
+            poly(top, st);
+            line(p(-0.36, -0.3), p(-0.36, 0.3), st);
+            line(p(0.36, -0.3), p(0.36, 0.3), st);
+        }
+        Icon::Chart => {
+            line(p(-0.42, 0.4), p(0.42, 0.4), thin);
+            line(p(-0.42, -0.42), p(-0.42, 0.4), thin);
+            poly(vec![p(-0.34, 0.2), p(-0.12, -0.08), p(0.08, 0.06), p(0.36, -0.3)], Stroke::new(w * 1.2, color));
+        }
+        Icon::Bolt => {
+            painter.add(Shape::convex_polygon(vec![p(0.08, -0.44), p(-0.26, 0.06), p(-0.02, 0.06), p(-0.1, 0.44), p(0.26, -0.08), p(0.02, -0.08)], color, Stroke::NONE));
+        }
+        Icon::User => {
+            painter.circle_stroke(p(0.0, -0.16), s * 0.18, st);
+            let pts: Vec<Pos2> = (0..=12).map(|i| {
+                let a = std::f32::consts::PI + std::f32::consts::PI * i as f32 / 12.0;
+                pos2(c.x + s * 0.34 * a.cos(), c.y + s * 0.42 + s * 0.3 * a.sin())
+            }).collect();
+            poly(pts, st);
+        }
+        Icon::Windows => {
+            for (x, y) in [(-0.4, -0.4), (0.04, -0.4), (-0.4, 0.04), (0.04, 0.04)] {
+                painter.rect_filled(Rect::from_min_size(p(x, y), vec2(s * 0.36, s * 0.36)), 1.0, color);
+            }
+        }
+        Icon::Net => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.44, 0.1), p(0.44, 0.38)), 2.0, st, egui::StrokeKind::Inside);
+            line(p(0.0, 0.1), p(0.0, -0.2), st);
+            for i in 1..=2 {
+                let r = s * 0.16 * i as f32;
+                let pts: Vec<Pos2> = (0..=10).map(|k| {
+                    let a = -2.3 + 1.5 * k as f32 / 10.0;
+                    pos2(c.x + r * a.cos(), c.y - s * 0.2 + r * a.sin())
+                }).collect();
+                poly(pts, thin);
+            }
+        }
+        Icon::Thermo => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.1, -0.44), p(0.1, 0.1)), 4.0, st, egui::StrokeKind::Inside);
+            painter.circle_stroke(p(0.0, 0.24), s * 0.18, st);
+            painter.circle_filled(p(0.0, 0.24), s * 0.1, color);
+            line(p(0.0, 0.1), p(0.0, -0.2), Stroke::new(w * 1.5, color));
+        }
+        Icon::Fps => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.44, -0.3), p(0.44, 0.22)), 2.0, st, egui::StrokeKind::Inside);
+            line(p(-0.2, 0.4), p(0.2, 0.4), st);
+            line(p(0.0, 0.22), p(0.0, 0.4), thin);
+            poly(vec![p(-0.32, 0.06), p(-0.16, -0.12), p(0.0, 0.0), p(0.14, -0.18), p(0.3, -0.06)], thin);
+        }
+        Icon::Dot => {
+            painter.circle_filled(c, s * 0.14, color);
+        }
+        Icon::Clean => {
+            // a four-point sparkle with a small companion: "fresh"
+            let star = |center: Pos2, r: f32, alpha: f32| {
+                let pts: Vec<Pos2> = (0..8)
+                    .map(|i| {
+                        let a = i as f32 * std::f32::consts::FRAC_PI_4 - std::f32::consts::FRAC_PI_2;
+                        let rr = if i % 2 == 0 { r } else { r * 0.38 };
+                        pos2(center.x + rr * a.cos(), center.y + rr * a.sin())
+                    })
+                    .collect();
+                painter.add(Shape::convex_polygon(pts, color.gamma_multiply(alpha), Stroke::NONE));
+            };
+            star(pos2(c.x - s * 0.08, c.y + s * 0.05), s * 0.38, 1.0);
+            star(pos2(c.x + s * 0.28, c.y - s * 0.26), s * 0.16, 0.8);
+        }
+        Icon::Bell => {
+            let mut rim = vec![p(-0.36, 0.22), p(-0.27, 0.1)];
+            rim.extend(arc(p(0.0, -0.1), s * 0.27, PI, 2.0 * PI, 12));
+            rim.extend([p(0.27, 0.1), p(0.36, 0.22)]);
+            painter.add(Shape::closed_line(rim, st));
+            line(p(0.0, -0.37), p(0.0, -0.44), st);
+            painter.circle_filled(p(0.0, 0.34), s * 0.07, color);
+        }
+        Icon::Brain => {
+            // a small network: three inputs, two in the middle, one answer
+            for from in [-0.28f32, 0.0, 0.28] {
+                for to in [-0.16f32, 0.16] {
+                    line(p(-0.36, from), p(0.0, to), thin);
+                }
+            }
+            for from in [-0.16f32, 0.16] {
+                line(p(0.0, from), p(0.36, 0.0), thin);
+            }
+            for (x, y) in [(-0.36, -0.28), (-0.36, 0.0), (-0.36, 0.28), (0.0, -0.16), (0.0, 0.16), (0.36, 0.0)] {
+                painter.circle_filled(p(x, y), s * 0.08, color);
+            }
+        }
+        Icon::Shield => {
+            let edge = [(0.0f32, -0.44f32), (0.34, -0.3), (0.34, 0.02), (0.3, 0.18), (0.18, 0.32), (0.0, 0.44)];
+            let mut outline: Vec<Pos2> = edge.iter().map(|&(x, y)| p(x, y)).collect();
+            outline.extend(edge[1..5].iter().rev().map(|&(x, y)| p(-x, y)));
+            painter.add(Shape::closed_line(outline, st));
+            poly(vec![p(-0.15, 0.0), p(-0.03, 0.13), p(0.17, -0.12)], st);
+        }
+        Icon::Power => {
+            poly(arc(p(0.0, 0.04), s * 0.34, -PI / 2.0 + 0.65, 1.5 * PI - 0.65, 20), st);
+            line(p(0.0, -0.42), p(0.0, -0.02), st);
+        }
+        Icon::Moon => {
+            let mut outline = arc(c, s * 0.38, 0.301, 4.6765, 20);
+            // without the two ends: a point that comes twice makes the line shoot out of the sign
+            let inside = arc(p(0.17, -0.13), s * 0.31, 4.0784, 0.8991, 14);
+            outline.extend_from_slice(&inside[1..inside.len() - 1]);
+            painter.add(Shape::closed_line(outline, st));
+        }
+        Icon::Close => {
+            line(p(-0.28, -0.28), p(0.28, 0.28), st);
+            line(p(0.28, -0.28), p(-0.28, 0.28), st);
+        }
+        Icon::Block => {
+            painter.circle_stroke(c, s * 0.38, st);
+            line(p(-0.27, -0.27), p(0.27, 0.27), st);
+        }
+        Icon::Trash => {
+            line(p(-0.36, -0.26), p(0.36, -0.26), st);
+            poly(vec![p(-0.12, -0.26), p(-0.12, -0.4), p(0.12, -0.4), p(0.12, -0.26)], thin);
+            poly(vec![p(-0.26, -0.26), p(-0.2, 0.42), p(0.2, 0.42), p(0.26, -0.26)], st);
+            for x in [-0.08f32, 0.08] {
+                line(p(x, -0.1), p(x, 0.27), thin);
+            }
+        }
+        Icon::Folder => {
+            let outline = [(-0.42f32, 0.32f32), (-0.42, -0.3), (-0.12, -0.3), (-0.02, -0.18), (0.42, -0.18), (0.42, 0.32)];
+            painter.add(Shape::closed_line(outline.iter().map(|&(x, y)| p(x, y)).collect(), st));
+        }
+        Icon::Phone => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.24, -0.44), p(0.24, 0.44)), 3.0, st, egui::StrokeKind::Inside);
+            line(p(-0.07, 0.31), p(0.07, 0.31), st);
+        }
+        Icon::Warn => {
+            painter.add(Shape::closed_line(vec![p(0.0, -0.4), p(0.44, 0.36), p(-0.44, 0.36)], st));
+            line(p(0.0, -0.14), p(0.0, 0.1), st);
+            painter.circle_filled(p(0.0, 0.23), s * 0.045, color);
+        }
+        Icon::Pause => {
+            for x in [-0.24f32, 0.08] {
+                painter.rect_filled(Rect::from_min_max(p(x, -0.32), p(x + 0.16, 0.32)), 1.0, color);
+            }
+        }
+        Icon::Tray => {
+            line(p(0.0, -0.42), p(0.0, 0.14), st);
+            poly(vec![p(-0.2, -0.06), p(0.0, 0.14), p(0.2, -0.06)], st);
+            poly(vec![p(-0.42, 0.08), p(-0.42, 0.38), p(0.42, 0.38), p(0.42, 0.08)], st);
+        }
+        Icon::Expand => {
+            line(p(-0.38, 0.38), p(-0.07, 0.07), st);
+            line(p(0.07, -0.07), p(0.38, -0.38), st);
+            poly(vec![p(-0.38, 0.06), p(-0.38, 0.38), p(-0.06, 0.38)], st);
+            poly(vec![p(0.06, -0.38), p(0.38, -0.38), p(0.38, -0.06)], st);
+        }
+        Icon::Calendar => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.4, -0.32), p(0.4, 0.4)), 2.0, st, egui::StrokeKind::Inside);
+            line(p(-0.4, -0.12), p(0.4, -0.12), thin);
+            for x in [-0.2f32, 0.2] {
+                line(p(x, -0.44), p(x, -0.24), st);
+            }
+            for (x, y) in [(-0.2, 0.05), (0.0, 0.05), (0.2, 0.05), (-0.2, 0.22), (0.0, 0.22)] {
+                painter.circle_filled(p(x, y), s * 0.04, color);
+            }
+        }
+    }
+}

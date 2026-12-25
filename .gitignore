@@ -1,0 +1,13 @@
+# build output
+/target/
+*.exe
+*.pdb
+
+# made on the developer's PC, not part of the source
+/test-run/
+/shots/
+/backups/
+/tools/
+/Pulse-data/
+/MICROSOFT_SUBMISSION.txt
+/screenshot.png

@@ -1,0 +1,88 @@
+# A tag like v0.5.0 makes a release: built from the tagged source on a clean machine of GitHub,
+# tested, and published with its notes from CHANGELOG.md. Pulse finds it by itself ("Update").
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The tag is the version of the program
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME, but Cargo.toml says $version" }
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustc -Vv
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Release build
+        run: cargo build --release --locked
+
+      - name: The program starts
+        shell: pwsh
+        run: |
+          ./.github/start-check.ps1 target/release/pulse.exe
+          Copy-Item target/release/pulse.exe Pulse.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-windows
+          path: Pulse.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: program-*
+          path: files
+          merge-multiple: true
+
+      # proof that the files come from this source: gh attestation verify Pulse.exe --repo <this one>
+      - uses: actions/attest-build-provenance@v4
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-path: files/*
+
+      - name: Notes from the changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v wanted="$version" '/^## /{ inside = ($2 == wanted); next } inside' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md says nothing about $version"; exit 1; }
+          (cd files && sha256sum *) | tee SHA256SUMS.txt
+
+      # visible only when all files are there: Pulse on other PCs looks for them right away
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Pulse ${GITHUB_REF_NAME#v}" --notes-file notes.md files/* SHA256SUMS.txt
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
