@@ -1633,6 +1633,7 @@ mod tests {
 
     /// Trials with real programs: they need the throwaway programs in the folder `PULSE_PROBES`
     /// and are only run on request.
+    #[cfg(windows)]
     mod live {
         use super::*;
         use std::process::{Child, Command, Stdio};

@@ -11,7 +11,7 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
 };
 
 use super::win::wide;
-use crate::specs::{ids_from_instance, DevPropKey};
+use super::devices::{ids_from_instance, DevPropKey};
 
 /// Windows' device class of graphics cards.
 const DISPLAY_CLASS: &str = "{4d36e968-e325-11ce-bfc1-08002be10318}";

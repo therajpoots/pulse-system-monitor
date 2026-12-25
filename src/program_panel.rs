@@ -389,6 +389,7 @@ impl Panel {
             Send::Memory(level) => {
                 self.each(&subject.members, now, commands::done(what, &name), |m| command::set_memory_priority(m.pid, level));
             }
+            #[cfg(windows)]
             Send::GiveBack => self.work.run(ctx, "Taking unused memory out of the RAM", move || {
                 let given: Vec<Result<u64, String>> = pids.iter().map(|pid| command::give_back(*pid)).collect();
                 let sum: u64 = given.iter().flatten().sum();
@@ -398,6 +399,20 @@ impl Panel {
                 }
             }),
             Send::Answer => self.work.run(ctx, "Asking its window", move || command::answers(&pids)),
+            #[cfg(not(windows))]
+            Send::Signal(number) => {
+                let members: Vec<(u32, f64, String)> = subject.members.iter().map(|m| (m.pid, m.started, m.name.clone())).collect();
+                self.work.run(ctx, "Sending it", move || {
+                    for (pid, _, name) in members.iter().filter(|(pid, started, _)| proc::still_runs(*pid, *started)) {
+                        command::signal(*pid, name, number)?;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    let left = members.iter().filter(|(pid, started, _)| proc::still_runs(*pid, *started)).count();
+                    let words = commands::done(what, &name);
+                    Ok(if left == 0 { format!("{words} It has ended.") } else { format!("{words} It goes on running.") })
+                });
+            }
+            #[cfg(windows)]
             Send::Terminal(signal) => {
                 // one of each terminal is enough: all programs in it hear the same
                 let first: Vec<(u32, f64)> = subject.members.iter().map(|m| (m.pid, m.started)).collect();
@@ -413,8 +428,8 @@ impl Panel {
                     })
                 });
             }
-            Send::Restart | Send::RestartAsAdministrator => {
-                let owner = (what == Send::RestartAsAdministrator).then(win::active_window);
+            _ if commands::starts_again(what) => {
+                let owner = (what != Send::Restart).then(win::active_window);
                 let members: Vec<(u32, f64, String)> = subject.members.iter().map(|m| (m.pid, m.started, m.name.clone())).collect();
                 // the ones that were not started by another one of the same name
                 let parent = |pid: u32| cx.snap.processes.iter().find(|p| p.pid == pid).and_then(|p| p.parent_pid);
@@ -424,6 +439,7 @@ impl Panel {
                 });
             }
             Send::Mute(on) => self.work.run(ctx, "Changing its sound", move || command::mute(&pids, on).map(|()| commands::done(what, &name))),
+            #[cfg(windows)]
             Send::Window(on) => self.work.run(ctx, "Moving its window", move || command::window(&pids, on).map(|_| commands::done(what, &name))),
             _ => {}
         }

@@ -44,11 +44,24 @@ pub fn job() -> &'static Job {
     JOB.get_or_init(Job::default)
 }
 
+/// A program of its own keeps the level and the fans, and hears of every change. On Linux the firmware
+/// holds the level by itself, and every change goes through the helper.
+pub const KEEPER: bool = cfg!(windows);
+
 /// Starts the keeper when something should be held; Windows asks the user first. One that runs
 /// already hears of the wish without a question.
 pub fn ask(ctx: &egui::Context, set: &UserSettings, info: &StaticInfo) {
     let wish = wish(set, info);
-    if wish == Wish::default() || keeper::state().is_some() {
+    let held = keeper::state();
+    if !KEEPER {
+        let held = held.and_then(|state| state.charge).map(|charge| charge.plan);
+        if wish.plan.is_none() && held.is_some() {
+            job().start(ctx, &["charge", "release"], "charge the battery to 100 % again", "", |_| {});
+        }
+        if wish.plan.is_none() || wish.plan == held {
+            return;
+        }
+    } else if wish == Wish::default() || held.is_some() {
         return;
     }
     let (limit, resume) = wish.plan.map_or((0, 0), |plan| (plan.limit, plan.resume));
@@ -122,6 +135,9 @@ impl Follower {
     pub fn tick(&mut self, set: &UserSettings, info: &StaticInfo, state: Option<&State>) {
         /// An order that did not help is repeated only now and then.
         const AGAIN: Duration = Duration::from_secs(10);
+        if !KEEPER {
+            return;
+        }
         let Some(state) = state else {
             self.greeted = false;
             return;
@@ -142,13 +158,13 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sources::charge::{Doing, Maker, Offer};
+    use crate::sources::charge::{Doing, Maker, Offer, Reach};
     use crate::sources::fans;
 
     fn laptop() -> StaticInfo {
-        let reach = Maker::Hp.reach("");
+        let reach = Reach { lowest: 40, highest: 95, only: &[], start: true, watched: true };
         StaticInfo {
-            charge: Some(Offer { maker: Maker::Hp, reach, model: "HP Test".to_owned(), open: false }),
+            charge: Some(Offer { maker: Maker::ALL[0], reach, model: "HP Test".to_owned(), open: false }),
             card_fans: true,
             ..StaticInfo::default()
         }

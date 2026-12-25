@@ -10,6 +10,7 @@ use std::time::Duration;
 use crate::settings::UserSettings;
 use crate::snapshot::Snapshot;
 use crate::sources::http::{self, json_string};
+use crate::sources::win;
 use crate::theme::fmt_temp;
 use crate::training::{self, Event, Outcome, Record};
 use crate::when;
@@ -432,8 +433,7 @@ fn evaluate(st: &mut State, snap: &Snapshot, set: &UserSettings, training_active
     }
 
     for v in &snap.volumes {
-        let letter = v.name.len() == 2 && v.name.ends_with(':');
-        let (Some(free_mb), true) = (v.free_mb, letter) else { continue };
+        let (Some(free_mb), true) = (v.free_mb, win::is_volume(&v.name)) else { continue };
         let free = free_mb / 1024.0;
         let limit = set.alert_disk_gb as f64;
         if watch(format!("disk{}", v.name), free < limit, free > limit * 1.15 + 0.5, 20.0) {

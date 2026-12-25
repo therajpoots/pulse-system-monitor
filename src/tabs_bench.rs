@@ -276,10 +276,11 @@ fn live_strip(ui: &mut Ui, live: &Live, color: Color32) {
 
 // ---- the tab ---------------------------------------------------------------------
 
-const SECTIONS: [(Kind, &str, &str); 6] = [
+const SECTIONS: [(Kind, &str, &str); Kind::ALL.len()] = [
     (Kind::Cpu, "CPU", "ray tracing and a 3D island without the graphics card, π digits, AI, sorting, video and audio"),
     (Kind::Ram, "Memory", "streaming bandwidth of one and all threads, latency from L1 to DRAM"),
     (Kind::Storage, "Storage", "sequential 1 MiB and random 4 KiB with the cache bypassed"),
+    #[cfg(windows)]
     (Kind::Gpu, "GPU", "a city like in a game, ray tracing, a landscape, colliding galaxies, AI and memory, on every graphics card"),
     (Kind::Lan, "Local network", "gateway latency and jitter, TCP connect, DNS resolver, TCP stack"),
     (Kind::Web, "Internet", "DNS, ping, HTTPS first byte, download and upload"),

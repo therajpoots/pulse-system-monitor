@@ -54,7 +54,7 @@ impl Eyes {
         }
         let program = self.known.entry(path.clone()).or_insert_with(|| title(&stem, &path)).clone();
         let site = if with_sites && BROWSERS.contains(&small.as_str()) { self.reader.get_or_insert_with(Reader::start).site(window) } else { String::new() };
-        Some(Seen { program, path, site, untouched: crate::awake::untouched_seconds() as f32, held: screen_is_held() })
+        Some(Seen { program, path, site, untouched: super::sleep::untouched_seconds() as f32, held: screen_is_held() })
     }
 }
 

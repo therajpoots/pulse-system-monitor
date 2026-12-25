@@ -13,6 +13,7 @@ use std::sync::Mutex;
 
 use crate::history::{self, pack, Cell, History, Point};
 use crate::sampler::Shared;
+use crate::sources::win;
 use crate::when;
 
 /// One line covers this many seconds.
@@ -94,16 +95,15 @@ impl Keeper {
     }
 
     fn note(&mut self, now: f64, values: &[f32]) {
-        use std::os::windows::fs::OpenOptionsExt;
         if self.black.is_none() {
             let path = black_box();
-            if on_a_stick(&path) {
+            // a program on a USB stick does not wear the stick out with a write every ten seconds
+            if win::on_a_stick(&path) {
                 self.no_black_box = true;
                 return;
             }
             let _ = std::fs::create_dir_all(crate::settings::data_dir());
-            const WRITE_THROUGH: u32 = 0x8000_0000;
-            self.black = OpenOptions::new().write(true).create(true).truncate(false).custom_flags(WRITE_THROUGH).open(path).ok();
+            self.black = win::open_through(&path).ok();
         }
         if let Some(file) = &mut self.black {
             let record = black_record(now as i64, values);
@@ -113,14 +113,6 @@ impl Keeper {
             }
         }
     }
-}
-
-/// A program on a USB stick does not wear the stick out with a write every ten seconds.
-fn on_a_stick(path: &Path) -> bool {
-    let root: String = path.to_string_lossy().chars().take(3).collect();
-    let wide = crate::sources::win::wide(&root);
-    // SAFETY: a zero-terminated root path.
-    unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide.as_ptr()) == 2 }
 }
 
 /// The lines of the slots `first..end` that have any value.

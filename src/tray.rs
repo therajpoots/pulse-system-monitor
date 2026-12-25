@@ -28,6 +28,9 @@ use crate::theme::fmt_temp;
 use crate::training::Run;
 use crate::widgets::{fmt_duration, fmt_gib};
 
+/// Whether Pulse can live next to the clock without a window.
+pub const AVAILABLE: bool = true;
+
 pub(crate) const CLASS: &str = "PulseTrayWindow";
 const ICON_ID: u32 = 1;
 

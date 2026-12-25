@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, linux]
     paths-ignore: ["docs/**", "**.md"]
   pull_request:
   workflow_dispatch:
@@ -21,6 +21,7 @@ env:
 jobs:
   windows:
     name: Windows
+    if: github.ref != 'refs/heads/linux'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -55,3 +56,47 @@ jobs:
           name: Pulse-windows
           path: target/release/pulse.exe
           retention-days: 14
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: A screen without a monitor
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb xauth libgl1-mesa-dri libegl1 libgl1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustc -Vv
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: linux-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: linux-${{ hashFiles('Cargo.lock') }}-
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Build
+        if: always()
+        run: cargo build --locked
+
+      - name: Pictures of its pages
+        if: always()
+        run: bash .github/start-check.sh target/debug/pulse pictures overview gpu cpu memory storage network processes system control settings alerts screen history bench clean diagnosis power training dashboard widget bar network-window window
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Linux-pictures
+          path: pictures
+          retention-days: 3

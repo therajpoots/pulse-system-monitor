@@ -6,7 +6,6 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -379,8 +378,16 @@ fn by_week(table: &Table, temperature: &str, load: &str, busy: f32, utc_offset: 
     weeks.into_iter().filter(|w| w.2 >= 6).map(|(week, sum, n)| (middle(week), sum / n as f64)).collect()
 }
 
-/// The capacity history Windows keeps, in percent of the design capacity.
+/// Linux keeps no such history; the one of Pulse grows by a point a day.
+#[cfg(not(windows))]
 fn battery_report() -> Vec<(f64, f64)> {
+    Vec::new()
+}
+
+/// The capacity history Windows keeps, in percent of the design capacity.
+#[cfg(windows)]
+fn battery_report() -> Vec<(f64, f64)> {
+    use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x0800_0000;
     let path = std::env::temp_dir().join(format!("pulse-battery-{}.xml", std::process::id()));
     let done = std::process::Command::new("powercfg").args(["/batteryreport", "/xml", "/output"]).arg(&path).creation_flags(NO_WINDOW).output();

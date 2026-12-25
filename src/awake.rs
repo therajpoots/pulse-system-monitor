@@ -1,13 +1,14 @@
-//! Keeps Windows awake while a training runs and, when the user asked for it, puts the PC to
+//! Keeps the PC awake while a training runs and, when the user asked for it, puts it to
 //! sleep, hibernates it or shuts it down once the work is done.
 //!
-//! The sleep hold is the documented `SetThreadExecutionState` request: nothing in the power
+//! The sleep hold is a documented request to the system (`sources::sleep`): nothing in the power
 //! plan is changed, and it ends by itself when Pulse closes.
 
 use std::sync::{Arc, Mutex};
 
 use crate::settings::UserSettings;
 use crate::snapshot::Snapshot;
+use crate::sources::sleep::{self, capabilities, hold, untouched_seconds};
 use crate::training::{self, Record};
 
 /// Length of the last-chance countdown.
@@ -147,7 +148,7 @@ pub fn tick(hub: &Hub, runs: &training::Hub, ended: &[Record], snap: &Snapshot, 
     if now - st.checked > 60.0 {
         st.checked = now;
         st.caps = capabilities();
-        st.sleep_after = sleep_timeouts();
+        st.sleep_after = sleep::timeouts();
         st.last.retain(training::root_alive);
     }
     if !ended.is_empty() {
@@ -185,7 +186,8 @@ pub fn tick(hub: &Hub, runs: &training::Hub, ended: &[Record], snap: &Snapshot, 
         wait_s: set.after_finish_wait as f64 * 60.0,
         running,
         script_alive: script.is_some(),
-        untouched_s: untouched_seconds(),
+        // only a plan needs it, and on Linux the question has a price
+        untouched_s: if set.after_finish == "none" { 0.0 } else { untouched_seconds() },
     };
     if advance(&mut st.phase, &input) {
         st.begin(&set.after_finish, set.after_finish_every, now);
@@ -232,46 +234,6 @@ pub fn action_name(action: &str) -> &'static str {
     }
 }
 
-fn hold(on: bool) {
-    use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
-    unsafe {
-        SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
-    }
-}
-
-pub fn untouched_seconds() -> f64 {
-    use windows_sys::Win32::System::SystemInformation::GetTickCount;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-    unsafe {
-        if GetLastInputInfo(&mut info) == 0 {
-            return 0.0;
-        }
-        GetTickCount().wrapping_sub(info.dwTime) as f64 / 1000.0
-    }
-}
-
-fn capabilities() -> Caps {
-    use windows_sys::Win32::System::Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES};
-    unsafe {
-        let mut caps: SYSTEM_POWER_CAPABILITIES = std::mem::zeroed();
-        if GetPwrCapabilities(&mut caps) == 0 {
-            return Caps::default();
-        }
-        let modern = caps.AoAc != 0;
-        Caps {
-            sleep: modern || caps.SystemS3 != 0 || caps.SystemS1 != 0,
-            modern: modern && caps.SystemS3 == 0,
-            hibernate: caps.SystemS4 != 0 && caps.HiberFilePresent != 0,
-        }
-    }
-}
-
-/// "Put the computer to sleep after" of the active plan: mains, battery.
-fn sleep_timeouts() -> (Option<u32>, Option<u32>) {
-    crate::sources::powermode::value_of("238c9fa8-0aad-41ed-83f4-97be242c8f20", "29f6c1db-86da-48c5-9fdb-f2b67b1f44da").unwrap_or_default()
-}
-
 /// Carries the action out on its own thread (sleeping blocks the caller until the PC wakes up).
 fn act(action: &str, caps: Caps, persist: bool) {
     let action = action.to_owned();
@@ -283,30 +245,13 @@ fn act(action: &str, caps: Caps, persist: bool) {
             return;
         }
         match action.as_str() {
-            "shutdown" => shut_down(),
-            "hibernate" if caps.hibernate => suspend(true),
+            "shutdown" => sleep::shut_down(),
+            "hibernate" if caps.hibernate => sleep::suspend(true),
             "sleep" if caps.modern => crate::tray::screen_off(),
-            "sleep" => suspend(false),
+            "sleep" => sleep::suspend(false),
             _ => {}
         }
     });
-}
-
-/// `/t 0` without `/f`: a program with unsaved work can still stop it. Any delay in the
-/// command itself would force programs to close.
-fn shut_down() {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
-    let _ = std::process::Command::new(format!(r"{root}\System32\shutdown.exe")).args(["/s", "/t", "0"]).creation_flags(CREATE_NO_WINDOW).status();
-}
-
-fn suspend(hibernate: bool) {
-    use windows_sys::Win32::System::Power::SetSuspendState;
-    crate::sources::win::switch_on(crate::sources::win::Right::ShutDown);
-    unsafe {
-        SetSuspendState(hibernate as u8, 0, 0);
-    }
 }
 
 #[cfg(test)]
@@ -367,8 +312,8 @@ mod tests {
 
     #[test]
     fn reads_this_pc() {
-        let (ac, dc) = sleep_timeouts();
+        let (ac, dc) = sleep::timeouts();
         println!("{:?} sleep after {ac:?} / {dc:?}, untouched {:.0} s", capabilities(), untouched_seconds());
-        assert!(ac.is_some());
+        assert!(ac.is_some() || !cfg!(windows));
     }
 }

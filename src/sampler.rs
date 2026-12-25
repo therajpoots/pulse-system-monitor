@@ -415,41 +415,41 @@ fn run(shared: Arc<Mutex<Shared>>, interval_ms: Arc<AtomicU64>, ctx: egui::Conte
     let own_pid = std::process::id();
     #[cfg(feature = "samples")]
     let sample_traffic = crate::sources::flow_samples::start();
-    #[cfg(feature = "samples")]
+    #[cfg(all(feature = "samples", windows))]
     crate::sources::frame_samples::start();
     #[cfg(not(feature = "samples"))]
     let sample_traffic = false;
 
     let smbios = win::smbios_info();
-    let build: u32 = win::registry_string(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuild")
-        .and_then(|b| b.parse().ok())
-        .unwrap_or(0);
-    let ubr = win::registry_dword(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR").unwrap_or(0);
-    let product = win::registry_string(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "ProductName").unwrap_or_default();
-    let os_name = if build >= 22000 {
-        product.replace("Windows 10", "Windows 11")
+    let os = win::os();
+    // what the counters, the cards, the battery and the board are read from
+    let [from_counters, from_cards, from_battery, from_board] = if cfg!(windows) {
+        ["Performance counters (PDH)", "DXGI", "Battery class driver", "SMBIOS"]
     } else {
-        product
+        ["Counters of the kernel (/proc, /sys)", "Graphics drivers (/sys/class/drm)", "Battery (/sys/class/power_supply)", "Board (/sys/class/dmi)"]
     };
     let mut sources = Vec::new();
-    sources.push(("Performance counters (PDH)".to_owned(), format!("{} single + {} wildcard counters in 3 tiers (1 s / 2 s / 10 s)", counters.singles.len(), counters.arrays.len())));
+    sources.push((from_counters.to_owned(), format!("{} single + {} wildcard counters in 3 tiers (1 s / 2 s / 10 s)", counters.singles.len(), counters.arrays.len())));
     match &nvml {
         Some(n) => sources.push(("NVML".to_owned(), format!("driver {} · {} device(s)", n.driver, n.device_count()))),
         None => sources.push(("NVML".to_owned(), "not available (no NVIDIA driver)".to_owned())),
     }
     match &dxgi {
-        Some(d) => sources.push(("DXGI".to_owned(), format!("{} adapter(s)", d.adapters.len()))),
-        None => sources.push(("DXGI".to_owned(), "not available".to_owned())),
+        Some(d) => sources.push((from_cards.to_owned(), format!("{} adapter(s)", d.adapters.len()))),
+        None => sources.push((from_cards.to_owned(), "not available".to_owned())),
     }
     sources.push((
-        "Battery class driver".to_owned(),
+        from_battery.to_owned(),
         match &battery {
             Some(b) => format!("{} {}", b.info.manufacturer, b.info.name).trim().to_owned(),
             None => "no battery device".to_owned(),
         },
     ));
-    sources.push(("SMBIOS".to_owned(), format!("{} memory module(s)", smbios.memory.len())));
-    sources.push(("ETW present trace (FPS)".to_owned(), "opt-in from the FPS tab (needs administrator)".to_owned()));
+    let modules = if smbios.memory.is_empty() && !cfg!(windows) { "the memory modules are for root only".to_owned() } else { format!("{} memory module(s)", smbios.memory.len()) };
+    sources.push((from_board.to_owned(), modules));
+    if etw::AVAILABLE {
+        sources.push(("ETW present trace (FPS)".to_owned(), "opt-in from the FPS tab (needs administrator)".to_owned()));
+    }
 
     let (minidumps, memory_dmp_unix) = win::crash_dumps();
     let charge = {
@@ -463,15 +463,13 @@ fn run(shared: Arc<Mutex<Shared>>, interval_ms: Arc<AtomicU64>, ctx: egui::Conte
         pending_reboot: win::pending_reboot(),
         minidumps,
         memory_dmp_unix,
-        host: std::env::var("COMPUTERNAME").unwrap_or_default(),
-        user: std::env::var("USERNAME").unwrap_or_default(),
-        os_name,
-        os_version: win::registry_string(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "DisplayVersion").unwrap_or_default(),
-        os_build: format!("{build}.{ubr}"),
+        host: win::host_name(),
+        user: std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default(),
+        os_name: os.name,
+        os_version: os.version,
+        os_build: os.build,
         logical_cpus,
-        cpu_name: win::registry_string(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| smbios.cpu_version.clone()),
+        cpu_name: Some(win::cpu_name()).filter(|name| !name.is_empty()).unwrap_or_else(|| smbios.cpu_version.clone()),
         battery: battery.as_ref().map(|b| b.info.clone()).unwrap_or_default(),
         boot_unix: Some(now_unix() - win::uptime_seconds()),
         history_path: path.display().to_string(),
@@ -998,7 +996,7 @@ fn build_snapshot(
     let mut volumes: Vec<VolumeSample> = c
         .arr(pdh, "vol_free_mb")
         .into_iter()
-        .filter(|(n, _)| n.len() == 2 && n.ends_with(':'))
+        .filter(|(n, _)| win::is_volume(n))
         .map(|(n, mb)| VolumeSample {
             free_pct: free_pct.get(n.as_str()).map(|v| *v as f32),
             free_mb: Some(mb),
@@ -1253,9 +1251,12 @@ fn build_snapshot(
             // Windows' own count, which does not wake the card
             n.mem_used = gpu.dedicated_used;
         }
+        #[cfg(windows)]
         if gpu.nvml.is_none() {
             gpu.zone_temp_c = zone_temp("GFX").or_else(|| zone_temp("GPU"));
         }
+        #[cfg(not(windows))]
+        crate::sources::dxgi::complete(gpu);
         // per-process rows on this adapter
         let mut rows: HashMap<u32, GpuProc> = HashMap::new();
         for ((luid, pid), engines) in proc_engines.iter() {

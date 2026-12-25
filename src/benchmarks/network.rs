@@ -3,23 +3,21 @@
 //! to the gateway, a raw DNS query to the configured resolver, and the TCP
 //! stack's own throughput over loopback.
 //! Internet: DNS lookups, ICMP to the probe target, then HTTPS first-byte time,
-//! download and upload against Cloudflare's speed-test endpoint through WinHTTP
-//! (the Windows HTTP stack - no extra libraries).
+//! download and upload against Cloudflare's speed-test endpoint through the HTTP
+//! client of the system (`sources::stream`, no extra libraries).
 
-use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
-use std::ptr::null;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::{now_unix, Kind, LanResult, Options, Reporter, Slots, Test, WebResult};
 use crate::snapshot::AdapterInfo;
-use crate::sources::{net, ping};
+use crate::sources::{bound, icmp, net, ping, stream};
 
-/// The adapter a run is pinned to: sockets bind to its IPv4 address, so Windows routes
-/// through that interface (strong host model) and the echoes leave from it.
+/// The adapter a run is pinned to: sockets bind to its IPv4 address, so the system routes
+/// through that interface and the echoes leave from it.
 #[derive(Clone)]
 pub struct Via {
     pub name: String,
@@ -52,89 +50,7 @@ impl Via {
     }
 }
 
-/// TCP connections bound to a chosen local address (std cannot bind before connecting).
-mod bound {
-    use super::*;
-    use std::os::windows::io::FromRawSocket;
-    use windows_sys::Win32::Networking::WinSock::{
-        bind, closesocket, connect, getsockopt, ioctlsocket, select, socket, WSAGetLastError, WSAStartup, AF_INET, FD_SET, FIONBIO, INVALID_SOCKET, IN_ADDR, IPPROTO_TCP, SOCKADDR,
-        SOCKADDR_IN, SOCKET_ERROR, SOCK_STREAM, SOL_SOCKET, SO_ERROR, TIMEVAL, WSADATA, WSAEWOULDBLOCK,
-    };
-
-    fn init() {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| unsafe {
-            let mut data: WSADATA = std::mem::zeroed();
-            WSAStartup(0x0202, &mut data);
-        });
-    }
-
-    fn sockaddr(ip: Ipv4Addr, port: u16) -> SOCKADDR_IN {
-        let mut addr: SOCKADDR_IN = unsafe { std::mem::zeroed() };
-        addr.sin_family = AF_INET;
-        addr.sin_port = port.to_be();
-        addr.sin_addr = IN_ADDR { S_un: windows_sys::Win32::Networking::WinSock::IN_ADDR_0 { S_addr: u32::from_be_bytes(ip.octets()).to_be() } };
-        addr
-    }
-
-    fn last_error() -> std::io::Error {
-        std::io::Error::from_raw_os_error(unsafe { WSAGetLastError() })
-    }
-
-    /// Connects to `remote` with the socket bound to `local` (a non-blocking connect with `select`, so it never hangs).
-    pub fn connect_from(local: Ipv4Addr, remote: SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
-        let SocketAddr::V4(remote) = remote else {
-            return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "IPv4 only"));
-        };
-        init();
-        unsafe {
-            let s = socket(AF_INET as i32, SOCK_STREAM, IPPROTO_TCP);
-            if s == INVALID_SOCKET {
-                return Err(last_error());
-            }
-            let fail = |e: std::io::Error| {
-                closesocket(s);
-                Err(e)
-            };
-            let local_addr = sockaddr(local, 0);
-            if bind(s, &local_addr as *const SOCKADDR_IN as *const SOCKADDR, std::mem::size_of::<SOCKADDR_IN>() as i32) == SOCKET_ERROR {
-                return fail(last_error());
-            }
-            let mut nonblocking: u32 = 1;
-            ioctlsocket(s, FIONBIO, &mut nonblocking);
-            let remote_addr = sockaddr(*remote.ip(), remote.port());
-            if connect(s, &remote_addr as *const SOCKADDR_IN as *const SOCKADDR, std::mem::size_of::<SOCKADDR_IN>() as i32) == SOCKET_ERROR {
-                let e = WSAGetLastError();
-                if e != WSAEWOULDBLOCK {
-                    return fail(std::io::Error::from_raw_os_error(e));
-                }
-            }
-            let mut write_set: FD_SET = std::mem::zeroed();
-            write_set.fd_count = 1;
-            write_set.fd_array[0] = s;
-            let mut error_set = write_set;
-            let tv = TIMEVAL { tv_sec: timeout.as_secs() as i32, tv_usec: timeout.subsec_micros() as i32 };
-            let ready = select(0, std::ptr::null_mut(), &mut write_set, &mut error_set, &tv);
-            if ready == 0 {
-                return fail(std::io::Error::new(std::io::ErrorKind::TimedOut, "connect timed out"));
-            }
-            if ready == SOCKET_ERROR || error_set.fd_count > 0 {
-                let mut code: i32 = 0;
-                let mut len = std::mem::size_of::<i32>() as i32;
-                getsockopt(s, SOL_SOCKET, SO_ERROR, &mut code as *mut i32 as *mut u8, &mut len);
-                return fail(std::io::Error::from_raw_os_error(if code != 0 { code } else { WSAGetLastError() }));
-            }
-            let mut blocking: u32 = 0;
-            ioctlsocket(s, FIONBIO, &mut blocking);
-            let stream = TcpStream::from_raw_socket(s as std::os::windows::io::RawSocket);
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
-            let _ = stream.set_write_timeout(Some(Duration::from_secs(8)));
-            Ok(stream)
-        }
-    }
-}
-
-/// Minimal HTTP/1.1 client over a bound socket (plain HTTP: the Windows HTTP stack cannot be
+/// Minimal HTTP/1.1 client over a bound socket (plain HTTP: the HTTP client of the system cannot be
 /// pinned to one adapter). Keep-alive with Content-Length, otherwise read to close.
 mod plain {
     use super::*;
@@ -396,7 +312,7 @@ pub fn run_lan(reporter: &Reporter, o: &Options, adapter: Option<&AdapterInfo>, 
                 r.adapter = a.name.clone();
                 r.link_mbps = if a.rx_speed_bps > 0 && a.rx_speed_bps != u64::MAX { a.rx_speed_bps as f64 / 1e6 } else { 0.0 };
             }
-            let gw = ping::default_gateway().or_else(|| {
+            let gw = icmp::default_gateway().or_else(|| {
                 active.and_then(|a| {
                     a.gateways.iter().find_map(|g| match g {
                         IpAddr::V4(v4) => Some(*v4),
@@ -477,97 +393,13 @@ pub fn run_lan(reporter: &Reporter, o: &Options, adapter: Option<&AdapterInfo>, 
     r
 }
 
-// ---- WinHTTP ----------------------------------------------------------------
-
-mod http {
-    use super::*;
-    use windows_sys::Win32::Networking::WinHttp::{
-        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
-        WinHttpWriteData, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
-    };
-    const ACCESS_AUTOMATIC_PROXY: u32 = 4;
-
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    pub struct Request {
-        session: *mut c_void,
-        connect: *mut c_void,
-        request: *mut c_void,
-    }
-
-    impl Drop for Request {
-        fn drop(&mut self) {
-            unsafe {
-                if !self.request.is_null() {
-                    WinHttpCloseHandle(self.request);
-                }
-                if !self.connect.is_null() {
-                    WinHttpCloseHandle(self.connect);
-                }
-                if !self.session.is_null() {
-                    WinHttpCloseHandle(self.session);
-                }
-            }
-        }
-    }
-
-    impl Request {
-        pub fn open(host: &str, path: &str, verb: &str) -> Option<Request> {
-            unsafe {
-                let agent = wide("Pulse/0.3 (benchmark)");
-                let session = WinHttpOpen(agent.as_ptr(), ACCESS_AUTOMATIC_PROXY, null(), null(), 0);
-                if session.is_null() {
-                    return None;
-                }
-                WinHttpSetTimeouts(session, 8000, 8000, 15000, 15000);
-                let host_w = wide(host);
-                let connect = WinHttpConnect(session, host_w.as_ptr(), 443, 0);
-                if connect.is_null() {
-                    WinHttpCloseHandle(session);
-                    return None;
-                }
-                let verb_w = wide(verb);
-                let path_w = wide(path);
-                let request = WinHttpOpenRequest(connect, verb_w.as_ptr(), path_w.as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE);
-                if request.is_null() {
-                    WinHttpCloseHandle(connect);
-                    WinHttpCloseHandle(session);
-                    return None;
-                }
-                Some(Request { session, connect, request })
-            }
-        }
-        pub fn send(&self, total_len: u32) -> bool {
-            unsafe { WinHttpSendRequest(self.request, null(), 0, null(), 0, total_len, 0) != 0 }
-        }
-        pub fn write(&self, data: &[u8]) -> bool {
-            let mut written = 0u32;
-            unsafe { WinHttpWriteData(self.request, data.as_ptr() as *const c_void, data.len() as u32, &mut written) != 0 && written as usize == data.len() }
-        }
-        pub fn receive(&self) -> bool {
-            unsafe { WinHttpReceiveResponse(self.request, std::ptr::null_mut()) != 0 }
-        }
-        pub fn status(&self) -> u32 {
-            let mut code = 0u32;
-            let mut len = 4u32;
-            unsafe { WinHttpQueryHeaders(self.request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), &mut code as *mut u32 as *mut c_void, &mut len, std::ptr::null_mut()) };
-            code
-        }
-        pub fn read(&self, buf: &mut [u8]) -> Option<usize> {
-            let mut read = 0u32;
-            let ok = unsafe { WinHttpReadData(self.request, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut read) != 0 };
-            ok.then_some(read as usize)
-        }
-    }
-}
+// ---- internet ----------------------------------------------------------------
 
 const SPEED_HOST: &str = "speed.cloudflare.com";
 
 /// Downloads for up to `secs` on `streams` connections; returns (bytes, seconds, first-byte ms).
 /// With `via`, every stream is a plain-HTTP connection bound to that adapter's address;
-/// otherwise WinHTTP (HTTPS, proxy-aware) on Windows' own route.
+/// otherwise HTTPS on the route of the system.
 fn download(reporter: &Reporter, via: Option<&Via>, streams: usize, secs: f64, fraction: (f32, f32)) -> Result<(u64, f64, f64), String> {
     let total = Arc::new(AtomicU64::new(0));
     let ttfb = Arc::new(AtomicU64::new(u64::MAX));
@@ -623,8 +455,8 @@ fn download(reporter: &Reporter, via: Option<&Via>, streams: usize, secs: f64, f
                         }
                         continue;
                     }
-                    let Some(req) = http::Request::open(SPEED_HOST, "/__down?bytes=25000000", "GET") else {
-                        *error.lock().unwrap() = "WinHTTP could not open the request".to_owned();
+                    let Some(req) = stream::Request::open(SPEED_HOST, "/__down?bytes=25000000", "GET") else {
+                        *error.lock().unwrap() = "the request could not be opened".to_owned();
                         return;
                     };
                     let t0 = Instant::now();
@@ -754,8 +586,8 @@ fn upload(reporter: &Reporter, via: Option<&Via>, streams: usize, secs: f64, fra
                         }
                         continue;
                     }
-                    let Some(req) = http::Request::open(SPEED_HOST, "/__up", "POST") else {
-                        *error.lock().unwrap() = "WinHTTP could not open the request".to_owned();
+                    let Some(req) = stream::Request::open(SPEED_HOST, "/__up", "POST") else {
+                        *error.lock().unwrap() = "the request could not be opened".to_owned();
                         return;
                     };
                     if !req.send(BODY) {

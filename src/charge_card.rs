@@ -6,7 +6,9 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Ui};
 use crate::hold;
 use crate::icons::Icon;
 use crate::shell::notice;
-use crate::sources::charge::{self, Doing, Maker, Offer, Plan, Reach, State};
+#[cfg(windows)]
+use crate::sources::charge::Maker;
+use crate::sources::charge::{self, Doing, Offer, Plan, Reach, State};
 use crate::sources::keeper::{self, Order};
 use crate::tabs::{TabCtx, TabState};
 use crate::theme::*;
@@ -35,7 +37,7 @@ pub fn card(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         set.charge_on = on;
         state.actions.settings_changed = true;
         hold::job().forget();
-        if on {
+        if on || !hold::KEEPER {
             hold::ask(ui.ctx(), set, cx.info);
         }
     }
@@ -55,9 +57,11 @@ pub fn card(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         state.charge.draft = None;
         (set.charge_limit, set.charge_resume) = (plan.limit, plan.resume);
         state.actions.settings_changed = true;
-        if set.charge_on {
+        if set.charge_on && hold::KEEPER {
             // right away, so that the card tells at the next reading how it stands
             keeper::send(Order::Limit(plan));
+        } else if set.charge_on {
+            hold::ask(ui.ctx(), set, cx.info);
         }
     }
 
@@ -195,7 +199,7 @@ fn standing(ui: &mut Ui, cx: &TabCtx, offer: &Offer, held: Option<&State>, set: 
         ui.set_row_height(26.0);
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         if let Some(what) = job.running() {
-            status_pill(ui, "Windows asks you", AMBER, true).on_hover_text(format!("Say yes to let Pulse {what}."));
+            status_pill(ui, concat!(system!(), " asks you"), AMBER, true).on_hover_text(format!("Say yes to let Pulse {what}."));
             return;
         }
         if !set.charge_on {
@@ -214,7 +218,11 @@ fn standing(ui: &mut Ui, cx: &TabCtx, offer: &Offer, held: Option<&State>, set: 
         let Some(held) = held else {
             let alone = !offer.reach.watched;
             let words = if alone { "The laptop holds the level by itself" } else { "Waits for your yes" };
-            let tip = "The firmware listens only to a program with administrator rights, so Windows asks you once after each start of the PC.";
+            let tip = if hold::KEEPER {
+                "The firmware listens only to a program with administrator rights, so Windows asks you once after each start of the PC."
+            } else {
+                "Only root may change the level, so Linux asks you for the password once for each change."
+            };
             status_pill(ui, words, if alone { TEAL } else { AMBER }, false).on_hover_text(tip);
             if hold::missing(set, info, cx.snap.keeper.as_ref()) {
                 let words = if alone { "Set it again" } else { "Switch it on" };
@@ -238,6 +246,9 @@ fn standing(ui: &mut Ui, cx: &TabCtx, offer: &Offer, held: Option<&State>, set: 
         if held.error == charge::HOLDS_HIGHER {
             pill.on_hover_text("This laptop may hold a level of its own, often 60 or 80 %, or another program of the maker decides about charging.");
         }
+        if !hold::KEEPER {
+            return;
+        }
         let (words, tip) = if held.full {
             ("Back to the limit", "Holds the battery at the limit again.")
         } else {
@@ -250,6 +261,12 @@ fn standing(ui: &mut Ui, cx: &TabCtx, offer: &Offer, held: Option<&State>, set: 
 }
 
 /// What to know about this laptop.
+#[cfg(not(windows))]
+fn about(_offer: &Offer) -> String {
+    "The laptop keeps the level itself, also while Pulse is closed. Some forget it when they are switched off; Pulse then offers to set it again.".to_owned()
+}
+
+#[cfg(windows)]
 fn about(offer: &Offer) -> String {
     let maker = match offer.maker {
         Maker::Hp => return "Goes on while Pulse is closed; then a small battery icon shows it. While the laptop is switched off or asleep it charges as usual.".to_owned(),

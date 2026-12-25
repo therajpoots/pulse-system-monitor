@@ -1,17 +1,15 @@
 //! Active link-quality probe: one ICMP echo per second to the chosen internet
-//! target and to the default gateway (Windows ICMP API, no raw sockets).
+//! target and to the default gateway (`icmp`, without special rights).
 //! Reports round-trip time, average, jitter (mean change between consecutive
 //! replies) and packet loss over the last 30 probes. Everything is measured.
 
 use std::collections::VecDeque;
-use std::ffi::c_void;
 use std::net::{Ipv4Addr, ToSocketAddrs};
-use std::ptr::null;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::NetworkManagement::IpHelper::{GetIpForwardTable, IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, ICMP_ECHO_REPLY, MIB_IPFORWARDTABLE};
+use super::icmp::{default_gateway, Icmp};
 
 const WINDOW: usize = 30;
 const TIMEOUT_MS: u32 = 1500;
@@ -121,105 +119,14 @@ fn resolve(target: &str) -> Option<Ipv4Addr> {
     })
 }
 
-/// Default IPv4 gateway from the routing table (destination 0.0.0.0).
-pub fn default_gateway() -> Option<Ipv4Addr> {
-    let mut size: u32 = 0;
-    unsafe {
-        GetIpForwardTable(std::ptr::null_mut(), &mut size, 0);
-        if size == 0 {
-            return None;
-        }
-        let mut buf = vec![0u8; size as usize];
-        if GetIpForwardTable(buf.as_mut_ptr() as *mut MIB_IPFORWARDTABLE, &mut size, 1) != 0 {
-            return None;
-        }
-        let table = &*(buf.as_ptr() as *const MIB_IPFORWARDTABLE);
-        let rows = std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize);
-        rows.iter()
-            .filter(|r| r.dwForwardDest == 0 && r.dwForwardNextHop != 0)
-            .min_by_key(|r| r.dwForwardMetric1)
-            .map(|r| Ipv4Addr::from(u32::from_be(r.dwForwardNextHop)))
-    }
-}
-
-/// One echo request; Some(rtt ms) on a reply, None on timeout / unreachable.
-fn echo(handle: isize, ip: Ipv4Addr) -> Result<Option<f32>, String> {
-    let payload = [0x50u8; 32];
-    let mut reply = vec![0u8; std::mem::size_of::<ICMP_ECHO_REPLY>() + payload.len() + 8];
-    let dest = u32::from_be_bytes(ip.octets()).to_be();
-    let started = Instant::now();
-    let count = unsafe {
-        IcmpSendEcho(
-            handle,
-            dest,
-            payload.as_ptr() as *const c_void,
-            payload.len() as u16,
-            null(),
-            reply.as_mut_ptr() as *mut c_void,
-            reply.len() as u32,
-            TIMEOUT_MS,
-        )
-    };
-    if count == 0 {
-        return Ok(None);
-    }
-    let r = unsafe { &*(reply.as_ptr() as *const ICMP_ECHO_REPLY) };
-    if r.Status != 0 {
-        return Ok(None);
-    }
-    // sub-millisecond precision from our own clock when the stack reports 0 ms
-    let rtt = if r.RoundTripTime == 0 { started.elapsed().as_secs_f32() * 1000.0 } else { r.RoundTripTime as f32 };
-    Ok(Some(rtt))
-}
-
-/// One ICMP echo with its own handle (benchmarks); Some(rtt ms) on a reply.
+/// One echo request of its own (benchmarks); the milliseconds until the answer.
 pub fn ping_once(ip: Ipv4Addr) -> Option<f32> {
-    let handle = unsafe { IcmpCreateFile() };
-    if handle == -1 || handle == 0 {
-        return None;
-    }
-    let rtt = echo(handle, ip).ok().flatten();
-    unsafe { IcmpCloseHandle(handle) };
-    rtt
+    Icmp::open()?.echo(None, ip, TIMEOUT_MS)
 }
 
-/// One ICMP echo sent from a specific local address (`IcmpSendEcho2Ex`), so the reply
-/// measures the adapter that owns `source`; Some(rtt ms) on a reply.
+/// The same from a given address of this computer: the answer measures the adapter that has it.
 pub fn ping_once_from(source: Ipv4Addr, ip: Ipv4Addr) -> Option<f32> {
-    use windows_sys::Win32::NetworkManagement::IpHelper::IcmpSendEcho2Ex;
-    let handle = unsafe { IcmpCreateFile() };
-    if handle == -1 || handle == 0 {
-        return None;
-    }
-    let payload = [0x50u8; 32];
-    let mut reply = vec![0u8; std::mem::size_of::<ICMP_ECHO_REPLY>() + payload.len() + 8];
-    let src = u32::from_be_bytes(source.octets()).to_be();
-    let dest = u32::from_be_bytes(ip.octets()).to_be();
-    let started = Instant::now();
-    let count = unsafe {
-        IcmpSendEcho2Ex(
-            handle,
-            0,
-            None,
-            null(),
-            src,
-            dest,
-            payload.as_ptr() as *const c_void,
-            payload.len() as u16,
-            null(),
-            reply.as_mut_ptr() as *mut c_void,
-            reply.len() as u32,
-            TIMEOUT_MS,
-        )
-    };
-    let rtt = if count == 0 {
-        None
-    } else {
-        let r = unsafe { &*(reply.as_ptr() as *const ICMP_ECHO_REPLY) };
-        (r.Status == 0).then(|| if r.RoundTripTime == 0 { started.elapsed().as_secs_f32() * 1000.0 } else { r.RoundTripTime as f32 })
-    };
-    unsafe { IcmpCloseHandle(handle) };
-    rtt
+    Icmp::open()?.echo(Some(source), ip, TIMEOUT_MS)
 }
 
 /// Starts the probe thread.
@@ -227,17 +134,16 @@ pub fn spawn(probe: Arc<Probe>) {
     std::thread::Builder::new()
         .name("ping".into())
         .spawn(move || {
-            let handle = unsafe { IcmpCreateFile() };
-            if handle == -1 || handle == 0 {
+            let Some(mut icmp) = Icmp::open() else {
                 if let Ok(mut s) = probe.stats.lock() {
                     s.push(ProbeStats {
                         label: "internet".to_owned(),
-                        error: Some("ICMP handle could not be created".to_owned()),
+                        error: Some("the system does not let programs send pings".to_owned()),
                         ..Default::default()
                     });
                 }
                 return;
-            }
+            };
             let mut internet = Window::default();
             let mut gateway = Window::default();
             let mut resolved_target: Option<(String, Option<Ipv4Addr>, Instant)> = None;
@@ -269,16 +175,11 @@ pub fn spawn(probe: Arc<Probe>) {
                 let tick = Instant::now();
                 let mut internet_err = None;
                 match ip {
-                    Some(ip) => match echo(handle, ip) {
-                        Ok(r) => internet.push(r),
-                        Err(e) => internet_err = Some(e),
-                    },
+                    Some(ip) => internet.push(icmp.echo(None, ip, TIMEOUT_MS)),
                     None => internet_err = Some(format!("cannot resolve {target}")),
                 }
                 if let Some(gw) = gw {
-                    if let Ok(r) = echo(handle, gw) {
-                        gateway.push(r);
-                    }
+                    gateway.push(icmp.echo(None, gw, TIMEOUT_MS));
                 }
                 if let Ok(mut s) = probe.stats.lock() {
                     s.clear();
@@ -291,10 +192,6 @@ pub fn spawn(probe: Arc<Probe>) {
                 if spent < Duration::from_millis(1000) {
                     std::thread::sleep(Duration::from_millis(1000) - spent);
                 }
-            }
-            #[allow(unreachable_code)]
-            unsafe {
-                IcmpCloseHandle(handle);
             }
         })
         .ok();

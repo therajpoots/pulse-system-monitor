@@ -22,6 +22,22 @@
 //! Keys: F11 full-screen dashboard · Esc leaves it / edit mode · Ctrl+Shift+O gaming overlay
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// parts of Windows that Linux does not have (firmware of laptops, frames of games, …) stay unused there
+#![cfg_attr(not(windows), allow(dead_code))]
+
+/// The name of the system, for words that are put together when Pulse is built.
+#[cfg(windows)]
+macro_rules! system {
+    () => {
+        "Windows"
+    };
+}
+#[cfg(not(windows))]
+macro_rules! system {
+    () => {
+        "Linux"
+    };
+}
 
 mod alerts;
 mod appicon;
@@ -94,12 +110,17 @@ mod testinput;
 mod theme;
 mod training;
 mod trainlog;
+#[cfg(windows)]
+mod tray;
+#[cfg(not(windows))]
+#[path = "tray_linux.rs"]
 mod tray;
 mod treemap;
 mod update;
 mod update_panel;
 mod when;
 mod widgets;
+mod words;
 mod zoom;
 
 use std::path::PathBuf;
@@ -595,33 +616,18 @@ impl App {
             dash_tab = opts.tab;
         }
         if let Some(view) = &opts.bench_view {
-            let kinds = ["cpu", "ram", "storage", "gpu", "lan", "web"];
-            tab_state.bench_section = kinds.iter().position(|k| k == &view.trim().to_ascii_lowercase()).unwrap_or(0);
+            tab_state.bench_section = benchmarks::Kind::from_key(view).map_or(0, |kind| kind.index());
             tab = Tab::Bench;
             dash_tab = Some(Tab::Bench);
         }
         if let Some(list) = &opts.bench {
             use benchmarks::Kind;
-            let kinds: Vec<Kind> = if list == "all" {
-                Kind::ALL.to_vec()
-            } else {
-                list.split(',')
-                    .filter_map(|k| match k.trim() {
-                        "cpu" => Some(Kind::Cpu),
-                        "ram" | "memory" => Some(Kind::Ram),
-                        "storage" | "disk" => Some(Kind::Storage),
-                        "gpu" => Some(Kind::Gpu),
-                        "lan" => Some(Kind::Lan),
-                        "web" | "internet" => Some(Kind::Web),
-                        _ => None,
-                    })
-                    .collect()
-            };
+            let kinds: Vec<Kind> = if list == "all" { Kind::ALL.to_vec() } else { list.split(',').filter_map(Kind::from_key).collect() };
             if let Some(secs) = opts.pi_seconds {
                 tab_state.bench_hub.lock().unwrap().options.pi_seconds = secs.clamp(3, 120);
             }
             if let Some(first) = kinds.first() {
-                tab_state.bench_section = Kind::ALL.iter().position(|k| k == first).unwrap_or(0);
+                tab_state.bench_section = first.index();
                 tab = Tab::Bench;
                 dash_tab = Some(Tab::Bench);
             }
@@ -1532,6 +1538,7 @@ impl eframe::App for App {
         self.save_settings();
         limits::finish();
         sources::command::wake(true);
+        #[cfg(windows)]
         sources::command::show_all_again();
         profiles::put_back(&self.tab_state.settings, true);
         if engine::get().is_some_and(|s| s.persist) {

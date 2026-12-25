@@ -7,6 +7,7 @@
 pub mod cpu;
 pub mod cpu_more;
 pub mod cpu_scenes;
+#[cfg(windows)]
 pub mod gpu;
 pub mod network;
 pub mod ram;
@@ -15,6 +16,20 @@ pub mod storage;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+/// The scenes and the arithmetic of the graphics tests are written for Direct3D, so Linux has none yet.
+#[cfg(not(windows))]
+pub mod gpu {
+    use super::{GpuResult, Options, Reporter};
+
+    pub fn adapter_names() -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn run_all(_reporter: &Reporter, _o: &Options, _loads: &[(String, f32)], _old: &[GpuResult]) -> Vec<GpuResult> {
+        Vec::new()
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -27,7 +42,10 @@ pub enum Kind {
 }
 
 impl Kind {
+    #[cfg(windows)]
     pub const ALL: [Kind; 6] = [Kind::Cpu, Kind::Ram, Kind::Storage, Kind::Gpu, Kind::Lan, Kind::Web];
+    #[cfg(not(windows))]
+    pub const ALL: [Kind; 5] = [Kind::Cpu, Kind::Ram, Kind::Storage, Kind::Lan, Kind::Web];
     pub fn label(self) -> &'static str {
         match self {
             Kind::Cpu => "CPU",
@@ -37,6 +55,23 @@ impl Kind {
             Kind::Lan => "Local network",
             Kind::Web => "Internet",
         }
+    }
+    /// Its name on the command line.
+    pub fn from_key(key: &str) -> Option<Kind> {
+        let kind = match key.trim().to_ascii_lowercase().as_str() {
+            "cpu" => Kind::Cpu,
+            "ram" | "memory" => Kind::Ram,
+            "storage" | "disk" => Kind::Storage,
+            "gpu" => Kind::Gpu,
+            "lan" => Kind::Lan,
+            "web" | "internet" => Kind::Web,
+            _ => return None,
+        };
+        Kind::ALL.contains(&kind).then_some(kind)
+    }
+    /// Its place among the sections.
+    pub fn index(self) -> usize {
+        Kind::ALL.iter().position(|kind| *kind == self).unwrap_or(0)
     }
     /// The individual tests of this section, in running order.
     pub fn tests(self) -> Vec<Test> {

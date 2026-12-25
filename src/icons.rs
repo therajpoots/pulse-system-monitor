@@ -335,6 +335,12 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             }).collect();
             poly(pts, st);
         }
+        // a window with a prompt: Linux has no sign that everybody may use
+        Icon::Windows if !cfg!(windows) => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.42, -0.36), p(0.42, 0.36)), 2.0, st, egui::StrokeKind::Inside);
+            poly(vec![p(-0.24, -0.14), p(-0.06, 0.02), p(-0.24, 0.18)], st);
+            line(p(0.04, 0.18), p(0.24, 0.18), st);
+        }
         Icon::Windows => {
             for (x, y) in [(-0.4, -0.4), (0.04, -0.4), (-0.4, 0.04), (0.04, 0.04)] {
                 painter.rect_filled(Rect::from_min_size(p(x, y), vec2(s * 0.36, s * 0.36)), 1.0, color);

@@ -431,7 +431,9 @@ pub struct Store {
 /// written, so exe + folder can be moved to any PC or USB stick together. A
 /// read-only location (Program Files, a locked share) falls back to
 /// %LOCALAPPDATA%\Pulse. Data from an earlier per-user install is copied into
-/// the portable folder the first time it is created.
+/// the portable folder the first time it is created. On Linux programs keep
+/// their data in ~/.local/share, so that comes first there; a folder
+/// `Pulse-data` that somebody has made next to the program is used all the same.
 pub fn data_dir() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(resolve_data_dir).clone()
@@ -443,8 +445,23 @@ pub fn is_portable() -> bool {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("Pulse-data") == dir)).unwrap_or(false)
 }
 
+#[cfg(windows)]
 const DATA_FILES: [&str; 2] = ["settings.txt", "history.bin"];
 
+#[cfg(not(windows))]
+fn resolve_data_dir() -> PathBuf {
+    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("Pulse-data")));
+    if let Some(dir) = beside.filter(|dir| dir.is_dir() && writable(dir)) {
+        return dir;
+    }
+    let own = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|dir| dir.is_absolute());
+    let base = own.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))).unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("pulse");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+#[cfg(windows)]
 fn resolve_data_dir() -> PathBuf {
     let portable = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("Pulse-data")));
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);

@@ -663,6 +663,55 @@ pub fn smbios_info() -> SmbiosInfo {
     info
 }
 
+// ---- the computer ----------------------------------------------------------
+
+/// Name, version and build of the system.
+pub struct Os {
+    pub name: String,
+    pub version: String,
+    pub build: String,
+}
+
+pub fn os() -> Os {
+    const KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let build: u32 = registry_string(KEY, "CurrentBuild").and_then(|b| b.parse().ok()).unwrap_or(0);
+    let product = registry_string(KEY, "ProductName").unwrap_or_default();
+    Os {
+        // Windows 11 still calls itself 10 there
+        name: if build >= 22000 { product.replace("Windows 10", "Windows 11") } else { product },
+        version: registry_string(KEY, "DisplayVersion").unwrap_or_default(),
+        build: format!("{build}.{}", registry_dword(KEY, "UBR").unwrap_or(0)),
+    }
+}
+
+/// Empty when Windows does not know it.
+pub fn cpu_name() -> String {
+    registry_string(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").unwrap_or_default()
+}
+
+pub fn host_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+/// Opens a file to write in it; everything goes to the drive at once, not into a cache first.
+pub fn open_through(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const WRITE_THROUGH: u32 = 0x8000_0000;
+    std::fs::OpenOptions::new().write(true).create(true).truncate(false).custom_flags(WRITE_THROUGH).open(path)
+}
+
+/// Whether a file lies on a drive that can be pulled out.
+pub fn on_a_stick(path: &std::path::Path) -> bool {
+    let root: String = path.to_string_lossy().chars().take(3).collect();
+    // SAFETY: a zero-terminated root path.
+    unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide(&root).as_ptr()) == 2 }
+}
+
+/// Whether a volume of the counters is a drive with a letter ("C:"), not a hidden partition.
+pub fn is_volume(name: &str) -> bool {
+    name.len() == 2 && name.ends_with(':')
+}
+
 // ---- registry / misc -------------------------------------------------------
 
 pub fn registry_string(subkey: &str, value: &str) -> Option<String> {

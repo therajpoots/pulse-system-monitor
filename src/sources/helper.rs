@@ -1,18 +1,13 @@
 //! The few changes that need administrator rights (a firewall rule, a startup entry for all
-//! users) are made by a second, short run of the program file: `--helper <task> …`. Windows
+//! users) are made by a second, short run of the program file: `--helper <task> …`. The system
 //! asks the user once, the change is made, the helper ends. Pulse itself keeps running
 //! without those rights.
 
 use std::sync::{Arc, Mutex};
 
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, WAIT_OBJECT_0};
-use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-
-use super::{charge, command, firewall, firmware, keeper, startup, win};
-
-/// Windows' code for "the user said no".
-const CANCELLED: u32 = 1223;
+#[cfg(windows)]
+use super::command;
+use super::{charge, firewall, firmware, keeper, startup, win};
 
 /// What the helper does, straight from its command line. Returns the exit code: 0 or the
 /// Windows error of what went wrong.
@@ -46,6 +41,7 @@ fn task(args: &[String]) -> Result<(), u32> {
         }
         ["charge", "release"] => charge::release(),
         // needs no rights, but a process of its own: it sits down in the terminal of the program
+        #[cfg(windows)]
         ["signal", pid, which] => command::signal_from_here(pid.parse().map_err(|_| INVALID)?, command::Signal::from_key(which).ok_or(INVALID)?),
         _ => Err(INVALID),
     }
@@ -79,13 +75,39 @@ const NOT_SUPPORTED: u32 = 50;
 
 fn failure(args: &[String], code: u32) -> Failure {
     let firmware = args.first().is_some_and(|task| task == "keeper" || task == "charge");
-    let words = if code == NOT_SUPPORTED && !firmware { "Windows does not offer this here.".to_owned() } else { firmware::error_text(code) };
+    let words = if code == NOT_SUPPORTED && !firmware { concat!(system!(), " does not offer this here.").to_owned() } else { firmware::error_text(code) };
     Failure { code: Some(code), words }
+}
+
+/// Makes the change, with the question of the desktop for the password when Pulse does not run as root.
+/// Blocks until it is answered.
+#[cfg(not(windows))]
+fn ask(_owner: isize, args: &[String]) -> Result<(), Failure> {
+    if may(args) {
+        return task(args).map_err(|code| failure(args, code));
+    }
+    let exe = std::env::current_exe().map_err(|e| Failure::words(&e.to_string()))?;
+    let done = std::process::Command::new("pkexec").arg(exe).arg("--helper").args(args).stdin(std::process::Stdio::null()).status();
+    match done.map(|status| status.code()) {
+        Ok(Some(0)) => Ok(()),
+        // what it answers itself: the window was closed, or the password was wrong
+        Ok(Some(126 | 127)) => Err(Failure::words("Nobody confirmed it with the password, so nothing was changed.")),
+        Ok(Some(code)) => Err(failure(args, code as u32)),
+        Ok(None) => Err(Failure::words("The helper did not finish.")),
+        Err(_) => Err(Failure::words("This needs the program \"pkexec\", which asks for the password, and it is not installed.")),
+    }
 }
 
 /// Makes the change, with Windows' question to the user when Pulse has no administrator
 /// rights. Blocks until it is answered. `owner` is the window the question belongs to.
+#[cfg(windows)]
 fn ask(owner: isize, args: &[String]) -> Result<(), Failure> {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    /// Windows' code for "the user said no".
+    const CANCELLED: u32 = 1223;
     if may(args) {
         return task(args).map_err(|code| failure(args, code));
     }
@@ -95,7 +117,6 @@ fn ask(owner: isize, args: &[String]) -> Result<(), Failure> {
     // PULSE_RELAUNCH_PLAIN: without the question (tests)
     let verb = win::wide(if std::env::var_os("PULSE_RELAUNCH_PLAIN").is_some() { "open" } else { "runas" });
     unsafe {
-        use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
         let com = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) >= 0;
         let mut run: SHELLEXECUTEINFOW = std::mem::zeroed();
         run.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -255,6 +276,7 @@ mod tests {
     use super::*;
 
     /// What Windows makes of a command line.
+    #[cfg(windows)]
     fn read_back(line: &str) -> Vec<String> {
         use windows_sys::Win32::Foundation::LocalFree;
         use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
@@ -274,6 +296,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn arguments_arrive_unchanged() {
         let args = ["startup", "machine", "Name with \"quotes\"", "", "C:\\Program Files\\A b\\", "C:\\plain\\", "a\\\\\"b", "tab\there", "\u{fc}\u{df}\u{1f642}"];
         let line: Vec<String> = args.iter().map(|a| quote(a)).collect();
@@ -287,8 +310,10 @@ mod tests {
         assert_eq!(run(&["startup", "machine", "there is no such entry", "off"]), INVALID as i32);
         assert_eq!(run(&["startup", "nowhere", "x", "on"]), INVALID as i32);
         assert_eq!(run(&["firewall", "block"]), INVALID as i32);
-        assert_eq!(run(&["firewall", "block", "relative.exe"]), INVALID as i32);
-        assert_eq!(run(&["firewall", "block", "relative.exe", "other.exe"]), INVALID as i32);
+        if firewall::AVAILABLE {
+            assert_eq!(run(&["firewall", "block", "relative.exe"]), INVALID as i32);
+            assert_eq!(run(&["firewall", "block", "relative.exe", "other.exe"]), INVALID as i32);
+        }
         assert_eq!(run(&["firewall", "open", "C:\\Windows\\notepad.exe"]), INVALID as i32);
         assert_eq!(run(&["keeper", "50", "45"]), INVALID as i32);
         assert_eq!(run(&["keeper", "50", "45", "fast"]), INVALID as i32);
