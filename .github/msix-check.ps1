@@ -1,6 +1,7 @@
-# Installs the package as the Store would, starts it, looks at it and takes it away again.
-# usage: msix-check.ps1 <package> <plain program> [-Certify]
-param([Parameter(Mandatory)] [string] $Package, [Parameter(Mandatory)] [string] $Program, [switch] $Certify)
+# Installs the package as the Store would, or without a signature as the README says, starts it, looks at it
+# and takes it away again.
+# usage: msix-check.ps1 <package> <plain program> [-Certify | -Unsigned]
+param([Parameter(Mandatory)] [string] $Package, [Parameter(Mandatory)] [string] $Program, [switch] $Certify, [switch] $Unsigned)
 $ErrorActionPreference = 'Stop'
 $script:wrong = $false
 
@@ -22,7 +23,6 @@ $Program = (Resolve-Path $Program).Path
 $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
     Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1 -ExpandProperty DirectoryName
 
-# signed with a certificate that only this machine trusts, in the place of the one of the Store
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($Package)
 $reader = New-Object IO.StreamReader ($zip.Entries | Where-Object FullName -eq 'AppxManifest.xml').Open()
@@ -30,16 +30,21 @@ $reader = New-Object IO.StreamReader ($zip.Entries | Where-Object FullName -eq '
 $reader.Close()
 $zip.Dispose()
 $identity = $manifest.Package.Identity
-$signed = Join-Path $PWD 'signed.msix'
-Copy-Item $Package $signed -Force
-$cert = New-SelfSignedCertificate -Type Custom -Subject $identity.Publisher -KeyUsage DigitalSignature -FriendlyName 'Pulse test' `
-    -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
-Export-Certificate -Cert $cert -FilePath test.cer | Out-Null
-Import-Certificate -FilePath test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
-Import-Certificate -FilePath test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-& "$kit\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint $signed | Select-Object -Last 1
-
-Add-AppxPackage $signed
+if ($Unsigned) {
+    powershell -NoProfile -Command "Add-AppxPackage -Path '$Package' -AllowUnsigned"
+}
+else {
+    # signed with a certificate that only this machine trusts, in the place of the one of the Store
+    $signed = Join-Path $PWD 'signed.msix'
+    Copy-Item $Package $signed -Force
+    $cert = New-SelfSignedCertificate -Type Custom -Subject $identity.Publisher -KeyUsage DigitalSignature -FriendlyName 'Pulse test' `
+        -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+    Export-Certificate -Cert $cert -FilePath test.cer | Out-Null
+    Import-Certificate -FilePath test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+    Import-Certificate -FilePath test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+    & "$kit\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint $signed | Select-Object -Last 1
+    Add-AppxPackage $signed
+}
 $app = Get-AppxPackage -Name $identity.Name
 Check 'it is installed' $app
 "  $($app.PackageFullName)"
@@ -62,6 +67,7 @@ Start-Sleep 1
 $inside = Get-Content $report -ErrorAction SilentlyContinue | Where-Object { $_ -like 'package:*' }
 "  $inside"
 Check 'it knows that it is a package' ($inside -like "*$($app.PackageFamilyName)*")
+Check 'it knows that it is not from the Store' ($inside -like '*from the Store false*')
 Check 'the start with Windows can be switched' ($inside -like '*on: true, off: false*')
 
 if ($Certify) {

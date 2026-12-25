@@ -1,13 +1,16 @@
-# Packs Pulse for the Microsoft Store, which signs the package itself.
-# usage: build-msix.ps1 <program> [-Name ...] [-Publisher ...] [-PublisherName ...] [-DisplayName ...] [-Out Pulse.msix]
-# The names stand in Partner Center: the app > Product management > Product identity.
+# Packs Pulse as an MSIX file.
+# For the Microsoft Store, which signs it itself: build-msix.ps1 <program> -Name ... -Publisher ... -PublisherName ... -DisplayName ...
+#   The names stand in Partner Center: the app > Product management > Product identity.
+# For the page of a release: build-msix.ps1 <program> -Unsigned
+#   Windows 11 installs it with Add-AppxPackage -AllowUnsigned, as an administrator.
 param(
     [Parameter(Mandatory)] [string] $Program,
     [string] $Name = 'Pulse.SystemMonitor',
     [string] $Publisher = 'CN=Pulse',
     [string] $PublisherName = 'Pulse',
     [string] $DisplayName = 'Pulse',
-    [string] $Out = 'Pulse.msix'
+    [string] $Out = 'Pulse.msix',
+    [switch] $Unsigned
 )
 $ErrorActionPreference = 'Stop'
 
@@ -17,7 +20,10 @@ if (-not $kit) { throw 'the Windows SDK with makeappx.exe is not there' }
 
 # the Store takes no version that begins with 0 and keeps the last number for itself: 0.6.0 is 1.6.0.0
 $own = [version](Get-Item $Program).VersionInfo.FileVersion
-$version = '{0}.{1}.{2}.0' -f ($own.Major + 1), $own.Minor, [Math]::Max($own.Build, 0)
+$major = if ($Unsigned) { $own.Major } else { $own.Major + 1 }
+$version = '{0}.{1}.{2}.0' -f $major, $own.Minor, [Math]::Max($own.Build, 0)
+# by this mark Windows knows a package that says itself that it has no signature
+if ($Unsigned) { $Publisher += ', OID.2.25.311729368913984317654407730594956997722=1' }
 
 $stage = Join-Path ([IO.Path]::GetTempPath()) "pulse-msix-$PID"
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue

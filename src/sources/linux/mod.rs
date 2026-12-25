@@ -342,6 +342,10 @@ pub mod package {
         false
     }
 
+    pub fn from_store() -> bool {
+        false
+    }
+
     pub fn store_page() -> String {
         String::new()
     }

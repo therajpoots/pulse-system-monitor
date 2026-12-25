@@ -196,7 +196,7 @@ pub fn card(ui: &mut Ui, set: &mut UserSettings) -> bool {
     let mut open = false;
     let stage = update::stage();
     section_icon(ui, Icon::Refresh, "VERSION", Some(&format!("Pulse {VERSION}")));
-    if package::packaged() {
+    if package::from_store() {
         ui.horizontal_wrapped(|ui| {
             ui.set_row_height(26.0);
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);

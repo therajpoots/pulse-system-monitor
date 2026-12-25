@@ -56,6 +56,14 @@ jobs:
           ./.github/build-installer.ps1 target/release/pulse.exe
           ./.github/installer-check.ps1 Pulse-Setup.exe
 
+      - name: MSIX package
+        shell: pwsh
+        run: |
+          ./.github/build-msix.ps1 target/release/pulse.exe -Unsigned
+          # what the installed one left behind
+          Remove-Item "$env:LOCALAPPDATA\Pulse" -Recurse -Force -ErrorAction SilentlyContinue
+          ./.github/msix-check.ps1 Pulse.msix target/release/pulse.exe -Unsigned
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -63,7 +71,9 @@ jobs:
           path: |
             target/release/pulse.exe
             Pulse-Setup.exe
+            Pulse.msix
             screen.png
+            msix.png
           retention-days: 14
 
   # built on an old system, so that it also starts on Linux of the last seven years (glibc 2.28)
