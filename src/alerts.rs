@@ -62,7 +62,6 @@ pub const RULES: &[Rule] = &[
     Rule { key: "disk_low", group: "System", title: "Disk nearly full", what: "Less free space than your limit on one of the drives: checkpoints and updates start to fail." },
     Rule { key: "net_down", group: "System", title: "Internet connection lost", what: "No answer from the ping target for longer than your limit, and once more when it is back." },
     Rule { key: "health_report", group: "System", title: "Weekly health report is ready", what: "The report about battery, SSD and temperatures was written." },
-    Rule { key: "clean_done", group: "System", title: "Scheduled cleaning finished", what: "The planned cleaning ran; the message says how much space it freed." },
 ];
 
 pub fn default_rules() -> Vec<String> {

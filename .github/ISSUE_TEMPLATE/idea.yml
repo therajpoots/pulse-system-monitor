@@ -1,0 +1,10 @@
+name: An idea
+description: Something Pulse should show or do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should Pulse do, and what would you use it for?
+    validations:
+      required: true

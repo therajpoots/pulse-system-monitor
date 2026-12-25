@@ -1,0 +1,29 @@
+name: Something is wrong
+description: Pulse shows a wrong value, looks broken, stops, or a virus scanner complains
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+      description: A picture says a lot. Please leave out names, addresses and serial numbers you do not want to show.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Pulse
+      description: Settings > General
+      placeholder: 0.5.0
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: Windows version, graphics card, and the laptop model if it is about the battery or the fans
+      placeholder: Windows 11 25H2, NVIDIA RTX 4060, Lenovo ThinkPad T14
+  - type: input
+    id: scanner
+    attributes:
+      label: Only for a virus warning, the exact name it gives
+      placeholder: "Trojan:Win32/Wacatac.B!ml"

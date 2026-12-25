@@ -22,7 +22,9 @@ const BUFFER_TOO_SMALL: u32 = 122;
 /// What Windows says about a device that does not own the group: group, instance or item not known.
 const NOT_THIS_DEVICE: std::ops::RangeInclusive<u32> = 4200..=4202;
 
-#[link(name = "advapi32")]
+// Microsoft's own import library for this DLL leaves these four out
+#[cfg_attr(target_env = "msvc", link(name = "advapi32", kind = "raw-dylib"))]
+#[cfg_attr(not(target_env = "msvc"), link(name = "advapi32"))]
 extern "system" {
     fn WmiOpenBlock(block: *const GUID, access: u32, handle: *mut *mut c_void) -> u32;
     fn WmiCloseBlock(handle: *mut c_void) -> u32;
