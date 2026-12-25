@@ -299,6 +299,12 @@ pub struct UserSettings {
     pub screen_goal_min: u32,
     pub screen_break_min: u32,
 
+    /// Write down which program uses camera, microphone and location; check the signatures of the
+    /// programs that run; and the programs the user knows and does not want to hear about.
+    pub privacy_on: bool,
+    pub signatures_on: bool,
+    pub known_programs: Vec<String>,
+
     /// Keep a record of every game session, and the programs that are left out.
     pub fps_log: bool,
     pub fps_not: Vec<String>,
@@ -464,6 +470,9 @@ impl Default for UserSettings {
             screen_not: Vec::new(),
             screen_goal_min: 0,
             screen_break_min: 0,
+            privacy_on: true,
+            signatures_on: true,
+            known_programs: Vec::new(),
             fps_log: true,
             fps_not: Vec::new(),
             map_home: String::new(),
@@ -832,6 +841,9 @@ impl UserSettings {
             screen_not: store.get("screen_not").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             screen_goal_min: f("screen_goal_min", 0.0).clamp(0.0, 1440.0) as u32,
             screen_break_min: f("screen_break_min", 0.0).clamp(0.0, 600.0) as u32,
+            privacy_on: b("privacy_on", d.privacy_on),
+            signatures_on: b("signatures_on", d.signatures_on),
+            known_programs: store.get("known_programs").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             fps_log: b("fps_log", d.fps_log),
             fps_not: store.get("fps_not").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             map_home: text("map_home", &d.map_home),
@@ -1004,6 +1016,9 @@ impl UserSettings {
         store.set("screen_not", self.screen_not.join("|"));
         store.set("screen_goal_min", self.screen_goal_min.to_string());
         store.set("screen_break_min", self.screen_break_min.to_string());
+        store.set("privacy_on", flag(self.privacy_on));
+        store.set("signatures_on", flag(self.signatures_on));
+        store.set("known_programs", one_line(&self.known_programs.join("|")));
         store.set("fps_log", flag(self.fps_log));
         store.set("fps_not", one_line(&self.fps_not.join("|")));
         store.set("map_home", one_line(&self.map_home));

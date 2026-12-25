@@ -49,7 +49,7 @@ pub enum Habit {
 }
 
 impl Habit {
-    fn of(t: &Talker) -> Self {
+    pub fn of(t: &Talker) -> Self {
         /// Shorter than this nothing is called "nonstop" or "regular".
         const LEAST_S: f32 = 45.0;
         let nonstop = |way: Option<f32>, share: f32| way.is_some_and(|s| s >= LEAST_S) && share >= 70.0;

@@ -40,6 +40,10 @@ pub mod junk;
 #[cfg(windows)]
 pub mod keeper;
 #[cfg(windows)]
+pub mod kernel;
+#[cfg(windows)]
+pub mod lan;
+#[cfg(windows)]
 pub mod limit;
 #[cfg(windows)]
 pub mod net;
@@ -60,6 +64,10 @@ pub mod rawfile;
 #[cfg(windows)]
 pub mod reg;
 #[cfg(windows)]
+pub mod sensors;
+#[cfg(windows)]
+pub mod signature;
+#[cfg(windows)]
 pub mod sleep;
 #[cfg(windows)]
 pub mod startup;
@@ -71,7 +79,7 @@ pub mod win;
 #[cfg(not(windows))]
 pub mod linux;
 #[cfg(not(windows))]
-pub use linux::{bound, cardpower, command, console, devices, display, dxgi, etw, eventlog, fans, firewall, firmware, front, fullscreen, http, icmp, junk, keeper, limit, net, osd, package, pdh, picture, powermode, proc, rawfile, sleep, startup, stream, win};
+pub use linux::{bound, cardpower, command, console, devices, display, dxgi, etw, eventlog, fans, firewall, firmware, front, fullscreen, http, icmp, junk, keeper, kernel, lan, limit, net, osd, package, pdh, picture, powermode, proc, rawfile, sensors, signature, sleep, startup, stream, win};
 
 pub mod charge;
 pub mod flows;

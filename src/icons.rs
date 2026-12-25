@@ -61,6 +61,16 @@ pub enum Icon {
     Cube,
     /// The sign for a sum.
     Sum,
+    Camera,
+    Microphone,
+    /// A place on a map: a drop with a hole.
+    Pin,
+    Eye,
+    Tv,
+    Speaker,
+    Printer,
+    Gamepad,
+    Bulb,
 }
 
 /// Icon that fits a card title (first matching keyword wins).
@@ -91,6 +101,22 @@ pub fn for_title(title: &str) -> Icon {
         Icon::Database
     } else if t == "THIS LINE" {
         Icon::Target
+    } else if t == "HOW LONG IT TOOK" {
+        Icon::Power
+    } else if t == "ONE START" {
+        Icon::Clock
+    } else if t == "WHO IS HERE" {
+        Icon::Net
+    } else if t == "DEVICES" || t == "THIS DEVICE" {
+        Icon::Phone
+    } else if t == "WHO AND WHEN" {
+        Icon::Clock
+    } else if t == "LAST USES" {
+        Icon::List
+    } else if t == "PROGRAMS WORTH A LOOK" {
+        Icon::Shield
+    } else if t == "WATCHING" {
+        Icon::Sliders
     } else if t == "GAMES" {
         Icon::Fps
     } else if t == "OVER TIME" {
@@ -539,6 +565,63 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::Sum => {
             poly(vec![p(0.3, -0.22), p(0.3, -0.38), p(-0.3, -0.38), p(0.06, 0.0), p(-0.3, 0.38), p(0.3, 0.38), p(0.3, 0.22)], st);
+        }
+        Icon::Camera => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.44, -0.24), p(0.18, 0.28)), 2.5, st, egui::StrokeKind::Inside);
+            painter.add(Shape::closed_line(vec![p(0.22, -0.04), p(0.44, -0.2), p(0.44, 0.24), p(0.22, 0.08)], st));
+        }
+        Icon::Microphone => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.13, -0.44), p(0.13, 0.1)), s * 0.13, st, egui::StrokeKind::Inside);
+            poly(arc(p(0.0, -0.04), s * 0.28, 0.0, PI, 14), st);
+            line(p(0.0, 0.24), p(0.0, 0.42), st);
+            line(p(-0.16, 0.42), p(0.16, 0.42), st);
+        }
+        Icon::Tv => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.44, -0.2), p(0.44, 0.34)), 3.0, st, egui::StrokeKind::Inside);
+            poly(vec![p(-0.18, -0.44), p(0.0, -0.22), p(0.18, -0.44)], st);
+            line(p(-0.2, 0.44), p(0.2, 0.44), st);
+        }
+        Icon::Speaker => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.27, -0.44), p(0.27, 0.44)), 3.0, st, egui::StrokeKind::Inside);
+            painter.circle_stroke(p(0.0, 0.14), s * 0.15, st);
+            painter.circle_filled(p(0.0, 0.14), s * 0.05, color);
+            painter.circle_filled(p(0.0, -0.24), s * 0.06, color);
+        }
+        Icon::Printer => {
+            poly(vec![p(-0.24, -0.12), p(-0.24, -0.42), p(0.24, -0.42), p(0.24, -0.12)], st);
+            painter.rect_stroke(Rect::from_min_max(p(-0.42, -0.12), p(0.42, 0.24)), 2.0, st, egui::StrokeKind::Inside);
+            painter.rect_filled(Rect::from_min_max(p(-0.24, 0.1), p(0.24, 0.42)), 1.0, color.gamma_multiply(0.8));
+            painter.circle_filled(p(0.28, -0.02), s * 0.04, color);
+        }
+        Icon::Gamepad => {
+            let edge = [(-0.24f32, -0.22f32), (0.24, -0.22), (0.38, -0.06), (0.46, 0.24), (0.34, 0.3), (0.18, 0.12), (-0.18, 0.12), (-0.34, 0.3), (-0.46, 0.24), (-0.38, -0.06)];
+            painter.add(Shape::closed_line(edge.iter().map(|&(x, y)| p(x, y)).collect(), st));
+            line(p(-0.28, -0.04), p(-0.12, -0.04), thin);
+            line(p(-0.2, -0.12), p(-0.2, 0.04), thin);
+            painter.circle_filled(p(0.16, -0.08), s * 0.04, color);
+            painter.circle_filled(p(0.26, -0.01), s * 0.04, color);
+        }
+        Icon::Bulb => {
+            let mut outline = arc(p(0.0, -0.12), s * 0.28, 0.75 * PI, 2.25 * PI, 16);
+            outline.extend([p(0.12, 0.22), p(-0.12, 0.22)]);
+            painter.add(Shape::closed_line(outline, st));
+            line(p(-0.1, 0.32), p(0.1, 0.32), st);
+            line(p(-0.05, 0.42), p(0.05, 0.42), st);
+        }
+        Icon::Eye => {
+            // two flat curves that meet at the corners
+            let lid = |up: f32| -> Vec<Pos2> { (0..=16).map(|i| i as f32 / 16.0).map(|t| p(0.46 * (2.0 * t - 1.0), up * 0.3 * (PI * t).sin())).collect() };
+            let mut outline = lid(-1.0);
+            outline.extend(lid(1.0).into_iter().rev().skip(1));
+            outline.pop();
+            painter.add(Shape::closed_line(outline, st));
+            painter.circle_filled(c, s * 0.12, color);
+        }
+        Icon::Pin => {
+            let mut outline = arc(p(0.0, -0.12), s * 0.3, PI - 0.35, 2.0 * PI + 0.35, 18);
+            outline.push(p(0.0, 0.44));
+            painter.add(Shape::closed_line(outline, st));
+            painter.circle_stroke(p(0.0, -0.12), s * 0.1, st);
         }
         Icon::Back => {
             line(p(-0.36, 0.0), p(0.38, 0.0), st);

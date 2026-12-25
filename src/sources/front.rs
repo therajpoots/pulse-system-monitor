@@ -64,7 +64,7 @@ impl Eyes {
 }
 
 /// The name a program gives itself, or that of its file.
-fn title(stem: &str, path: &str) -> String {
+pub fn title(stem: &str, path: &str) -> String {
     const LONGEST: usize = 40;
     // what these call themselves says little
     let own = match stem.to_ascii_lowercase().as_str() {

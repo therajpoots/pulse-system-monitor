@@ -142,6 +142,7 @@ pub fn snapshot(snap: &mut Snapshot) {
         adapter.mac = "00-15-5D-01-02-03".to_owned();
         adapter.dns_suffix = "home".to_owned();
         adapter.addresses = adapter.addresses.iter().take(1).map(|real| address(*real, 20)).collect();
+        adapter.networks = adapter.networks.iter().take(1).map(|_| (std::net::Ipv4Addr::new(192, 168, 1, 20), 24)).collect();
         adapter.gateways = adapter.gateways.iter().take(1).map(|real| address(*real, 1)).collect();
         adapter.dns_servers = adapter.dns_servers.iter().take(1).map(|real| address(*real, 1)).collect();
         adapter.dhcp_server = adapter.dhcp_server.map(|real| address(real, 1));

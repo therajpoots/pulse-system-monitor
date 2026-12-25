@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::settings::UserSettings;
 use crate::snapshot::{Snapshot, StaticInfo};
 use crate::training::{self, Event};
-use crate::{alerts, autoclean, awake, fpsruns, health, hold, offtimer, profiles, reliability, screentime, tray};
+use crate::{alerts, autoclean, awake, fpsruns, health, hold, neighbours, offtimer, privacy, profiles, reliability, screentime, starts, tray, trust};
 
 /// Things only the window thread can do, asked for by the tray icon or a service.
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +152,10 @@ pub struct Worker {
     hold: hold::Follower,
     screen: screentime::Keeper,
     clean: autoclean::Keeper,
+    devices: neighbours::Watcher,
+    starts: starts::Keeper,
+    /// The slow ones among them are asked every half a minute.
+    slowly: f64,
     /// First sample seen, and whether Windows' log is being watched.
     begun: f64,
     watching: bool,
@@ -189,12 +193,19 @@ impl Worker {
             self.screen.tick(snap.t_unix, &set, services.utc_offset);
             let gpu_job = services.training.lock().is_ok_and(|training| training.active.iter().any(|run| !run.idle()));
             self.clean.tick(services, &set, gpu_job);
+            self.devices.tick(services, snap);
+            if (snap.t_unix - self.slowly).abs() >= 30.0 {
+                self.slowly = snap.t_unix;
+                self.starts.tick(snap.t_unix);
+            }
             if self.begun == 0.0 {
                 self.begun = snap.t_unix;
+                privacy::start_watching(services);
             }
             if !self.watching && snap.t_unix - self.begun > WATCH_AFTER_S {
                 self.watching = true;
                 reliability::start_watching(services);
+                trust::start_watching(services);
             }
             let look = match services.training.lock() {
                 Ok(training) => tray::look(snap, &set, training.main_run()),

@@ -92,10 +92,13 @@ mod hold;
 mod icons;
 mod json;
 mod layoutlog;
+mod leaks;
 mod limit_panel;
 mod limits;
 mod longterm;
+mod makers;
 mod mapart;
+mod neighbours;
 mod netapps;
 mod netwindow;
 mod off_card;
@@ -104,6 +107,7 @@ mod offtimer;
 mod overlay;
 mod owners;
 mod plot;
+mod privacy;
 mod profiles;
 mod program_notes;
 mod program_panel;
@@ -120,6 +124,7 @@ mod shell;
 mod snapshot;
 mod sources;
 mod specs;
+mod starts;
 mod strip;
 mod table;
 mod tabs;
@@ -127,14 +132,17 @@ mod tabs_alerts;
 mod tabs_bench;
 mod tabs_clean;
 mod tabs_control;
+mod tabs_devices;
 mod tabs_diagnosis;
 mod tabs_disk;
 mod tabs_fps;
 mod tabs_history;
+mod tabs_privacy;
 mod tabs_processes;
 mod tabs_reliability;
 mod tabs_screen;
 mod tabs_settings;
+mod tabs_starts;
 mod tabs_training;
 mod testinput;
 mod theme;
@@ -146,6 +154,7 @@ mod tray;
 #[path = "tray_linux.rs"]
 mod tray;
 mod treemap;
+mod trust;
 mod update;
 mod update_panel;
 mod when;
@@ -1502,6 +1511,7 @@ impl App {
             ),
             None => (0, false),
         };
+        let watched = privacy::in_use();
         let results = self.tab_state.bench_hub.lock().map(|hub| hub.marks.unseen()).unwrap_or(0);
         let shown = if full_screen { self.dash_tab } else { Some(self.tab) };
         let mut items = Vec::with_capacity(Tab::shown().len() + 1);
@@ -1529,7 +1539,7 @@ impl App {
                     _ => 0,
                 },
                 color: if *tab == Tab::Bench { GREEN } else { AMBER },
-                live: *tab == Tab::Training && training,
+                live: *tab == Tab::Training && training || *tab == Tab::Privacy && watched,
                 group: full_screen && *tab == Tab::Overview || tab.starts_group(),
             });
         }
@@ -1626,6 +1636,7 @@ fn tab_icon(tab: Tab) -> icons::Icon {
         Tab::Training => icons::Icon::Brain,
         Tab::Alerts => icons::Icon::Bell,
         Tab::Reliability => icons::Icon::Shield,
+        Tab::Privacy => icons::Icon::Eye,
         Tab::Control => icons::Icon::Power,
         Tab::System => icons::Icon::Gear,
         Tab::Raw => icons::Icon::Doc,

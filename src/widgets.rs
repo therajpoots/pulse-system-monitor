@@ -193,6 +193,22 @@ pub fn left_out(ui: &mut Ui, title: &str, names: &mut Vec<String>) -> bool {
     back.is_some()
 }
 
+/// The rows of a card with a height of its own: `gap` apart, and up to `most` where there is room to
+/// spare. `add` tells how many gaps it has made.
+pub fn spread_rows(ui: &mut Ui, salt: &str, height: f32, gap: f32, most: f32, add: impl FnOnce(&mut Ui) -> usize) {
+    let id = egui::Id::new(("spread_rows", salt, (ui.available_width() / 4.0) as i32));
+    let known: Option<(f32, usize)> = ui.data(|d| d.get_temp(id));
+    let extra = known.map_or(0.0, |(natural, gaps)| ((height - natural) / gaps.max(1) as f32).clamp(0.0, most - gap).floor());
+    let top = ui.cursor().top();
+    ui.spacing_mut().item_spacing.y = gap + extra;
+    let gaps = add(ui);
+    let natural = ui.cursor().top() - top - extra * (gaps + 1) as f32;
+    if known.is_none_or(|(before, count)| (before - natural).abs() > 1.0 || count != gaps) {
+        ui.data_mut(|d| d.insert_temp(id, (natural, gaps)));
+        ui.ctx().request_discard("the rows of a card move apart");
+    }
+}
+
 /// The value is made again at the next look.
 pub fn forget_kept<T: Clone + Send + Sync + 'static>(ui: &Ui, name: &str) {
     ui.data_mut(|d| d.remove::<(f64, T)>(egui::Id::new(("kept", name))));

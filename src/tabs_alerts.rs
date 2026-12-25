@@ -21,7 +21,7 @@ const ROW_H: f32 = 40.0;
 /// Rows of the list where the page scrolls, before "Show all".
 const FIRST_ROWS: usize = 8;
 const WEEK_S: f64 = 7.0 * 86_400.0;
-const GROUPS: [&str; 3] = ["Load monitoring", "Hardware", "System"];
+const GROUPS: [&str; 4] = ["Load monitoring", "Hardware", "Privacy", "System"];
 
 /// What is open in the tab.
 pub struct View {
@@ -119,7 +119,8 @@ fn tab_of(rule: &str) -> Option<(Tab, &'static str)> {
         "drive_health" => (Tab::Storage, "Storage"),
         "disk_low" | "clean_done" => (Tab::Clean, "Clean"),
         "plan" => (Tab::Control, "Control"),
-        "net_down" => (Tab::Network, "Network"),
+        "net_down" | "lan_new" => (Tab::Network, "Network"),
+        "camera" | "microphone" | "suspect" => (Tab::Privacy, "Privacy"),
         "gpu_reset" | "hw_error" | "crash" | "health_report" => (Tab::Reliability, "Reliability"),
         _ => return None,
     })

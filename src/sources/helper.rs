@@ -40,6 +40,7 @@ fn task(args: &[String]) -> Result<(), u32> {
             keeper::start((plan.limit > 0).then_some(plan), number(least)?)
         }
         ["charge", "release"] => charge::release(),
+        ["starts"] => crate::starts::write_slow(),
         // needs no rights, but a process of its own: it sits down in the terminal of the program
         #[cfg(windows)]
         ["signal", pid, which] => command::signal_from_here(pid.parse().map_err(|_| INVALID)?, command::Signal::from_key(which).ok_or(INVALID)?),

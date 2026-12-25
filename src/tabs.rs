@@ -48,6 +48,7 @@ pub enum Tab {
     History,
     Screen,
     Reliability,
+    Privacy,
     Alerts,
     Processes,
     Clean,
@@ -75,6 +76,7 @@ impl Tab {
         Tab::History,
         Tab::Screen,
         Tab::Reliability,
+        Tab::Privacy,
         Tab::Alerts,
         Tab::Processes,
         Tab::Clean,
@@ -98,6 +100,7 @@ impl Tab {
             Tab::History => "History",
             Tab::Screen => "Screen time",
             Tab::Reliability => "Reliability",
+            Tab::Privacy => "Privacy",
             Tab::Alerts => "Alerts",
             Tab::Processes => "Processes",
             Tab::Clean => "Clean",
@@ -123,6 +126,7 @@ impl Tab {
             Tab::History => "history",
             Tab::Screen => "screen",
             Tab::Reliability => "reliability",
+            Tab::Privacy => "privacy",
             Tab::Alerts => "alerts",
             Tab::Processes => "processes",
             Tab::Clean => "clean",
@@ -149,6 +153,7 @@ impl Tab {
             Tab::History => "Graphs of every reading, for minutes or for months.",
             Tab::Screen => "How long you used every program and every website.",
             Tab::Reliability => "Crashes, driver resets and hardware errors on a time line, and the weekly health report.",
+            Tab::Privacy => "Who used the camera, the microphone and the location, and which programs are worth a look.",
             Tab::Alerts => "What Pulse told you, what it watches for, and how it reaches you.",
             Tab::Processes => "Every program with its CPU, GPU, memory and disk use.",
             Tab::Clean => "Junk files, the biggest folders, and cleaning on a schedule.",
@@ -224,6 +229,7 @@ pub struct TabState {
     pub training: crate::tabs_training::View,
     pub alerts: crate::tabs_alerts::View,
     pub reliability: crate::tabs_reliability::View,
+    pub privacy: crate::tabs_privacy::View,
     pub history: crate::tabs_history::View,
     pub processes: crate::tabs_processes::View,
     pub control: crate::tabs_control::View,
@@ -289,6 +295,7 @@ impl Default for TabState {
             training: Default::default(),
             alerts: Default::default(),
             reliability: Default::default(),
+            privacy: Default::default(),
             history: Default::default(),
             processes: Default::default(),
             control: Default::default(),
@@ -958,6 +965,7 @@ pub fn show_tab(ui: &mut Ui, tab: Tab, cx: &TabCtx, state: &mut TabState) {
         Tab::Training => crate::tabs_training::training_tab(ui, cx, state),
         Tab::Alerts => crate::tabs_alerts::alerts_tab(ui, cx, state),
         Tab::Reliability => crate::tabs_reliability::reliability_tab(ui, cx, state),
+        Tab::Privacy => crate::tabs_privacy::privacy_tab(ui, cx, state),
         Tab::Control => crate::tabs_control::control_tab(ui, cx, state),
         Tab::System => system_tab(ui, cx),
         Tab::Raw => raw_tab(ui, cx, state),
@@ -2468,6 +2476,17 @@ pub(crate) fn open_network_at(ui: &Ui, pid: u32, name: String) {
     ui.ctx().data_mut(|d| d.insert_temp(Id::new("open_network_program"), (pid, name)));
 }
 
+/// Opens the network window at one of its pages.
+pub(crate) fn open_network_page(ui: &Ui, page: &'static str) {
+    state_open_network(ui);
+    ui.ctx().data_mut(|d| d.insert_temp(Id::new("open_network_page"), page));
+}
+
+/// The page `open_network_page` asked for, once.
+pub(crate) fn take_network_page(ctx: &egui::Context) -> Option<&'static str> {
+    ctx.data_mut(|d| d.remove_temp(Id::new("open_network_page")))
+}
+
 /// The program `open_network_at` asked for, once.
 pub(crate) fn take_network_program(ctx: &egui::Context) -> Option<(u32, String)> {
     ctx.data_mut(|d| {
@@ -2625,9 +2644,20 @@ fn bandwidth_card(flow: &mut Flow, cx: &TabCtx) {
         }
         ui.add_space(6.0);
         let tip = "Download and upload over time, who talks and how often, where the data goes, and every open connection";
-        if action_button(ui, Some(crate::icons::Icon::Globe), "Open the network window", accent(), true).on_hover_text(tip).clicked() {
-            state_open_network(ui);
-        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            if action_button(ui, Some(crate::icons::Icon::Globe), "Open the network window", accent(), true).on_hover_text(tip).clicked() {
+                state_open_network(ui);
+            }
+            let devices = match crate::neighbours::count() {
+                Some((_, new @ 1..)) => format!("Devices: {new} new"),
+                Some((here, _)) if here > 0 => format!("{here} devices here"),
+                _ => "Who is in my network?".to_owned(),
+            };
+            if ghost_button(ui, Some(crate::icons::Icon::Phone), &devices, accent()).on_hover_text("Every device in this network with its name and its maker.").clicked() {
+                open_network_page(ui, "Devices");
+            }
+        });
     });
 }
 

@@ -25,7 +25,7 @@ use crate::tabs_alerts::level_color;
 use crate::theme::*;
 use crate::when;
 use crate::widgets::*;
-use crate::zoom;
+use crate::{tabs_starts, zoom};
 
 const DAY_S: f64 = 86_400.0;
 const RANGES: [(&str, f64); 3] = [("24 hours", 1.0), ("7 days", 7.0), ("30 days", 30.0)];
@@ -54,11 +54,19 @@ impl Filter {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Page {
+    Events,
+    Health,
+    Starts,
+}
+
 /// What is open in the tab.
 pub struct View {
     log: reliability::Hub,
     health: health::Hub,
-    on_health: bool,
+    page: Page,
+    starts: tabs_starts::View,
     days: f64,
     filter: Filter,
     /// Time and kind of the open event; its place changes when the log is read again.
@@ -79,7 +87,8 @@ impl Default for View {
         View {
             log: Default::default(),
             health: Default::default(),
-            on_health: false,
+            page: Page::Events,
+            starts: Default::default(),
             days: 30.0,
             filter: Filter::Trouble,
             open: None,
@@ -97,6 +106,9 @@ impl Default for View {
 pub fn reliability_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let mut view = std::mem::take(&mut state.reliability);
     reliability::keep_fresh(&view.log, ui.ctx(), cx.utc_offset);
+    if view.page == Page::Starts {
+        view.starts.follow(ui.ctx());
+    }
     let (report, reading) = view.log.lock().map(|st| (st.report.clone(), st.reading)).unwrap_or_default();
     if let Some(report) = &report {
         view.follow(report);
@@ -104,18 +116,23 @@ pub fn reliability_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
 
     card(ui, |ui| hero(ui, cx, report.as_deref(), reading, &mut view));
     ui.add_space(10.0);
-    if view.on_health {
-        health_page(ui, cx, state, &mut view);
-    } else if let Some(report) = &report {
-        time_line_page(ui, cx, report, &mut view);
+    match (view.page, &report) {
+        (Page::Health, _) => health_page(ui, cx, state, &mut view),
+        (Page::Starts, _) => tabs_starts::page(ui, cx, state, &mut view.starts),
+        (Page::Events, Some(report)) => time_line_page(ui, cx, report, &mut view),
+        (Page::Events, None) => {}
     }
     state.reliability = view;
 }
 
 impl View {
-    /// Opens the page of this name ("health" or "events").
+    /// Opens the page of this name ("health", "starts" or "events").
     pub fn show(&mut self, page: &str) {
-        self.on_health = page == "health";
+        self.page = match page {
+            "health" => Page::Health,
+            "starts" => Page::Starts,
+            _ => Page::Events,
+        };
     }
 
     /// What Windows' log says; empty until somebody asks for it with `reliability::keep_fresh`.
@@ -125,7 +142,7 @@ impl View {
 
     /// Opens the time line at one event.
     pub fn open_event(&mut self, event: &Incident, now: f64) {
-        self.on_health = false;
+        self.page = Page::Events;
         self.days = RANGES.iter().map(|(_, days)| *days).find(|days| now - event.t < days * DAY_S).unwrap_or(reliability::DAYS);
         self.filter = if event.ordinary { Filter::Everything } else { Filter::Trouble };
         self.open = Some((event.t, event.lane));
@@ -184,7 +201,8 @@ fn hero(ui: &mut Ui, cx: &TabCtx, report: Option<&Report>, reading: bool, view: 
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 6.0;
             const TILE: f32 = 96.0;
-            let wide = ui.available_width() > 860.0 && report.is_some();
+            let of_starts = if view.page == Page::Starts { view.starts.tiles() } else { Vec::new() };
+            let wide = ui.available_width() > 860.0 && (report.is_some() || !of_starts.is_empty());
             let text_w = if wide { ui.available_width() - 4.0 * (TILE + 8.0) - 12.0 } else { ui.available_width() };
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(vec2(text_w, 48.0), Layout::top_down(Align::Min), |ui| {
@@ -193,9 +211,15 @@ fn hero(ui: &mut Ui, cx: &TabCtx, report: Option<&Report>, reading: bool, view: 
                         ui.label(RichText::new("Reliability").size(18.0).strong().color(TEXT()));
                         status_pill(ui, verdict, color, report.is_none());
                     });
-                    ui.add(egui::Label::new(RichText::new(sentence(report, last, now, offset)).size(11.5).color(MUTED())).wrap());
+                    let words = if view.page == Page::Starts { view.starts.sentence(now, offset) } else { sentence(report, last, now, offset) };
+                    ui.add(egui::Label::new(RichText::new(words).size(11.5).color(MUTED())).wrap());
                 });
-                if let Some(report) = report.filter(|_| wide) {
+                if wide && !of_starts.is_empty() {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for (value, caption, color, tip) in &of_starts {
+                        number_tile(ui, TILE, value, caption, *color).on_hover_text(tip);
+                    }
+                } else if let Some(report) = report.filter(|_| wide) {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let count = |lane: Lane, serious: bool| -> u32 {
                         report.incidents.iter().filter(|i| i.lane == lane && !i.ordinary && (!serious || i.level == Level::Bad)).map(|i| i.times).sum()
@@ -213,12 +237,12 @@ fn hero(ui: &mut Ui, cx: &TabCtx, report: Option<&Report>, reading: bool, view: 
             });
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                for (health, icon, name) in [(false, Icon::Clock, "Time line"), (true, Icon::Battery, "Wear and space")] {
-                    if pill_button(ui, Some(icon), name, view.on_health == health, accent()).clicked() {
-                        view.on_health = health;
+                for (page, icon, name) in [(Page::Events, Icon::Clock, "Time line"), (Page::Health, Icon::Battery, "Wear and space"), (Page::Starts, Icon::Power, "Starts")] {
+                    if pill_button(ui, Some(icon), name, view.page == page, accent()).clicked() {
+                        view.page = page;
                     }
                 }
-                if let Some(report) = report.filter(|_| !view.on_health) {
+                if let Some(report) = report.filter(|_| view.page == Page::Events) {
                     let read = ghost_button(ui, Some(Icon::Refresh), if reading { "Reading …" } else { "Read again" }, accent());
                     if read.on_hover_text(format!("Read {}. New trouble appears by itself.", when::ago(report.read_at, now))).clicked() {
                         reliability::refresh(&view.log, ui.ctx(), offset);

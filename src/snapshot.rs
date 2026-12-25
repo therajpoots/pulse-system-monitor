@@ -271,6 +271,8 @@ pub struct AdapterInfo {
     pub dhcp: bool,
     pub dns_suffix: String,
     pub addresses: Vec<std::net::IpAddr>,
+    /// The short addresses among them, each with the number of bits that name its network.
+    pub networks: Vec<(std::net::Ipv4Addr, u8)>,
     pub gateways: Vec<std::net::IpAddr>,
     pub dns_servers: Vec<std::net::IpAddr>,
     pub dhcp_server: Option<std::net::IpAddr>,
