@@ -1,5 +1,20 @@
 # What is new
 
+## 0.7.3 - 2026-12-25
+
+The benchmark pages before their first run, and small corrections.
+
+### Better
+
+- **Before the first run** the page of the graphics test says what each of its twelve tests measures, and the page of the memory test shows what the memory is doing right now
+- On a large screen Pulse looks at every arrangement of the cards of a page and takes the best
+
+### Fixed
+
+- In a narrow window the choice of the network adapter ran out of its card on the benchmark pages
+- The small line below the graphics card, in the widget and on the dashboard, ended in half a word. It begins with the traffic of the card now and leaves out what has no room; the pointer shows the rest
+- A row of facts that needs a second line no longer begins it with a dot
+
 ## 0.7.2 - 2026-12-25
 
 The benchmark pages use the whole screen, like all others.

@@ -454,6 +454,25 @@ pub fn stat(ui: &mut Ui, label: &str, value: &str, color: Color32) {
     });
 }
 
+/// One line of small words. Where it is too narrow for all of them, whole statements are left out and
+/// the pointer shows them.
+pub fn one_line(ui: &mut Ui, text: &str, size: f32, color: Color32) {
+    let width = ui.available_width();
+    let (shown, font) = fit_text(ui.painter(), text, size, size - 1.0, width, color);
+    let words = ui.painter().layout_no_wrap(shown.clone(), font, color);
+    let (place, response) = ui.allocate_exact_size(vec2(width, words.size().y), Sense::hover());
+    ui.painter().galley(place.min, words, color);
+    if shown != text {
+        response.on_hover_text(text);
+    }
+}
+
+/// For a text that may need several lines: the dot between two statements stays at the end of its
+/// line instead of beginning the next one.
+pub fn dots_stay(text: &str) -> String {
+    text.replace("  ·", "\u{a0}\u{a0}·").replace(" ·", "\u{a0}·")
+}
+
 /// The parts that say something, with a dot between them.
 pub fn together<const N: usize>(parts: [String; N]) -> String {
     parts.into_iter().filter(|part| !part.trim().is_empty()).collect::<Vec<_>>().join("  ·  ")
@@ -655,7 +674,7 @@ pub fn kv_list(ui: &mut Ui, id: &str, rows: &[(String, String)]) {
         }
     };
 
-    let more = air_for(ui, layout.columns.iter().map(|column| column.rows.len()).max().unwrap_or(0), 9.0);
+    let more = air_for(ui, layout.columns.iter().map(|column| column.rows.len()).max().unwrap_or(0), 12.0);
     let height = layout.columns.iter().map(|column| column.rows.iter().map(|row| row + more).sum::<f32>()).fold(0.0, f32::max);
     air_taken(ui, height - layout.height);
     let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());

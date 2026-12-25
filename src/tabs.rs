@@ -1410,7 +1410,7 @@ pub(crate) fn drive_health_row(ui: &mut Ui, d: &DiskSample) {
                     parts.push(format!("CRITICAL WARNING 0x{:02X}", n.critical_warning));
                 }
             }
-            ui.label(RichText::new(parts.join("  ·  ")).size(10.0).color(if h.nvme.as_ref().map(|n| n.critical_warning != 0 || n.media_errors > 0).unwrap_or(false) { RED } else { MUTED() }));
+            ui.label(RichText::new(dots_stay(&parts.join("  ·  "))).size(10.0).color(if h.nvme.as_ref().map(|n| n.critical_warning != 0 || n.media_errors > 0).unwrap_or(false) { RED } else { MUTED() }));
             if let Some(busy) = d.busy_pct {
                 ui.label(RichText::new(format!("busy {:.0}%  ·  R {}  W {}", busy.min(100.0), d.read_bps.map(fmt_rate).unwrap_or_else(dash), d.write_bps.map(fmt_rate).unwrap_or_else(dash))).size(10.0).color(DIM()));
             }
@@ -2558,6 +2558,19 @@ pub(crate) fn all_drives_graphs(ui: &mut Ui, cx: &TabCtx) {
         ("write", "disk.write", rate(|disk| disk.write_bps), None, ORANGE),
         ("busy", "disk.busy", opt_pct(all.and_then(|disk| disk.busy_pct).map(|busy| busy.min(100.0))), Some(100.0), AMBER),
         ("latency", "disk.latency", latency.map(|ms| format!("{ms:.1} ms")).unwrap_or_else(dash), None, RED),
+    ]);
+}
+
+/// How full the memory was in the last 90 seconds, and what had to be fetched from the drive.
+pub(crate) fn memory_graphs(ui: &mut Ui, cx: &TabCtx) {
+    let mem = &cx.snap.mem;
+    let of = |used: u64, all: u64| if all > 0 { format!("{:.0}%", 100.0 * used as f64 / all as f64) } else { dash() };
+    let faults = |rate: Option<f32>| rate.map(|v| format_value(v, "/s", 0)).unwrap_or_else(dash);
+    live_graphs(ui, cx, &[
+        ("in use", "mem.pct", of(mem.used, mem.total), Some(100.0), BLUE),
+        ("commit", "mem.commit_pct", of(mem.commit_total, mem.commit_limit), Some(100.0), PURPLE),
+        ("hard faults", "mem.hard_faults", faults(mem.hard_faults_ps), None, RED),
+        ("page faults", "mem.page_faults", faults(mem.page_faults_ps), None, AMBER),
     ]);
 }
 

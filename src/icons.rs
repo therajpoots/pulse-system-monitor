@@ -95,7 +95,7 @@ pub fn for_title(title: &str) -> Icon {
         Icon::Fps
     } else if t == "OVER TIME" {
         Icon::Chart
-    } else if t == "SESSIONS" {
+    } else if t == "SESSIONS" || t == "WHAT IS MEASURED" {
         Icon::List
     } else if t == "SESSION" {
         Icon::Clock
