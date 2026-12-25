@@ -4,13 +4,16 @@
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use crate::charge_sign::Sign;
 use crate::profiles;
 use crate::settings::UserSettings;
 use crate::snapshot::StaticInfo;
-use crate::sources::charge::{self, Plan};
+use crate::sources::charge::{self, Doing, Plan};
 use crate::sources::firmware::NOT_SUPPORTED;
 use crate::sources::helper::Job;
 use crate::sources::keeper::{self, Order, State};
+use crate::sources::win::{self, PowerStatus};
+use crate::tray;
 
 /// What should be held.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -30,11 +33,27 @@ pub fn has_fans(set: &UserSettings, info: &StaticInfo) -> bool {
     info.card_fans && (set.fans_refused.is_empty() || set.fans_refused != charge::model(&info.smbios))
 }
 
+/// The levels as the user set them.
+pub fn chosen(set: &UserSettings) -> Plan {
+    Plan { limit: set.charge_limit, resume: set.charge_resume }
+}
+
 pub fn wish(set: &UserSettings, info: &StaticInfo) -> Wish {
-    let levels = Plan { limit: set.charge_limit, resume: set.charge_resume };
     Wish {
-        plan: charge_offer(set, info).filter(|_| set.charge_on).map(|offer| offer.reach.fit(levels)),
+        plan: charge_offer(set, info).filter(|_| set.charge_on).map(|offer| offer.reach.fit(chosen(set))),
         least: if has_fans(set, info) { profiles::least_fan_speed(set) } else { 0 },
+    }
+}
+
+/// Pulse is being removed: the battery charges as always and the fans are free again.
+pub fn leave() {
+    if KEEPER && keeper::send(Order::Leave) {
+        for _ in 0..80 {
+            std::thread::sleep(Duration::from_millis(100));
+            if keeper::state().is_none() {
+                break;
+            }
+        }
     }
 }
 
@@ -44,11 +63,30 @@ pub fn job() -> &'static Job {
     JOB.get_or_init(Job::default)
 }
 
+/// A program of its own keeps the level and the fans, and hears of every change. On Linux the firmware
+/// holds the level by itself, and every change goes through the helper.
+pub const KEEPER: bool = cfg!(windows);
+
 /// Starts the keeper when something should be held; Windows asks the user first. One that runs
 /// already hears of the wish without a question.
 pub fn ask(ctx: &egui::Context, set: &UserSettings, info: &StaticInfo) {
+    ask_then(ctx, set, info, |_| {});
+}
+
+/// `then` hears whether it worked, on another thread; nothing when there is nothing to ask for.
+fn ask_then(ctx: &egui::Context, set: &UserSettings, info: &StaticInfo, then: impl FnOnce(bool) + Send + 'static) {
     let wish = wish(set, info);
-    if wish == Wish::default() || keeper::state().is_some() {
+    let held = keeper::state();
+    if !KEEPER {
+        let held = held.and_then(|state| state.charge).map(|charge| charge.plan);
+        if wish.plan.is_none() && held.is_some() {
+            job().start(ctx, &["charge", "release"], "charge the battery to 100 % again", "", then);
+            return;
+        }
+        if wish.plan.is_none() || wish.plan == held {
+            return;
+        }
+    } else if wish == Wish::default() || held.is_some() {
         return;
     }
     let (limit, resume) = wish.plan.map_or((0, 0), |plan| (plan.limit, plan.resume));
@@ -58,7 +96,154 @@ pub fn ask(ctx: &egui::Context, set: &UserSettings, info: &StaticInfo) {
         (None, _) => "control the fans of the graphics card",
         _ => "hold the battery at the chosen level and control the fans of the graphics card",
     };
-    job().start(ctx, &["keeper", &numbers[0], &numbers[1], &numbers[2]], what, "", |_| {});
+    job().start(ctx, &["keeper", &numbers[0], &numbers[1], &numbers[2]], what, "", then);
+}
+
+/// What the small battery, its menu or the keys ask for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Turn {
+    /// The limit or 100 %, whichever it is not now.
+    Other,
+    Limit(bool),
+    /// The limit, at this level.
+    At(u8),
+    /// A full charge this once, or back to the limit.
+    Full(bool),
+}
+
+/// Does it at once. `then` gets the settings and how things stand afterwards; when Windows has to ask
+/// first, that is on another thread and after the answer.
+pub fn switch(ctx: &egui::Context, set: &mut UserSettings, info: &StaticInfo, turn: Turn, then: impl FnOnce(&UserSettings, Option<State>) + Send + 'static) {
+    let Some(offer) = charge_offer(set, info) else { return };
+    let state = keeper::state();
+    let full = state.as_ref().and_then(|state| state.charge).is_some_and(|charge| charge.full);
+    let waits = set.charge_on && state.is_none() && offer.reach.watched;
+    let on = match turn {
+        Turn::Other => !set.charge_on || full || waits,
+        Turn::Limit(on) => on,
+        Turn::At(level) => {
+            let gap = set.charge_limit.saturating_sub(set.charge_resume);
+            (set.charge_limit, set.charge_resume) = (level, level.saturating_sub(gap));
+            true
+        }
+        Turn::Full(_) => true,
+    };
+    set.charge_on = on;
+    job().forget();
+    let full = turn == Turn::Full(true);
+    let plan = offer.reach.fit(chosen(set));
+    // the keeper needs a moment; until then this is how it will be
+    let soon = |state: State| State { charge: on.then(|| foreseen(plan, full, win::power_status().unwrap_or_default())), ..state };
+    match (on, state.filter(|_| KEEPER)) {
+        (true, Some(state)) => {
+            keeper::send(Order::Limit(plan));
+            keeper::send(Order::Full(full));
+            then(set, Some(soon(state)));
+        }
+        (false, Some(state)) => {
+            keeper::send(Order::NoLimit);
+            then(set, Some(soon(state)));
+        }
+        // nobody stops the charging
+        (false, None) if KEEPER && offer.reach.watched => then(set, None),
+        (false, None) if KEEPER => {
+            let set = set.clone();
+            job().start(ctx, &["charge", "release"], "charge the battery to 100 % again", "", move |_| then(&set, keeper::state()));
+        }
+        _ => {
+            let set_now = set.clone();
+            ask_then(ctx, set, info, move |_| then(&set_now, keeper::state()));
+        }
+    }
+}
+
+/// How the limit will do, before the keeper has said so.
+fn foreseen(plan: Plan, full: bool, now: PowerStatus) -> charge::State {
+    let percent = now.percent.unwrap_or(0);
+    let doing = match () {
+        _ if now.ac_online == Some(false) => Doing::OnBattery,
+        _ if full => Doing::Full,
+        _ if percent >= plan.limit => Doing::Resting,
+        _ => Doing::Charging,
+    };
+    charge::State { doing, plan, percent, full, error: 0 }
+}
+
+/// What the charging does, as a sign and in words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Glance {
+    pub sign: Sign,
+    pub title: String,
+    pub words: String,
+}
+
+/// None on a PC that has no charge limit.
+pub fn glance(set: &UserSettings, info: &StaticInfo, now: &PowerStatus, state: Option<&State>) -> Option<Glance> {
+    let offer = charge_offer(set, info)?;
+    let limit = offer.reach.fit(chosen(set)).limit;
+    let percent = now.percent.unwrap_or(0);
+    let unplugged = now.ac_online == Some(false);
+    let held = state.and_then(|state| state.charge);
+    let once = set.charge_on && held.is_some_and(|held| held.full);
+    let say = |sign: Sign, title: String, words: String| Some(Glance { sign, title, words });
+
+    if unplugged {
+        let limited = set.charge_on && !once;
+        let next = match limited {
+            true if percent >= limit => format!("On the charger it stays as it is: the limit is {limit} %"),
+            true => format!("The charger will fill it up to {limit} %"),
+            false => "The charger will fill it up to 100 %".to_owned(),
+        };
+        return say(Sign::Unplugged { limited, percent }, format!("On the battery, {percent} %"), next);
+    }
+    if !set.charge_on || once {
+        let title = if percent >= 100 { "The battery is full".to_owned() } else { "Charging to 100 %".to_owned() };
+        let rest = if once { format!("only this once, then up to {limit} % again") } else { format!("the limit of {limit} % is switched off") };
+        return say(Sign::ToFull, title, format!("{percent} % now; {rest}"));
+    }
+    match held {
+        Some(held) if held.error == charge::HOLDS_HIGHER => {
+            return say(Sign::Asks, format!("The laptop charges above {limit} %"), "It may hold a level of its own, often 60 or 80 %".to_owned());
+        }
+        Some(held) if held.error != 0 => return say(Sign::Asks, "The charge limit does not work now".to_owned(), "The firmware does not answer; Pulse tries again".to_owned()),
+        None if offer.reach.watched && state.is_none() => {
+            let title = if job().running().is_some() { "Say yes to Windows' question" } else { "The charge limit waits for your yes" };
+            return say(Sign::Asks, title.to_owned(), "Windows asks once after each start of the PC".to_owned());
+        }
+        _ => {}
+    }
+    if held.map_or(percent >= limit, |held| held.doing == Doing::Resting) {
+        say(Sign::Resting, "Charging is off".to_owned(), format!("{percent} %, limit {limit} %; the laptop runs from the charger"))
+    } else {
+        say(Sign::UpToLimit, format!("Charging up to {limit} %"), format!("{percent} % now, then it runs from the charger"))
+    }
+}
+
+/// The icon of its own next to the clock. It comes when the limit is used for the first time, the keys
+/// work from the beginning.
+pub fn icon(set: &UserSettings, info: &StaticInfo, state: Option<&State>) -> tray::Battery {
+    let now = win::power_status().unwrap_or_default();
+    let Some(glance) = glance(set, info, &now, state) else { return tray::Battery::default() };
+    let used = set.charge_on || !set.charge_known.is_empty();
+    let click = if set.charge_keys { "Click or Ctrl+Win+B" } else { "Click" };
+    let does = match glance.sign {
+        Sign::Asks => "ask again".to_owned(),
+        Sign::Resting | Sign::UpToLimit | Sign::Unplugged { limited: true, .. } => "charge to 100 %".to_owned(),
+        Sign::ToFull | Sign::Unplugged { limited: false, .. } => format!("stop at {} %", set.charge_limit),
+    };
+    tray::Battery {
+        sign: (used && set.charge_icon).then_some(glance.sign),
+        tip: format!("{}\n{}\n{click}: {does}", glance.title, glance.words),
+        keys: set.charge_keys,
+    }
+}
+
+/// Shows on the screen and next to the clock how the charging stands now.
+pub fn tell(set: &UserSettings, info: &StaticInfo, state: Option<&State>) {
+    tray::set_battery(icon(set, info, state));
+    if let Some(glance) = glance(set, info, &win::power_status().unwrap_or_default(), state) {
+        crate::flash::show(glance);
+    }
 }
 
 /// Something should be held and nobody does it.
@@ -122,12 +307,15 @@ impl Follower {
     pub fn tick(&mut self, set: &UserSettings, info: &StaticInfo, state: Option<&State>) {
         /// An order that did not help is repeated only now and then.
         const AGAIN: Duration = Duration::from_secs(10);
+        if !KEEPER {
+            return;
+        }
         let Some(state) = state else {
             self.greeted = false;
             return;
         };
         if !self.greeted {
-            self.greeted = keeper::send(Order::Pulse(true));
+            self.greeted = keeper::send(Order::Pulse { there: true, keys: set.charge_keys });
         }
         self.told.retain(|(_, at)| at.elapsed() < AGAIN);
         for order in orders(wish(set, info), state) {
@@ -142,13 +330,13 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sources::charge::{Doing, Maker, Offer};
+    use crate::sources::charge::{Doing, Maker, Offer, Reach};
     use crate::sources::fans;
 
     fn laptop() -> StaticInfo {
-        let reach = Maker::Hp.reach("");
+        let reach = Reach { lowest: 40, highest: 95, only: &[], start: true, watched: true };
         StaticInfo {
-            charge: Some(Offer { maker: Maker::Hp, reach, model: "HP Test".to_owned(), open: false }),
+            charge: Some(Offer { maker: Maker::ALL[0], reach, model: "HP Test".to_owned(), open: false }),
             card_fans: true,
             ..StaticInfo::default()
         }
@@ -188,6 +376,42 @@ mod tests {
         assert!(orders(wish(&set, &info), &State { fans: Some(fans), ..State::default() }).is_empty());
         set.profile_restore.clear();
         assert_eq!(orders(wish(&set, &info), &State { fans: Some(fans), ..State::default() }), [Order::Fans(0)]);
+    }
+
+    #[test]
+    fn the_small_battery_says_what_happens() {
+        let info = laptop();
+        let on = UserSettings { charge_on: true, ..UserSettings::default() };
+        let off = UserSettings::default();
+        let at = |mains: bool, percent: u8| PowerStatus { ac_online: Some(mains), battery_present: true, percent: Some(percent), ..PowerStatus::default() };
+        let told = |set: &UserSettings, now: PowerStatus, state: Option<State>| glance(set, &info, &now, state.as_ref()).map(|glance| (glance.sign, glance.title));
+        let doing = |doing: Doing, full: bool, error: u32| {
+            let mut state = held(50, 45, error);
+            state.charge = state.charge.map(|charge| charge::State { doing, full, ..charge });
+            Some(state)
+        };
+        let is = |sign: Sign, title: &str| Some((sign, title.to_owned()));
+        assert_eq!(told(&on, at(true, 62), doing(Doing::Resting, false, 0)), is(Sign::Resting, "Charging is off"));
+        assert_eq!(told(&on, at(true, 41), doing(Doing::Charging, false, 0)), is(Sign::UpToLimit, "Charging up to 50 %"));
+        assert_eq!(told(&on, at(true, 62), doing(Doing::Full, true, 0)), is(Sign::ToFull, "Charging to 100 %"));
+        assert_eq!(told(&off, at(true, 62), None), is(Sign::ToFull, "Charging to 100 %"));
+        assert_eq!(told(&off, at(true, 100), None), is(Sign::ToFull, "The battery is full"));
+        assert_eq!(told(&on, at(false, 62), doing(Doing::OnBattery, false, 0)), is(Sign::Unplugged { limited: true, percent: 62 }, "On the battery, 62 %"));
+        assert_eq!(told(&off, at(false, 62), None), is(Sign::Unplugged { limited: false, percent: 62 }, "On the battery, 62 %"));
+        assert_eq!(told(&on, at(true, 70), doing(Doing::Trouble, false, charge::HOLDS_HIGHER)), is(Sign::Asks, "The laptop charges above 50 %"));
+        // nobody holds the limit yet; one that has just been told is given a moment
+        assert_eq!(told(&on, at(true, 62), None).map(|told| told.0), Some(Sign::Asks));
+        assert_eq!(told(&on, at(true, 62), Some(State::default())).map(|told| told.0), Some(Sign::Resting));
+        // no charge limit, no battery icon
+        assert_eq!(glance(&on, &StaticInfo::default(), &at(true, 62), None), None);
+    }
+
+    #[test]
+    fn a_switch_is_shown_before_it_is_done() {
+        let plan = Plan { limit: 50, resume: 45 };
+        let at = |mains: bool, percent: u8| PowerStatus { ac_online: Some(mains), percent: Some(percent), ..PowerStatus::default() };
+        let doing = |full: bool, now: PowerStatus| foreseen(plan, full, now).doing;
+        assert_eq!([doing(false, at(true, 62)), doing(false, at(true, 41)), doing(true, at(true, 62)), doing(false, at(false, 62))], [Doing::Resting, Doing::Charging, Doing::Full, Doing::OnBattery]);
     }
 
     #[test]

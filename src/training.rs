@@ -40,6 +40,8 @@ pub enum Outcome {
     WentIdle,
     /// Ended while Pulse was not running.
     Unseen,
+    /// Ended, and the system does not tell how: Linux says that only to the program that started it.
+    Ended,
 }
 
 impl Outcome {
@@ -51,10 +53,11 @@ impl Outcome {
             Outcome::Stopped => "stopped",
             Outcome::WentIdle => "idle",
             Outcome::Unseen => "unseen",
+            Outcome::Ended => "ended",
         }
     }
     fn from_key(key: &str) -> Outcome {
-        [Outcome::Finished, Outcome::Failed, Outcome::Stopped, Outcome::WentIdle, Outcome::Unseen]
+        [Outcome::Finished, Outcome::Failed, Outcome::Stopped, Outcome::WentIdle, Outcome::Unseen, Outcome::Ended]
             .into_iter()
             .find(|o| o.key() == key)
             .unwrap_or_default()
@@ -67,16 +70,18 @@ impl Outcome {
             Outcome::Stopped => "stopped",
             Outcome::WentIdle => "went idle",
             Outcome::Unseen => "ended unseen",
+            Outcome::Ended => "ended",
         }
     }
     pub fn explain(self) -> &'static str {
         match self {
             Outcome::Running => "The job is running.",
             Outcome::Finished => "The program ended by itself and reported no error.",
-            Outcome::Failed => "The program ended with an error code: an exception, a crash, or it was ended in Task Manager.",
+            Outcome::Failed => here!("The program ended with an error code: an exception, a crash, or it was ended in Task Manager."),
             Outcome::Stopped => "Stopped with Ctrl+C, by closing its terminal, or from Pulse.",
             Outcome::WentIdle => "The program is still open (a notebook or server), but it stopped using the GPU.",
             Outcome::Unseen => "It ended while Pulse was closed, so how it ended is not known.",
+            Outcome::Ended => "Linux tells only the program that started it how it ended; its log knows more.",
         }
     }
 }
@@ -569,8 +574,9 @@ pub fn tick(hub: &Hub, snap: &Snapshot, set: &UserSettings, persist: bool) -> Ve
         let gone = run.missing_since.map(|t| now - t > 12.0).unwrap_or(false);
         let limit = if run.service { END_IDLE_SERVICE_S } else { END_IDLE_SCRIPT_S };
         if let Some(code) = code {
-            run.record.exit_code = Some(code);
-            run.record.outcome = if run.pids.iter().any(|p| st.ended_here.contains(p)) { Outcome::Stopped } else { outcome_of(code) };
+            let known = cfg!(windows).then_some(code);
+            run.record.exit_code = known;
+            run.record.outcome = if run.pids.iter().any(|p| st.ended_here.contains(p)) { Outcome::Stopped } else { known.map_or(Outcome::Ended, outcome_of) };
             run.record.ended = now;
         } else if gone {
             run.record.outcome = Outcome::Unseen;
@@ -807,7 +813,7 @@ fn outcome_of(code: u32) -> Outcome {
 pub fn explain_exit(code: u32) -> String {
     match code {
         0 => "no error".to_owned(),
-        1 => "exit code 1: the script raised an error, or it was ended in Task Manager".to_owned(),
+        1 => here!("exit code 1: the script raised an error, or it was ended in Task Manager").to_owned(),
         0xC000_013A => "stopped with Ctrl+C or its terminal was closed".to_owned(),
         0xC000_0005 => "crashed: access violation (0xC0000005), usually a driver or native library fault".to_owned(),
         0xC000_0017 => "out of memory (0xC0000017)".to_owned(),
@@ -840,7 +846,7 @@ enum What {
     Nothing,
 }
 
-/// Splits a Windows command line at spaces outside quotes.
+/// Splits a command line at spaces outside quotes.
 fn split_args(command: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut word = String::new();
@@ -1390,6 +1396,8 @@ pub fn csv(runs: &[Record], utc_offset: i64) -> String {
 mod tests {
     use super::*;
 
+    use crate::words::way;
+
     fn args(command: &str) -> Vec<String> {
         split_args(command)
     }
@@ -1406,9 +1414,9 @@ mod tests {
     #[test]
     fn titles() {
         let title = |command: &str, folder: &str| {
-            let a = args(command);
+            let a = args(&way(command));
             let (what, at) = what_runs(&a);
-            title_of(&what, &a[at..], folder)
+            title_of(&what, &a[at..], &way(folder))
         };
         assert_eq!(title("python -u scripts/evaluate_video.py --split test --stride 1 --name C0", r"E:\jobs"), "evaluate_video · C0");
         assert_eq!(title("python train.py", r"E:\projects\unet"), "unet · train");
@@ -1434,22 +1442,21 @@ mod tests {
             Some((name.to_owned(), parent))
         };
         let command = |p: u32| -> Option<String> {
-            Some(
+            Some(way(
                 match p {
                     50 => r#"python.exe -c "from multiprocessing.spawn import spawn_main; spawn_main(parent_pid=40)" --multiprocessing-fork"#,
                     40 | 31 => r"python.exe -u scripts/measure.py --name C0",
                     30 | 20 => r"python.exe scripts\night_run.py --root D:\x",
                     10 => r"C:\Windows\system32\cmd.exe /c E:\jobs\night.bat",
                     _ => "explorer.exe",
-                }
-                .to_owned(),
-            )
+                },
+            ))
         };
         let started = |p: u32| Some(1000.0 + p as f64);
-        let folder = |_: u32| r"E:\jobs".to_owned();
+        let folder = |_: u32| way(r"E:\jobs");
         let l = describe(40, &table, &command, &started, &folder);
         assert_eq!((l.title.as_str(), l.main, l.root, l.launcher.as_str(), l.service), ("measure · C0", 40, 10, "night.bat", false));
-        assert_eq!(l.script, r"E:\jobs\scripts/measure.py");
+        assert_eq!(l.script, way(r"E:\jobs\scripts/measure.py"));
         // the worker joins its parent's run
         let w = describe(50, &table, &command, &started, &folder);
         assert_eq!((w.title.as_str(), w.main, w.root), ("measure · C0", 40, 10));

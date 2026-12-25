@@ -1,10 +1,10 @@
 # Everything Pulse can do
 
-The complete list for version 0.5. For a first look see the [README](README.md).
+The complete list for version 0.6. For a first look see the [README](README.md).
 
-Every number is read live from Windows, the drivers or the hardware. Nothing is estimated or made up: what a PC does not report is shown as "not reported".
+Every number is read live from the system, the drivers or the hardware. Nothing is estimated or made up: what a PC does not report is shown as "not reported".
 
-**In short:** one file of about 11 MB, no installer, 0.1 to 0.7 % of the processor and 60 to 110 MB of memory, written in Rust (egui, OpenGL).
+**In short:** one file of about 11 MB, no installer, 0.1 to 0.7 % of the processor and 60 to 110 MB of memory, written in Rust (egui, OpenGL). Without a graphics driver, in a virtual machine or over Remote Desktop the processor draws, with fewer pictures per second.
 
 - [Pages](#pages)
 - [Windows of Pulse](#windows-of-pulse)
@@ -13,6 +13,7 @@ Every number is read live from Windows, the drivers or the hardware. Nothing is 
 - [Alerts](#alerts)
 - [Settings](#settings)
 - [Command line](#command-line)
+- [On Linux](#on-linux)
 - [Files and privacy](#files-and-privacy)
 - [What it cannot do](#what-it-cannot-do)
 
@@ -52,7 +53,7 @@ Speed, ping, jitter and loss to the internet and to the router, the programs tha
 
 The battery like the one of an electric car, charge rate, voltage, capacity, wear, cycles, power plan and mode, energy saver, draw of the graphics cards, fan speeds and thermal zones.
 
-**Charge limit:** the battery charges up to the level you choose and rests there, the laptop runs from the charger, and it charges again below a second level. *Charge to 100 % once* is for the next trip. A small keeper goes on when Pulse is closed. The card is only there on laptops whose firmware lets programs do this. Tried on HP; Lenovo, ASUS, Acer, MSI, Huawei, LG, Gigabyte, Framework and Dell follow what open-source drivers do.
+**Charge limit:** the battery charges up to the level you choose and rests there, the laptop runs from the charger, and it charges again below a second level. *Charge to 100 % once* is for the next trip. A small keeper goes on when Pulse is closed. On Windows a battery icon next to the clock shows the mode (blue: limit, green: to 100 %; pause sign, bolt, level or exclamation mark: what happens now); a click on it or `Ctrl+Win+B` switches the limit, a right click offers the levels, and a short message on the screen says how it stands. The card is only there on laptops whose firmware lets programs do this. Tried on HP; Lenovo, ASUS, Acer, MSI, Huawei, LG, Gigabyte, Framework and Dell follow what open-source drivers do.
 
 ### FPS
 
@@ -91,18 +92,20 @@ All programs, one line per program or per process, with processor, graphics card
 ### Clean
 
 - **Clean:** temporary files, caches of browsers and programs, shader caches, crash dumps, leftovers of Windows updates, the Recycle Bin, old installers and duplicate files. First it only counts, you see every folder, and only what is ticked goes. Files in use, files changed a moment ago, cookies, logins, passwords and sessions are never touched. Installers and duplicates go to the Recycle Bin. Windows' own tools (TRIM, component store, Disk Cleanup, Storage Sense) are one click away.
+- **Clean by itself:** every day, week or month at an hour of your choice, with the caches you choose. It waits while a game fills the screen and, if you like, while a GPU job runs. When the PC was off at that hour it happens some minutes after the next start. The last times are listed with their size.
 - **Disk map:** every folder as large as what lies in it, the biggest files, the kinds of files, what came in the last 30 days, and when the drive will be full.
 
 ### Control
 
 - **Profiles** *Heavy load*, *Gaming* and *Quiet*: power mode, processor boost, overlay, pace of Pulse, display rate, keeping awake, and the least fan speed of NVIDIA cards that allow it. By hand or by themselves. What was set before comes back.
 - **Program limits** in one list
+- **Shut down by plan:** shut down, restart, sleep or hibernate in so many minutes, at a time (once or on chosen days of the week), when a program has ended, when the network has been quiet for some minutes, or when nobody has touched the PC for a while; a film, a call or a GPU job holds the last one off. One minute before, a window asks, with *Cancel*, *10 min later* and *now*. A plan that was missed because the PC slept is not made up for
 - **Starts with Windows:** switch start-up programs on and off
 - **Programs without internet**
 
 ### Benchmarks
 
-33 tests, each can be chosen alone. Nothing they do harms the PC, and every number can be compared with the last run.
+33 tests, each can be chosen alone. Nothing they do harms the PC.
 
 - **Graphics card:** *City at dusk* (a game scene with shadows and reflections), *Studio* (path tracing), *Mountain lake* (ray marching), *City lights* (fill rate), *Two galaxies* (N-body), FP32 and FP64 peak, AI matrix multiply in FP32 and FP16, convolution, memory copy, reduction, video transform
 - **Processor:** digits of pi with one thread and with all, FMA peak, *Flower of mirrors* (ray tracing), *Island* (3D without a graphics card), AI kernels, primes, sorting, video and audio encoding
@@ -111,6 +114,10 @@ All programs, one line per program or per process, with processor, graphics card
 - **Local network and internet:** ping, DNS, connection time, download and upload, also for one chosen adapter
 
 The scene opens large while it is drawn, with the card's temperature, clock and power beside it.
+
+- **What is new:** the results of the last run carry a NEW badge, the sections with new results a counter, and older results say how old they are. A row on top shows the new numbers with their change
+- **History:** 200 runs of each test on each device, with a curve, the best, the average and the first number. Only runs with the same settings are compared
+- **Picture:** all results with the scenes and the hardware as a PNG file or in the clipboard, without names or addresses
 
 ### System
 
@@ -124,7 +131,7 @@ Everything about the hardware, like CPU-Z: processor with caches and instruction
 - **Widget:** a window of its own, 26 kinds of tiles on a grid, any shape, with its own colour, opacity and pace. The tiles fill the window at every size. It can stay alone when the main window is closed, and Pulse then reads much less
 - **Overlay** for games: nine places or dragged anywhere, size, opacity, and nine lines to choose from. `Ctrl+Shift+O`
 - **Network window:** traffic of up to 24 hours, all programs with a pattern (*uploads nonstop*, *regular signal* with its rhythm, *bursts*, *active*), where each one sends to with name, owner of the address and service, all open connections, the adapters, and what is blocked
-- **Icon next to the clock** with the load of the graphics card, the processor or a temperature
+- **Icon next to the clock** with the load of the graphics card, the processor or a temperature, and on laptops with a charge limit a battery icon beside it
 
 ## Where the numbers come from
 
@@ -159,7 +166,7 @@ The limits can be changed under *Settings > Warnings*.
 
 ## Alerts
 
-GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready.
+GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready, scheduled cleaning done, planned shutdown in one minute.
 
 As a notification of Windows, with a sound of your choice, or on the phone through ntfy, Telegram or Discord. With quiet hours, and every message can be tried.
 
@@ -186,12 +193,25 @@ As a notification of Windows, with a sound of your choice, or on the phone throu
 | `--bench-view gpu`, `--pi-seconds 10` | a section of the benchmarks, length of the pi test |
 | `--interval 500`, `--theme dark`, `--size 1100x800`, `--maximized`, `--tray` | pace, theme, size, only the icon |
 | `--screenshot file.png --delay 10` | saves a picture and ends |
+| `--software` | the processor draws instead of the graphics card; Pulse does so by itself where OpenGL is missing |
+| `--quit` | asks the running Pulse to save and quit |
 
 One Pulse runs at a time: a second start brings the first one to the front.
 
+## On Linux
+
+The same program for x86-64 Linux with glibc 2.28 or later, under X11 and Wayland, without root.
+
+- **As on Windows:** the pages Overview, Diagnosis, GPU, CPU, Memory, Storage, Network, Power, Load monitoring, History, Alerts, Processes, Clean, Control, Benchmarks, System and Settings, screen time, the widget, the bar, the full screen, profiles, updates
+- **Graphics cards:** NVIDIA through its own library, AMD and Intel through the kernel (load, memory and programs, temperature of AMD cards)
+- **Send a command:** all 31 signals of Linux, `nice`, `ionice`, `taskset`, pauses for a while and restarts: 57 commands
+- **Limits:** processor and memory of a program, through control groups of systemd
+- **Charge limit:** where the kernel offers it (`charge_control_end_threshold`); the change asks for the password
+- **Not there yet:** FPS and the overlay, the benchmark of the graphics card, the reliability page, the firewall, the traffic of each program, the icon in the panel. Screen time needs X11, Hyprland or Sway, and knows programs but not websites
+
 ## Files and privacy
 
-Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, records of GPU jobs, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. Delete the folder to begin anew.
+Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, records of GPU jobs, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. On Linux it is `~/.local/share/pulse`. The installed Pulse always uses that place. Delete the folder to begin anew.
 
 There is no account and no telemetry. Pulse goes to the internet only for the ping, for an internet benchmark you start, for messages to your phone you set up, and once a day to GitHub to look for a new version (can be switched off).
 

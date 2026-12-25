@@ -1,12 +1,12 @@
 [package]
 name = "pulse"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.85"
 repository = "https://github.com/therajpoots/pulse-system-monitor"
 license = "MIT"
 publish = false
-description = "System monitor for Windows: real GPU load, FPS, temperatures, network, battery, screen time, disk map and benchmarks in one small file"
+description = "System monitor for Windows and Linux: real GPU load, FPS, temperatures, network, battery, screen time, disk map and benchmarks in one small file"
 
 [dependencies]
 eframe = "=0.31.1"
@@ -16,6 +16,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 raw-window-handle = "0.6"
 log = "0.4"
 qrcodegen = "1.8"
+
+[target.'cfg(not(windows))'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = [
@@ -80,6 +83,10 @@ windows = { version = "0.58", features = [
 dx12 = ["eframe/wgpu"]
 # made-up traffic for looking at the network window without administrator rights; only for tests
 samples = []
+
+# draws on the processor where OpenGL is too old, see vendor/egui_glow/Cargo.toml
+[patch.crates-io]
+egui_glow = { path = "vendor/egui_glow" }
 
 [profile.release]
 opt-level = 3

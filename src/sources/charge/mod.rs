@@ -4,7 +4,11 @@
 //! and Pulse then shows nothing about it. While the limit is on the keeper (`sources::keeper`)
 //! watches over it, because most firmware listens to administrators only.
 
+#[cfg(windows)]
 mod hp;
+#[cfg(not(windows))]
+mod kernel;
+#[cfg(windows)]
 mod makers;
 
 use std::time::{Duration, Instant};
@@ -12,6 +16,9 @@ use std::time::{Duration, Instant};
 use super::firmware::{ACCESS_DENIED, NOT_SUPPORTED};
 use super::win::{self, PowerStatus};
 use crate::snapshot::SmbiosInfo;
+#[cfg(not(windows))]
+pub use kernel::Maker;
+#[cfg(windows)]
 pub use makers::Maker;
 
 /// The laptop charges on above the chosen level.
@@ -402,7 +409,7 @@ mod tests {
     fn a_full_charge_counts_once() {
         let plan = Plan { limit: 50, resume: 45 };
         let hold = |rest| Wish::Hold { plan, rest };
-        let mut watch = watch(Maker::Hp, FREE, plan);
+        let mut watch = watch(Maker::ALL[0], FREE, plan);
         assert_eq!(watch.decide(at(true, 47, true)), hold(false));
         assert_eq!(watch.decide(at(true, 50, true)), hold(true));
         assert_eq!(watch.state().doing, Doing::Resting);
@@ -425,7 +432,7 @@ mod tests {
 
     #[test]
     fn a_laptop_that_charges_on_is_noticed() {
-        let mut watch = watch(Maker::Hp, FREE, Plan { limit: 50, resume: 45 });
+        let mut watch = watch(Maker::ALL[0], FREE, Plan { limit: 50, resume: 45 });
         // a little above the limit is normal
         watch.decide(at(true, 52, true));
         assert!(watch.above.is_none());
@@ -441,7 +448,7 @@ mod tests {
     #[test]
     fn a_level_the_laptop_holds_itself_counts_as_resting() {
         let reach = Reach { watched: false, ..FREE };
-        let mut watch = watch(Maker::ThinkPad, reach, Plan { limit: 80, resume: 75 });
+        let mut watch = watch(Maker::ALL[0], reach, Plan { limit: 80, resume: 75 });
         // it stopped at its own reading of 80 %, which Windows shows as 79
         watch.decide(at(true, 79, false));
         assert_eq!(watch.state().doing, Doing::Resting);

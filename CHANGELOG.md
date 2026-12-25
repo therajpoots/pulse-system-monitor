@@ -1,5 +1,36 @@
 # What is new
 
+## 0.6.0 - 2026-12-25
+
+Pulse runs on Linux, switches the PC off by plan, shows the charging next to the clock, and its benchmarks remember.
+
+### New
+
+- **Linux:** the same program for x86-64 Linux, one file without an installer. What is missing there is in the README
+- **Shut down by plan:** shut down, restart, sleep or hibernate in a while, at a time, when a program or a download is done, or when nobody is there. A minute before, a window asks
+- **A battery next to the clock:** a small icon shows what the charging does. A click on it or `Ctrl`+`Win`+`B` switches between your charge limit and 100 %, from any program and also while Pulse is closed, and a short message says how it stands. For laptops with a charge limit, on Windows
+- **Installers:** `Pulse-Setup.exe` for Windows and a `.deb` package for Debian, Ubuntu and Mint, beside the portable files
+- **NEW badges on benchmark results:** run only some of the tests, and what they measured is marked, on the page and on the buttons of the sections. Older results say how old they are
+- **Benchmark history:** every run of every test is kept. Click a result to see its curve, the best and the average number and all runs
+- **Results as a picture:** all numbers with the scenes and the hardware in one picture, to save or to copy. Names and addresses stay out of it
+- **Cleaning by itself:** every day, week or month at the hour you choose, only the caches you choose. It waits while a game or a GPU job runs, and lists what it removed
+
+### Better
+
+- **Opens on every Windows:** without a graphics driver, in a virtual machine and over Remote Desktop Pulse did not open and did not say why. Now the processor draws there
+- When the server of the internet test refuses, Pulse says why and what helps
+- The power page of a PC without a battery shows only what is there
+- An adapter that does not tell its speed no longer reads "link down"
+- Pulse is open source now, under the MIT licence
+
+### Fixed
+
+- Where Windows is set to light colours, some buttons, letters and gaps did not follow the look of Pulse
+- After a run with other settings the results of the skipped tests showed the wrong number of threads
+- Results older than a day showed only a time of day instead of the date
+- `--bench` on the command line ran all tests, also those that were switched off
+- A scroll bar without use on the pages Processes, History and FPS
+
 ## 0.5.0 - 2026-12-25
 
 The first version on GitHub. From now on Pulse finds new versions by itself and installs them with one click.

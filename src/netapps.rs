@@ -152,7 +152,7 @@ fn origin_color(origin: &str) -> Color32 {
     match origin {
         "TEMP folder" | "Downloads / Desktop" => RED,
         "user profile (AppData)" | "user profile" | "network share" => AMBER,
-        "Windows" | "Microsoft Store app" | "Program Files" => DIM(),
+        "Windows" | "Microsoft Store app" | "Program Files" | "snap or flatpak" | "installed by the system" => DIM(),
         _ => MUTED(),
     }
 }
@@ -164,9 +164,13 @@ fn origin_tip(origin: &str) -> &'static str {
         "Program Files" => "Installed for everybody on this PC, where programs belong.",
         "TEMP folder" => "It runs from the folder for temporary files. Setups do that for a short time; anything else there deserves a second look.",
         "Downloads / Desktop" => "It runs from Downloads or the Desktop: it was not installed, somebody started the file directly.",
-        "user profile (AppData)" => "Installed for you alone, without asking an administrator. Many normal programs do that (Discord, VS Code), and unwanted ones too.",
+        "user profile (AppData)" => here!("Installed for you alone, without asking an administrator. Many normal programs do that (Discord, VS Code), and unwanted ones too."),
         "user profile" => "It runs from your own folders.",
         "network share" => "It runs from another computer.",
+        "snap or flatpak" => "Installed from a store of programs, and shut off from most of the PC.",
+        "installed by the system" => "Installed by the package manager, for everybody on this PC.",
+        "installed in /opt" => "Installed for everybody on this PC, outside of the package manager or by a package of its maker.",
+        "your home folder" => "It runs from your own folders: installed for you alone, or started as a file.",
         _ => "It runs from a folder of its own.",
     }
 }
@@ -270,7 +274,7 @@ impl App {
         if let (Some(habit), Some(t)) = (self.habit.filter(|_| !self.ended()), &self.talker) {
             tip += &format!("\n{}\n{}", habit.sentence(t), habit.meaning());
         } else if self.closed {
-            tip += &format!("\n{CLOSED}");
+            tip += &format!("\n{}", crate::words::shown(CLOSED));
         }
         tip + "\nDouble click: where it sends to and receives from."
     }
@@ -699,7 +703,7 @@ impl Lists {
         for app in apps.values_mut().filter(|app| !app.ended()) {
             app.closed = counted && app.talker.is_none() && (app.pid <= 4 || flows::refused(app.pid));
             if matches!(app.pid, 0 | 4) {
-                app.origin = "Windows";
+                app.origin = here!("Windows");
             } else if let Some(path) = appicon::path_of(ctx, app.pid, &app.name) {
                 app.origin = program_origin(&path);
                 app.path = path;
@@ -1016,15 +1020,15 @@ fn about(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, blocker: &mut Blocker, 
         _ if app.ended() => "It has ended. What it moved stays here for ten minutes.".to_owned(),
         (Some(t), Some(habit)) => format!("{} {}", habit.sentence(t), habit.meaning()),
         _ if measured => "It has open connections, but moved nothing since Pulse began to measure.".to_owned(),
-        _ if app.closed => CLOSED.to_owned(),
-        _ => "How much it sends and receives is known when Pulse runs as administrator.".to_owned(),
+        _ if app.closed => crate::words::shown(CLOSED).to_owned(),
+        _ => here!("How much it sends and receives is known when Pulse runs as administrator.").to_owned(),
     };
     let reads = cx.snap.processes.iter().find(|p| p.pid == app.pid).map_or(0.0, |p| p.io_read_bps);
     if app.habit == Some(Habit::Uploads) && reads >= 10e3 {
         text += &format!(" At the moment it reads {} from files, network and devices together.", fmt_rate(reads));
     }
     if measured && !cx.snap.net_ends_available && !ends.is_empty() {
-        text += " How much goes to which address is known when Pulse runs as administrator.";
+        text += here!(" How much goes to which address is known when Pulse runs as administrator.");
     }
     ui.add(egui::Label::new(RichText::new(text).size(11.0).color(MUTED())).wrap());
 
@@ -1160,7 +1164,7 @@ fn waiting_ports(ui: &mut Ui, ports: &[Port]) {
             let protocol = if port.tcp { "TCP" } else { "UDP" };
             let service = service_name(port.number, port.tcp);
             let text = format!("{}{}{}", port.number, if port.tcp { "" } else { " UDP" }, service.map(|s| format!(" · {s}")).unwrap_or_default());
-            let who = if port.outside { "Other computers in your network can ask here, as far as Windows' firewall lets them." } else { "Only programs on this PC can ask here." };
+            let who = if port.outside { here!("Other computers in your network can ask here, as far as Windows' firewall lets them.") } else { "Only programs on this PC can ask here." };
             let name = service.map(|s| format!(" ({s})")).unwrap_or_default();
             (text, if port.outside { PURPLE } else { MUTED() }, format!("{protocol} port {}{name}\n{who}", port.number))
         })
@@ -1209,7 +1213,7 @@ fn tags(ui: &mut Ui, app: &App, blocker: &Blocker, now: f64) {
         tags.push((app.origin, origin_color(app.origin), origin_tip(app.origin)));
     }
     if let Some(rule) = blocker.rules(ui.ctx(), now).as_ref().and_then(|rules| rules.of(&app.path)) {
-        let tip = if rule.by_pulse { "Blocked here. The rule stands in Windows' firewall." } else { "A rule in Windows' firewall blocks it. It was not made by Pulse." };
+        let tip = if rule.by_pulse { here!("Blocked here. The rule stands in Windows' firewall.") } else { here!("A rule in Windows' firewall blocks it. It was not made by Pulse.") };
         tags.push(("no internet", RED, tip));
     }
     if !tags.is_empty() {

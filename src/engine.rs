@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::settings::UserSettings;
 use crate::snapshot::{Snapshot, StaticInfo};
 use crate::training::{self, Event};
-use crate::{alerts, awake, health, hold, profiles, reliability, screentime, tray};
+use crate::{alerts, autoclean, awake, health, hold, offtimer, profiles, reliability, screentime, tray};
 
 /// Things only the window thread can do, asked for by the tray icon or a service.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +28,16 @@ pub enum UiCmd {
     AfterFinish(&'static str),
     /// The one-time "sleep when done" was used: switch the setting off again.
     Disarm,
+    /// Shut down in so many minutes.
+    PlanIn(u32),
+    /// The planned shutdown happens now, was stopped or was missed: switch the plan off.
+    PlanOver,
+    /// The charge limit: from the small battery, its menu or the keys.
+    Charge(hold::Turn),
+    /// Show the small battery next to the clock or not.
+    BatteryIcon(bool),
+    /// Windows keeps the small battery of this program file in sight from now on.
+    BatteryIconPlaced(String),
     Quit,
 }
 
@@ -41,9 +51,12 @@ pub struct Services {
     pub training: training::Hub,
     pub alerts: alerts::Hub,
     pub awake: awake::Hub,
+    /// The planned shutdown.
+    pub off: offtimer::Hub,
     /// A widget is on screen (its own window, or the main window as one).
     pub widget_shown: AtomicBool,
     settings: Mutex<Arc<UserSettings>>,
+    info: Mutex<Option<Arc<StaticInfo>>>,
     commands: Mutex<Vec<UiCmd>>,
     save_more: OnceLock<SaveMore>,
 }
@@ -58,8 +71,10 @@ pub fn start(ctx: &egui::Context, settings: &UserSettings, persist: bool) -> &'s
         training: training::new_hub(),
         alerts: alerts::new_hub(),
         awake: awake::new_hub(),
+        off: offtimer::new_hub(),
         widget_shown: AtomicBool::new(false),
         settings: Mutex::new(Arc::new(settings.clone())),
+        info: Mutex::new(None),
         commands: Mutex::new(Vec::new()),
         save_more: OnceLock::new(),
     })
@@ -86,6 +101,11 @@ impl Services {
                 *current = Arc::new(settings.clone());
             }
         }
+    }
+
+    /// What is known about this PC; None until the first reading.
+    pub fn info(&self) -> Option<Arc<StaticInfo>> {
+        self.info.lock().ok()?.clone()
     }
 
     pub fn send(&self, command: UiCmd) {
@@ -127,6 +147,7 @@ pub struct Worker {
     profiles: profiles::Watcher,
     hold: hold::Follower,
     screen: screentime::Keeper,
+    clean: autoclean::Keeper,
     /// First sample seen, and whether Windows' log is being watched.
     begun: f64,
     watching: bool,
@@ -136,8 +157,13 @@ pub struct Worker {
 const WATCH_AFTER_S: f64 = 20.0;
 
 impl Worker {
-    pub fn tick(&mut self, snap: &Snapshot, info: &StaticInfo) {
+    pub fn tick(&mut self, snap: &Snapshot, info: &Arc<StaticInfo>) {
         let Some(services) = get() else { return };
+        if let Ok(mut known) = services.info.lock() {
+            if !known.as_ref().is_some_and(|known| Arc::ptr_eq(known, info)) {
+                *known = Some(Arc::clone(info));
+            }
+        }
         let set = settings();
         let events = training::tick(&services.training, snap, &set, services.persist);
         let ended: Vec<training::Record> = events.iter().filter_map(|e| if let Event::Ended(r) = e { Some(r.clone()) } else { None }).collect();
@@ -146,6 +172,7 @@ impl Worker {
             // the window with "Cancel" has to come up even when nothing of Pulse is on screen
             services.ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
+        offtimer::tick(services, snap, &set);
         alerts::tick(&services.alerts, snap, &set, &events, services.persist);
         crate::sources::command::wake(false);
         if services.persist {
@@ -153,6 +180,8 @@ impl Worker {
             self.profiles.tick(services, snap, &set);
             self.hold.tick(&set, info, snap.keeper.as_ref());
             self.screen.tick(snap.t_unix, &set, services.utc_offset);
+            let gpu_job = services.training.lock().is_ok_and(|training| training.active.iter().any(|run| !run.idle()));
+            self.clean.tick(services, &set, gpu_job);
             if self.begun == 0.0 {
                 self.begun = snap.t_unix;
             }
@@ -165,6 +194,7 @@ impl Worker {
                 Err(_) => return,
             };
             tray::set(look);
+            tray::set_battery(hold::icon(&set, info, snap.keeper.as_ref()));
         }
     }
 }

@@ -41,7 +41,8 @@ impl Panel {
             return None;
         }
         if unseen {
-            return Some((format!("Pulse {version} is here"), "Click to see what is new. One more click installs it.".to_owned()));
+            let text = if update::by_itself() { "Click to see what is new. One more click installs it." } else { "Click to see what is new and where to get it." };
+            return Some((format!("Pulse {version} is here"), text.to_owned()));
         }
         self.popup.open(ctx);
         None
@@ -130,7 +131,12 @@ fn page(ui: &mut Ui, set: &mut UserSettings, release: &Release, stage: &Stage) -
             }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
-                if action_button(ui, Some(Icon::Refresh), if failed.is_some() { "Try again" } else { "Update now" }, accent(), true).clicked() {
+                if !update::by_itself() {
+                    if action_button(ui, Some(Icon::Globe), "Get it from GitHub", accent(), true).clicked() {
+                        win::shell_open(&release.page);
+                        over = true;
+                    }
+                } else if action_button(ui, Some(Icon::Refresh), if failed.is_some() { "Try again" } else { "Update now" }, accent(), true).clicked() {
                     update::install(ui.ctx());
                 }
                 if ghost_button(ui, None, "Later", MUTED()).on_hover_text("Asks again at the next start; the pill in the title stays").clicked() {
@@ -140,12 +146,16 @@ fn page(ui: &mut Ui, set: &mut UserSettings, release: &Release, stage: &Stage) -
                     set.update_skip = release.version.clone();
                     over = true;
                 }
-                if ghost_button(ui, Some(Icon::Globe), "On GitHub", accent()).on_hover_text(&release.page).clicked() {
+                if update::by_itself() && ghost_button(ui, Some(Icon::Globe), "On GitHub", accent()).on_hover_text(&release.page).clicked() {
                     win::shell_open(&release.page);
                 }
             });
             if failed.is_none() {
-                small(ui, "Your settings and your history stay as they are. The file comes from GitHub and is checked before it is used.");
+                small(ui, if update::by_itself() {
+                    "Your settings and your history stay as they are. The file comes from GitHub and is checked before it is used."
+                } else {
+                    "Pulse may not change its own file here: it was installed as a package, or the folder is protected. Install the new version the same way."
+                });
             }
         }
     }

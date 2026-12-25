@@ -12,6 +12,7 @@
 //!   pulse --bench cpu,ram,storage,gpu,lan,web | all   start the benchmarks (opens the tab)
 //!   pulse --pi-seconds 10           seconds per π run in the CPU benchmark (10 / 30 / 60)
 //!   pulse --bench-view gpu          open the benchmarks tab on a section without running
+//!   pulse --software                draw with the processor instead of OpenGL (troubleshooting)
 //!   pulse --wgpu                    render with DirectX 12 instead of OpenGL (troubleshooting)
 //!   pulse --fps                     switch the FPS capture on (needs administrator)
 //!   pulse --interval 500            sampling interval in ms
@@ -22,17 +23,51 @@
 //! Keys: F11 full-screen dashboard · Esc leaves it / edit mode · Ctrl+Shift+O gaming overlay
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// parts of Windows that Linux does not have (firmware of laptops, frames of games, …) stay unused there
+#![cfg_attr(not(windows), allow(dead_code))]
+
+/// The name of the system, for words that are put together when Pulse is built.
+#[cfg(windows)]
+macro_rules! system {
+    () => {
+        "Windows"
+    };
+}
+#[cfg(not(windows))]
+macro_rules! system {
+    () => {
+        "Linux"
+    };
+}
+
+/// A text in the words of this system (`words`).
+#[cfg(windows)]
+macro_rules! here {
+    ($text:literal) => {
+        $text
+    };
+}
+#[cfg(not(windows))]
+macro_rules! here {
+    ($text:literal) => {
+        crate::words::shown($text)
+    };
+}
 
 mod alerts;
 mod appicon;
+mod autoclean;
 mod awake;
 mod bench;
+mod bench_card;
+mod bench_past;
 mod bench_pictures;
 mod bench_stage;
 mod benchmarks;
 mod blocklist;
 mod board;
 mod charge_card;
+mod charge_sign;
 mod chart;
 mod chime;
 mod cleaner;
@@ -42,6 +77,7 @@ mod components;
 mod diagnostics;
 mod diskmap;
 mod engine;
+mod flash;
 mod footer;
 mod fpshold;
 mod framestats;
@@ -55,6 +91,9 @@ mod limits;
 mod longterm;
 mod netapps;
 mod netwindow;
+mod off_card;
+mod offscreen;
+mod offtimer;
 mod overlay;
 mod owners;
 mod plot;
@@ -94,12 +133,17 @@ mod testinput;
 mod theme;
 mod training;
 mod trainlog;
+#[cfg(windows)]
+mod tray;
+#[cfg(not(windows))]
+#[path = "tray_linux.rs"]
 mod tray;
 mod treemap;
 mod update;
 mod update_panel;
 mod when;
 mod widgets;
+mod words;
 mod zoom;
 
 use std::path::PathBuf;
@@ -171,6 +215,7 @@ struct Options {
     /// Section of the settings (by its name on the row of sections).
     section: Option<String>,
     wgpu: bool,
+    software: bool,
     tab: Option<Tab>,
     size: Option<egui::Vec2>,
     theme: Option<String>,
@@ -198,6 +243,7 @@ fn parse_args() -> Options {
         bench_view: None,
         section: None,
         wgpu: false,
+        software: false,
         tab: None,
         size: None,
         theme: None,
@@ -227,6 +273,7 @@ fn parse_args() -> Options {
             "--section" => opts.section = args.next(),
             "--pi-seconds" => opts.pi_seconds = args.next().and_then(|v| v.parse().ok()),
             "--wgpu" => opts.wgpu = true,
+            "--software" => opts.software = true,
             "--widget" | "--full" => opts.mode = Some(Mode::Full),
             "--fps" => opts.fps = true,
             "--size" => {
@@ -321,6 +368,14 @@ fn main() -> eframe::Result {
     if line.first().is_some_and(|a| a == "--helper") {
         std::process::exit(sources::helper::run(&line[1..]));
     }
+    // the installer wants the file for itself, and at the end everything as it was
+    if let [order @ ("--quit" | "--leave")] = &line.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        let gone = tray::quit_running();
+        if *order == "--leave" {
+            hold::leave();
+        }
+        std::process::exit(if gone { 0 } else { 1 });
+    }
     // the small run that holds the charge limit and the fan speed
     if line.first().is_some_and(|a| a == "--keeper") {
         std::process::exit(sources::keeper::run(&line[1..]));
@@ -344,6 +399,7 @@ fn main() -> eframe::Result {
     }
     // what an update has left behind
     update::tidy();
+    sources::startup::note_version();
     let store = Store::load();
     let mut user = UserSettings::from_store(&store);
     // "always start as administrator": this copy hands over right away
@@ -426,11 +482,16 @@ fn main() -> eframe::Result {
     if opts.wgpu {
         eprintln!("--wgpu needs a build with `--features dx12`; using OpenGL");
     }
-    eframe::run_native(
-        APP_NAME,
-        native_options,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, opts, store, user, mode)))),
-    )
+    if opts.software {
+        native_options.hardware_acceleration = eframe::HardwareAcceleration::Off;
+    }
+    let result = eframe::run_native(APP_NAME, native_options, Box::new(move |cc| Ok(Box::new(App::new(cc, opts, store, user, mode)))));
+    if let (Err(why), false) = (&result, automation) {
+        // without a window of its own there is no other way to say it
+        let advice = "Usually the driver of the graphics card is missing or broken. Install the newest one from the maker of the card or of the PC, then start Pulse again.";
+        sources::win::message_box("Pulse cannot open its window", &format!("{why}\n\n{advice}"));
+    }
+    result
 }
 
 fn apply_global_settings(user: &UserSettings) {
@@ -508,6 +569,7 @@ struct App {
     close_remember: bool,
     /// The countdown window before the PC goes to sleep is shown.
     finish_shown: bool,
+    plan_shown: bool,
     /// The window is put away, only the tray icon is there.
     hidden: bool,
     /// The reading at which the keeper was looked at last, whether its question was asked since the
@@ -546,6 +608,10 @@ struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, opts: Options, store: Store, mut user: UserSettings, mode: Mode) -> Self {
+        if let Some(gl) = &cc.gl {
+            use eframe::glow::HasContext as _;
+            theme::set_drawn_by_cpu(gl.version().major < 2);
+        }
         theme::apply(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(user.ui_scale);
         let mut hwnd = None;
@@ -577,7 +643,10 @@ impl App {
         let act = services.persist || cfg!(feature = "samples") && std::env::var_os("PULSE_RECORD").is_some();
         limits::begin(&user.program_limits, act, services.persist.then(|| settings::data_dir().join("limits-active.txt")));
         // start with Windows: only the icon, or the widget when that is all that was left open
-        let hidden = opts.tray && mode != Mode::Board;
+        let hidden = opts.tray && tray::AVAILABLE && mode != Mode::Board;
+        if opts.tray && !tray::AVAILABLE && mode != Mode::Board {
+            cc.egui_ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        }
         if let (true, Some(hwnd)) = (hidden, hwnd) {
             sources::win::cloak(hwnd, true);
         }
@@ -595,33 +664,21 @@ impl App {
             dash_tab = opts.tab;
         }
         if let Some(view) = &opts.bench_view {
-            let kinds = ["cpu", "ram", "storage", "gpu", "lan", "web"];
-            tab_state.bench_section = kinds.iter().position(|k| k == &view.trim().to_ascii_lowercase()).unwrap_or(0);
+            tab_state.bench_section = benchmarks::Kind::from_key(view).map_or(0, |kind| kind.index());
             tab = Tab::Bench;
             dash_tab = Some(Tab::Bench);
         }
         if let Some(list) = &opts.bench {
             use benchmarks::Kind;
-            let kinds: Vec<Kind> = if list == "all" {
-                Kind::ALL.to_vec()
-            } else {
-                list.split(',')
-                    .filter_map(|k| match k.trim() {
-                        "cpu" => Some(Kind::Cpu),
-                        "ram" | "memory" => Some(Kind::Ram),
-                        "storage" | "disk" => Some(Kind::Storage),
-                        "gpu" => Some(Kind::Gpu),
-                        "lan" => Some(Kind::Lan),
-                        "web" | "internet" => Some(Kind::Web),
-                        _ => None,
-                    })
-                    .collect()
-            };
-            if let Some(secs) = opts.pi_seconds {
-                tab_state.bench_hub.lock().unwrap().options.pi_seconds = secs.clamp(3, 120);
+            let kinds: Vec<Kind> = if list == "all" { Kind::ALL.to_vec() } else { list.split(',').filter_map(Kind::from_key).collect() };
+            if let Ok(mut hub) = tab_state.bench_hub.lock() {
+                hub.options = benchmarks::Options::from_settings(&user);
+                if let Some(secs) = opts.pi_seconds {
+                    hub.options.pi_seconds = secs.clamp(3, 120);
+                }
             }
             if let Some(first) = kinds.first() {
-                tab_state.bench_section = Kind::ALL.iter().position(|k| k == first).unwrap_or(0);
+                tab_state.bench_section = first.index();
                 tab = Tab::Bench;
                 dash_tab = Some(Tab::Bench);
             }
@@ -671,6 +728,7 @@ impl App {
             close_dialog: false,
             close_remember: false,
             finish_shown: false,
+            plan_shown: false,
             hidden,
             update: Default::default(),
             keeper_seq: 0,
@@ -746,6 +804,11 @@ impl App {
     /// composed and the switch is seamless. The shell is told it is full screen
     /// so the taskbar drops below it.
     fn enter_fullscreen(&mut self, ctx: &egui::Context) {
+        if !cfg!(windows) {
+            // the desktops of Linux place windows themselves
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
+            return;
+        }
         let ppp = ctx.pixels_per_point().max(0.1);
         let (origin, size) = match self.hwnd.and_then(sources::win::window_monitor_rect) {
             Some((l, t, r, b)) => (pos2(l as f32 / ppp, t as f32 / ppp), vec2((r - l) as f32 / ppp, (b - t) as f32 / ppp)),
@@ -761,7 +824,10 @@ impl App {
         }
     }
 
-    fn leave_fullscreen(&mut self) {
+    fn leave_fullscreen(&mut self, ctx: &egui::Context) {
+        if !cfg!(windows) {
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+        }
         if let Some(h) = self.hwnd {
             sources::win::mark_fullscreen(h, false);
         }
@@ -781,7 +847,7 @@ impl App {
         self.tab_state.board_edit = false;
         self.tab_state.board_drag = None;
         if was == Mode::Dashboard {
-            self.leave_fullscreen();
+            self.leave_fullscreen(ctx);
         }
         match mode {
             Mode::Dashboard => self.enter_fullscreen(ctx),
@@ -1154,7 +1220,7 @@ impl App {
         let editable = matches!(self.mode, Mode::Board | Mode::Dashboard | Mode::Bar);
         // where the row of buttons at the right begins; the clock stands before it
         const CLOCK_W: f32 = 66.0;
-        let buttons_left = rect.right() - 21.0 - 26.0 * if editable { 10.0 } else { 9.0 };
+        let buttons_left = rect.right() - 21.0 - 26.0 * (8 + editable as u8 + sources::osd::AVAILABLE as u8) as f32;
         let mut clock_fits = true;
         let gpu_load = snap
             .gpus
@@ -1255,7 +1321,7 @@ impl App {
         let (board_rect, board_btn) = next(ui, "Widget");
         let (dash_rect, dash_btn) = next(ui, "Full screen");
         let edit = editable.then(|| next(ui, "Edit layout"));
-        let (ovl_rect, ovl_btn) = next(ui, "Overlay");
+        let overlay = sources::osd::AVAILABLE.then(|| next(ui, "Overlay"));
         let (pin_rect, pin) = next(ui, "Always on top");
         let (gear_rect, gear) = next(ui, "Settings");
         let painter = ui.painter();
@@ -1301,10 +1367,12 @@ impl App {
             painter.circle_filled(e + vec2(4.5, -4.5), 1.6, es.color);
         }
         // overlay: screen with an OSD box
-        let o = ovl_rect.center();
         let on = self.settings().overlay_visible;
-        painter.rect_stroke(Rect::from_center_size(o, vec2(13.0, 10.0)), 1.5, stroke(1.5, if on { accent() } else { MUTED() }), egui::StrokeKind::Middle);
-        painter.rect_filled(Rect::from_min_size(o + vec2(-4.5, -3.0), vec2(5.0, 3.0)), 0.5, if on { accent() } else { MUTED() });
+        if let Some((at, _)) = &overlay {
+            let o = at.center();
+            painter.rect_stroke(Rect::from_center_size(o, vec2(13.0, 10.0)), 1.5, stroke(1.5, if on { accent() } else { MUTED() }), egui::StrokeKind::Middle);
+            painter.rect_filled(Rect::from_min_size(o + vec2(-4.5, -3.0), vec2(5.0, 3.0)), 0.5, if on { accent() } else { MUTED() });
+        }
         let p = pin_rect.center();
         if self.settings().always_on_top {
             painter.circle_filled(p, 4.0, accent());
@@ -1348,9 +1416,12 @@ impl App {
             }
             edit_btn.clone().on_hover_text(if self.tab_state.board_edit { "Finish editing the layout" } else { "Edit the layout: add, remove, drag and resize tiles" });
         }
-        if ovl_btn.clicked() {
-            self.toggle_overlay();
-            self.save_settings();
+        if let Some((_, button)) = overlay {
+            if button.clicked() {
+                self.toggle_overlay();
+                self.save_settings();
+            }
+            button.on_hover_text(if on { "Hide the gaming overlay (Ctrl+Shift+O)" } else { "Show the gaming overlay window (Ctrl+Shift+O)" });
         }
         if pin.clicked() {
             self.tab_state.settings.always_on_top = !self.tab_state.settings.always_on_top;
@@ -1362,7 +1433,6 @@ impl App {
         dash_btn.on_hover_text(if dashboard { "Leave full screen (Esc)" } else { "Full-screen dashboard (F11)" });
         board_btn.on_hover_text(if widget_on { "Widget window: on — click to hide it" } else { "Widget window: show your own tile layout as a separate window (its pencil arranges it)" });
         mode_btn.on_hover_text(if compact { "Full view" } else { "Bar mode (overview strip only)" });
-        ovl_btn.on_hover_text(if on { "Hide the gaming overlay (Ctrl+Shift+O)" } else { "Show the gaming overlay window (Ctrl+Shift+O)" });
         maximise.on_hover_text(if maximized { "Restore" } else { "Maximise" });
         minimise.on_hover_text("Minimise");
         close.on_hover_text("Close");
@@ -1375,7 +1445,11 @@ impl App {
                 ui.painter().text(pos2(right, cy), Align2::RIGHT_CENTER, clock, FontId::proportional(15.0), TEXT());
             }
             if dashboard {
-                ui.painter().text(pos2(right, rect.top() + 42.0), Align2::RIGHT_CENTER, "double-click a card to open it · F11 / Esc leave full screen · pencil = edit layout · Ctrl+Shift+O overlay", FontId::proportional(9.5), DIM());
+                let mut keys = "double-click a card to open it · F11 / Esc leave full screen · pencil = edit layout".to_owned();
+                if sources::osd::AVAILABLE {
+                    keys += " · Ctrl+Shift+O overlay";
+                }
+                ui.painter().text(pos2(right, rect.top() + 42.0), Align2::RIGHT_CENTER, keys, FontId::proportional(9.5), DIM());
             }
             response.on_hover_text("Drag to move");
         }
@@ -1390,8 +1464,9 @@ impl App {
             ),
             None => (0, false),
         };
+        let results = self.tab_state.bench_hub.lock().map(|hub| hub.marks.unseen()).unwrap_or(0);
         let shown = if full_screen { self.dash_tab } else { Some(self.tab) };
-        let mut items = Vec::with_capacity(Tab::ALL.len() + 1);
+        let mut items = Vec::with_capacity(Tab::shown().len() + 1);
         if full_screen {
             items.push(strip::Item {
                 icon: icons::Icon::Home,
@@ -1399,23 +1474,29 @@ impl App {
                 hint: "Every reading at a glance, in your own layout. Esc comes back here.",
                 selected: shown.is_none(),
                 count: 0,
+                color: AMBER,
                 live: false,
                 group: false,
             });
         }
-        for tab in Tab::ALL {
+        for tab in Tab::shown() {
             items.push(strip::Item {
                 icon: tab_icon(*tab),
                 label: tab.label(),
                 hint: tab.hint(),
                 selected: shown == Some(*tab),
-                count: if *tab == Tab::Alerts { alerts } else { 0 },
+                count: match tab {
+                    Tab::Alerts => alerts,
+                    Tab::Bench => results,
+                    _ => 0,
+                },
+                color: if *tab == Tab::Bench { GREEN } else { AMBER },
                 live: *tab == Tab::Training && training,
                 group: full_screen && *tab == Tab::Overview || tab.starts_group(),
             });
         }
         let Some(index) = strip::show(ui, &items) else { return };
-        let tab = index.checked_sub(full_screen as usize).and_then(|i| Tab::ALL.get(i).copied());
+        let tab = index.checked_sub(full_screen as usize).and_then(|i| Tab::shown().get(i).copied());
         if full_screen {
             self.dash_tab = tab;
         } else if let Some(tab) = tab {
@@ -1532,11 +1613,12 @@ impl eframe::App for App {
         self.save_settings();
         limits::finish();
         sources::command::wake(true);
+        #[cfg(windows)]
         sources::command::show_all_again();
         profiles::put_back(&self.tab_state.settings, true);
         if engine::get().is_some_and(|s| s.persist) {
             // it goes on alone and shows an icon of its own
-            sources::keeper::send(sources::keeper::Order::Pulse(false));
+            sources::keeper::send(sources::keeper::Order::Pulse { there: false, keys: self.tab_state.settings.charge_keys });
         }
         sources::etw::stop_stale_session();
         tray::remove();
@@ -1700,7 +1782,13 @@ impl eframe::App for App {
             tabs_diagnosis::refresh_findings(&tab_ctx, &mut self.tab_state);
         }
         self.side_windows(ctx, &tab_ctx);
+        // for pictures: questions stand inside the window, not in windows of their own
+        #[cfg(feature = "samples")]
+        if std::env::var_os("PULSE_EMBED").is_some() {
+            ctx.set_embed_viewports(true);
+        }
         self.finish_question(ctx);
+        self.plan_question(ctx);
         if minimized {
             self.handle_actions(ctx, chips);
             self.autosave();

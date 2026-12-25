@@ -11,6 +11,9 @@ use windows_sys::Win32::System::EventLog as evt;
 use super::win::wide;
 use crate::when;
 
+/// The log of Windows is read here.
+pub const AVAILABLE: bool = true;
+
 /// What to ask for: one source and its event numbers (none = all of them).
 pub struct Want {
     pub source: &'static str,

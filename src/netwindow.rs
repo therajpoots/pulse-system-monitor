@@ -232,7 +232,7 @@ fn sentence(cx: &TabCtx, people: &Lists, blocked: usize) -> String {
             add(format!("{name} has been sending without a pause for {}.", fmt_duration(seconds as f64)));
         }
     } else {
-        add("How much each program moves is known when Pulse runs as administrator.".to_owned());
+        add(crate::words::TRAFFIC_UNKNOWN.to_owned());
     }
     match blocked {
         0 => {}
@@ -406,19 +406,22 @@ fn save_button(ui: &mut Ui, cx: &TabCtx, view: &mut View) {
 
 /// Switches the measurement per program on, which needs an administrator.
 fn measure_button(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+    if !crate::sources::etw::AVAILABLE {
+        return;
+    }
     let fps = &cx.snap.fps;
     if cx.elevated && cx.want_fps.load(Relaxed) {
         let words = match fps.error {
-            Some(code) => format!("Windows refused the measurement per program (error {code})."),
+            Some(code) => crate::words::here(format!("Windows refused the measurement per program (error {code}).")),
             None => "The measurement per program starts …".to_owned(),
         };
         ui.label(RichText::new(words).size(10.5).color(MUTED()));
         return;
     }
-    let (icon, words) = if cx.elevated { (Icon::Play, "Measure each program") } else { (Icon::Shield, "Restart as administrator") };
+    let (icon, words) = if cx.elevated { (Icon::Play, "Measure each program") } else { (Icon::Shield, here!("Restart as administrator")) };
     // most of it works without; then the button only offers the rest
     let clicked = if cx.snap.net_apps_available {
-        let tip = "Then Pulse can also tell how much goes to which address, and what the services of Windows move.";
+        let tip = here!("Then Pulse can also tell how much goes to which address, and what the services of Windows move.");
         ghost_button(ui, Some(icon), words, TEXT()).on_hover_text(tip).clicked()
     } else {
         let tip = "Then Pulse can tell how much every program sends and receives, how often and where to.";
@@ -432,7 +435,7 @@ fn measure_button(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         }
     }
     if state.relaunch_failed {
-        ui.label(RichText::new("The Windows question was answered with No.").size(10.5).color(RED));
+        ui.label(RichText::new(here!("The Windows question was answered with No.")).size(10.5).color(RED));
     }
 }
 
@@ -669,7 +672,7 @@ fn adapters(ui: &mut Ui, cx: &TabCtx, view: &View, room: f32) {
         snap.adapters.iter().filter(|a| a.kind != "loopback").partition(|a| connected(a) && (measured(a) || !any));
     if snap.adapters.is_empty() {
         let area = area(ui, room.max(200.0));
-        panel(ui, area, "ADAPTERS", None, |ui| nothing_to_show(ui, Icon::Net, "One moment", "Windows is asked for the adapters every ten seconds."));
+        panel(ui, area, "ADAPTERS", None, |ui| nothing_to_show(ui, Icon::Net, "One moment", here!("Windows is asked for the adapters every ten seconds.")));
         return;
     }
     let width = ui.available_width();

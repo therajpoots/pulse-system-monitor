@@ -33,6 +33,12 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// A plain message of Windows, for the moment when Pulse has no window of its own.
+pub fn message_box(title: &str, text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND};
+    unsafe { MessageBoxW(0, wide(text).as_ptr(), wide(title).as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND) };
+}
+
 fn utf16_until_nul(buf: &[u16]) -> String {
     let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..len])
@@ -661,6 +667,55 @@ pub fn smbios_info() -> SmbiosInfo {
         }
     }
     info
+}
+
+// ---- the computer ----------------------------------------------------------
+
+/// Name, version and build of the system.
+pub struct Os {
+    pub name: String,
+    pub version: String,
+    pub build: String,
+}
+
+pub fn os() -> Os {
+    const KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let build: u32 = registry_string(KEY, "CurrentBuild").and_then(|b| b.parse().ok()).unwrap_or(0);
+    let product = registry_string(KEY, "ProductName").unwrap_or_default();
+    Os {
+        // Windows 11 still calls itself 10 there
+        name: if build >= 22000 { product.replace("Windows 10", "Windows 11") } else { product },
+        version: registry_string(KEY, "DisplayVersion").unwrap_or_default(),
+        build: format!("{build}.{}", registry_dword(KEY, "UBR").unwrap_or(0)),
+    }
+}
+
+/// Empty when Windows does not know it.
+pub fn cpu_name() -> String {
+    registry_string(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").unwrap_or_default()
+}
+
+pub fn host_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+/// Opens a file to write in it; everything goes to the drive at once, not into a cache first.
+pub fn open_through(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const WRITE_THROUGH: u32 = 0x8000_0000;
+    std::fs::OpenOptions::new().write(true).create(true).truncate(false).custom_flags(WRITE_THROUGH).open(path)
+}
+
+/// Whether a file lies on a drive that can be pulled out.
+pub fn on_a_stick(path: &std::path::Path) -> bool {
+    let root: String = path.to_string_lossy().chars().take(3).collect();
+    // SAFETY: a zero-terminated root path.
+    unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide(&root).as_ptr()) == 2 }
+}
+
+/// Whether a volume of the counters is a drive with a letter ("C:"), not a hidden partition.
+pub fn is_volume(name: &str) -> bool {
+    name.len() == 2 && name.ends_with(':')
 }
 
 // ---- registry / misc -------------------------------------------------------
@@ -1490,6 +1545,23 @@ pub fn pick_file(owner: isize, title: &str, folder: &str, filters: &[(&str, &str
     };
     let length = file.iter().position(|c| *c == 0).unwrap_or(0);
     (picked && length > 0).then(|| std::ffi::OsString::from_wide(&file[..length]).into())
+}
+
+/// The folder of the user for pictures, wherever it was moved to.
+pub fn pictures_folder() -> std::path::PathBuf {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Pictures, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    let known = unsafe {
+        SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None).ok().and_then(|path| {
+            let text = path.to_string().ok();
+            CoTaskMemFree(Some(path.as_ptr().cast_const().cast()));
+            text
+        })
+    };
+    match known {
+        Some(path) => path.into(),
+        None => std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Pictures"),
+    }
 }
 
 /// Opens the folder of a file with the file selected.

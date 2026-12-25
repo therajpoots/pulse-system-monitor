@@ -173,6 +173,7 @@ pub(crate) fn outcome_color(outcome: Outcome) -> Color32 {
         Outcome::Stopped => AMBER,
         Outcome::WentIdle => BLUE,
         Outcome::Unseen => MUTED(),
+        Outcome::Ended => TEAL,
     }
 }
 
@@ -463,7 +464,7 @@ fn how_it_works(ui: &mut Ui) {
         (Icon::Clock, "Every run by itself", "Length, average load, peak memory, heat, energy and cost of each job, kept for comparison."),
         (Icon::Doc, "Progress and loss", "Epoch, step, loss and time left, read from the terminal window of the job or from a log file in its folder."),
         (Icon::Bell, "A message when it ends", "As a notification, a sound or on the phone, also when it crashes or hangs."),
-        (Icon::Moon, "The PC stays awake", "Windows does not go to sleep during a GPU job, and can sleep or shut down when all is done."),
+        (Icon::Moon, "The PC stays awake", here!("Windows does not go to sleep during a GPU job, and can sleep or shut down when all is done.")),
     ];
     for (icon, title, text) in points {
         ui.horizontal(|ui| {
@@ -614,9 +615,9 @@ pub fn finish(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         Err(_) => return,
     };
     let TabState { settings: st, actions, .. } = state;
-    ui.label(RichText::new("Keep Windows awake").size(12.0).color(TEXT()));
+    ui.label(RichText::new("Keep the PC awake").size(12.0).color(TEXT()));
     let awake = [
-        ("off", "Never", "Windows sleeps when its own power settings say so"),
+        ("off", "Never", here!("Windows sleeps when its own power settings say so")),
         ("training", "During a GPU job", "No sleep while a GPU job runs; the screen may still turn off"),
         ("always", "Always", "No sleep as long as Pulse runs"),
     ];
@@ -627,24 +628,24 @@ pub fn finish(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let after = if on_mains { sleep_after.0 } else { sleep_after.1 };
     let (text, color) = match (holding.is_empty(), after) {
         (false, _) => (format!("Sleep is held off: {holding}"), NV_GREEN),
-        (true, Some(0)) => ("Windows is set to never sleep by itself.".to_owned(), DIM()),
-        (true, Some(s)) => (format!("Windows sleeps after {} without input.", fmt_duration(s as f64)), DIM()),
-        (true, None) => ("Windows decides when to sleep.".to_owned(), DIM()),
+        (true, Some(0)) => (here!("Windows is set to never sleep by itself.").to_owned(), DIM()),
+        (true, Some(s)) => (crate::words::here(format!("Windows sleeps after {} without input.", fmt_duration(s as f64))), DIM()),
+        (true, None) => (here!("Windows decides when to sleep.").to_owned(), DIM()),
     };
     ui.add(egui::Label::new(RichText::new(text).size(10.5).color(color)).wrap());
     ui.add_space(5.0);
 
     ui.label(RichText::new("When the last GPU job is over").size(12.0).color(TEXT()));
     let sleep = if caps.modern {
-        "Turns the screen off; Windows then goes into its low-power standby by itself. Hibernate is the sure choice on this PC."
+        here!("Turns the screen off; Windows then goes into its low-power standby by itself. Hibernate is the sure choice on this PC.")
     } else {
         "Everything stays in memory and is back in seconds"
     };
     let actions_list = [
         ("none", "Do nothing", ""),
         ("sleep", "Sleep", sleep),
-        ("hibernate", "Hibernate", if caps.hibernate { "Saves everything to the disk and switches off completely" } else { "Hibernation is switched off in Windows (powercfg /hibernate on)" }),
-        ("shutdown", "Shut down", "Closes Windows. A program with unsaved work can still stop it."),
+        ("hibernate", "Hibernate", if caps.hibernate { "Saves everything to the disk and switches off completely" } else { if cfg!(windows) { "Hibernation is switched off in Windows (powercfg /hibernate on)" } else { "This PC cannot hibernate: that needs enough swap" } }),
+        ("shutdown", "Shut down", "A program with unsaved work can still stop it."),
     ];
     let mut off = Vec::new();
     if !caps.sleep {

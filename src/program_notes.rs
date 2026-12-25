@@ -207,6 +207,7 @@ impl Notes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::words::way;
 
     #[test]
     fn notes_tell_processes_apart() {
@@ -216,8 +217,8 @@ mod tests {
         assert_eq!(note("msedge", &format!("{edge}gpu-process --x"), ""), "graphics");
         assert_eq!(note("msedge", &format!("{edge}utility --utility-sub-type=network.mojom.NetworkService"), ""), "network");
         assert_eq!(note("msedge", r#""C:\x\msedge.exe" --no-startup-window"#, ""), "");
-        assert_eq!(note("python", r#"python.exe -u C:\work\unet\train_c0.py --epochs 5"#, r"C:\work"), "train_c0");
-        assert_eq!(note("python", "python.exe", r"C:\work"), "");
+        assert_eq!(note("python", &way(r#"python.exe -u C:\work\unet\train_c0.py --epochs 5"#), &way(r"C:\work")), "train_c0");
+        assert_eq!(note("python", "python.exe", &way(r"C:\work")), "");
         assert_eq!(note("node", r#""C:\Program Files\nodejs\node.exe" C:\work\server.js --port 1"#, ""), "server.js");
         assert_eq!(note("java", r#"java -Xmx4g -jar C:\tools\viewer.jar"#, ""), "viewer.jar");
         assert_eq!(note("cmd", r#"cmd.exe /c "C:\work\run all.bat""#, ""), "run all.bat");

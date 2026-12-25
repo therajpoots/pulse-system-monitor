@@ -1,43 +1,94 @@
+//! Where the readings come from. What speaks to the system itself is there once for Windows and once for
+//! Linux (`linux/`), under the same names.
+
+#[cfg(windows)]
+pub mod bound;
+#[cfg(windows)]
 pub mod cardpower;
-pub mod charge;
+#[cfg(windows)]
 pub mod command;
+#[cfg(windows)]
 pub mod console;
-#[cfg(feature = "samples")]
-pub mod demo;
+#[cfg(windows)]
+pub mod devices;
+#[cfg(windows)]
 pub mod display;
+#[cfg(windows)]
 pub mod dxgi;
+#[cfg(windows)]
 pub mod etw;
+#[cfg(windows)]
 pub mod eventlog;
+#[cfg(windows)]
 pub mod fans;
+#[cfg(windows)]
 pub mod firewall;
+#[cfg(windows)]
 pub mod firmware;
-#[cfg(feature = "samples")]
-pub mod flow_samples;
-#[cfg(feature = "samples")]
-pub mod frame_samples;
+#[cfg(windows)]
+pub mod front;
+#[cfg(windows)]
+pub mod fullscreen;
+#[cfg(windows)]
+pub mod hpbios;
+#[cfg(windows)]
+pub mod http;
+#[cfg(windows)]
+pub mod icmp;
+#[cfg(windows)]
+pub mod junk;
+#[cfg(windows)]
+pub mod keeper;
+#[cfg(windows)]
+pub mod limit;
+#[cfg(windows)]
+pub mod net;
+#[cfg(windows)]
+pub mod osd;
+#[cfg(windows)]
+pub mod pdh;
+#[cfg(windows)]
+pub mod picture;
+#[cfg(windows)]
+pub mod powermode;
+#[cfg(windows)]
+pub mod proc;
+#[cfg(windows)]
+pub mod rawfile;
+#[cfg(windows)]
+pub mod reg;
+#[cfg(windows)]
+pub mod sleep;
+#[cfg(windows)]
+pub mod startup;
+#[cfg(windows)]
+pub mod stream;
+#[cfg(windows)]
+pub mod win;
+
+#[cfg(not(windows))]
+pub mod linux;
+#[cfg(not(windows))]
+pub use linux::{bound, cardpower, command, console, devices, display, dxgi, etw, eventlog, fans, firewall, firmware, front, fullscreen, http, icmp, junk, keeper, limit, net, osd, pdh, picture, powermode, proc, rawfile, sleep, startup, stream, win};
+
+pub mod charge;
 pub mod flows;
 pub mod folder;
-pub mod front;
-pub mod fullscreen;
 pub mod helper;
+pub mod naps;
+pub mod nets;
+pub mod nvml;
+pub mod ping;
+#[cfg(feature = "samples")]
+pub mod demo;
+#[cfg(feature = "samples")]
+pub mod flow_samples;
+#[cfg(all(feature = "samples", windows))]
+pub mod frame_samples;
 #[cfg(feature = "samples")]
 pub mod history_samples;
-pub mod hpbios;
-pub mod http;
-pub mod keeper;
-pub mod limit;
-pub mod nvml;
-pub mod pdh;
-pub mod net;
-pub mod osd;
-pub mod ping;
-pub mod powermode;
-pub mod proc;
-pub mod reg;
 #[cfg(feature = "samples")]
 pub mod sample_laptop;
-pub mod startup;
-pub mod win;
 
 /// Words as they stand in the address of a web search.
 pub fn in_address(words: &str) -> String {

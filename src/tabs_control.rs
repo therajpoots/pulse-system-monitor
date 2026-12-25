@@ -14,12 +14,12 @@ use crate::shell::notice;
 use crate::sources::helper::Job;
 use crate::sources::startup::{self, Place};
 use crate::settings::UserSettings;
-use crate::sources::{display, fans, powermode, win};
+use crate::sources::{display, fans, firewall, powermode, win};
 use crate::table::{numbers, unless_zero, words, Column, Sort, Table, NOTHING};
 use crate::tabs::{self, TabCtx, TabState};
 use crate::theme::*;
 use crate::widgets::*;
-use crate::{appicon, hold, limit_panel, program_notes, tabs_training, zoom};
+use crate::{appicon, hold, limit_panel, off_card, program_notes, tabs_training, zoom};
 
 const BETWEEN: f32 = 10.0;
 /// A profile card with all of its lines, and the least width that shows them without cutting.
@@ -112,6 +112,8 @@ pub struct View {
     used_at: f64,
     /// The profile shown where there is only room for one.
     picked: usize,
+    /// Shutting down by "plan", or after a "job".
+    rest: &'static str,
     seen_at: f64,
 }
 
@@ -125,6 +127,7 @@ impl Default for View {
             uses: Vec::new(),
             used_at: 0.0,
             picked: 0,
+            rest: "plan",
             seen_at: f64::NEG_INFINITY,
         }
     }
@@ -168,9 +171,9 @@ impl View {
     fn switch(&mut self, ctx: &Context, item: &startup::Item, on: bool, runs: bool, now: f64) {
         let name = item.name.as_str();
         let done = match (on, runs) {
-            (true, _) => format!("{name} starts with Windows again."),
-            (false, true) => format!("{name} no longer starts with Windows. It still runs until you close it."),
-            (false, false) => format!("{name} no longer starts with Windows."),
+            (true, _) => crate::words::here(format!("{name} starts with Windows again.")),
+            (false, true) => crate::words::here(format!("{name} no longer starts with Windows. It still runs until you close it.")),
+            (false, false) => crate::words::here(format!("{name} no longer starts with Windows.")),
         };
         let (slot, sort) = (self.slot.clone(), self.sort);
         if item.place.needs_admin() && !cfg_elevated() {
@@ -182,7 +185,7 @@ impl View {
                     }
                 }
             };
-            let what = format!("{name} is set for all users, so Windows asks you first");
+            let what = crate::words::here(format!("{name} is set for all users, so Windows asks you first"));
             self.job.start(ctx, &["startup", item.place.key(), &item.key, if on { "on" } else { "off" }], &what, &done, after);
             return;
         }
@@ -233,18 +236,20 @@ pub fn control_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             limit_panel::overview(ui, cx, state);
         });
         flow.card(|ui| {
-            section(ui, "STARTS WITH WINDOWS", Some(&startup_note(found)));
+            section(ui, STARTS, Some(&startup_note(found)));
             startup_list(ui, cx, &mut view, found);
         });
         flow.card(|ui| {
-            section(ui, "WHEN IT FINISHES", None);
-            tabs_training::finish(ui, cx, state);
-            by_itself(ui, found);
+            section(ui, REST, None);
+            ways(ui, &mut view);
+            rest(ui, cx, state, &view, found);
         });
-        flow.card(|ui| {
-            section(ui, "PROGRAMS WITHOUT INTERNET", None);
-            state.blocker.list(ui, cx.snap.t_unix);
-        });
+        if firewall::AVAILABLE {
+            flow.card(|ui| {
+                section(ui, "PROGRAMS WITHOUT INTERNET", None);
+                state.blocker.list(ui, cx.snap.t_unix);
+            });
+        }
     }
     state.control = view;
     if state.settings != before {
@@ -253,6 +258,8 @@ pub fn control_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
 }
 
 const PROFILES_NOTE: &str = "what was set before comes back afterwards";
+const REST: &str = "SHUT DOWN AND SLEEP";
+const STARTS: &str = if cfg!(windows) { "STARTS WITH WINDOWS" } else { "STARTS WITH THE DESKTOP" };
 
 /// Everything at once, without scrolling the page.
 fn in_view(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, found: Option<&Found>) {
@@ -277,7 +284,7 @@ fn in_view(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, foun
         let (list, others) = below.split_top_bottom_at_fraction(0.55);
         (cut(top, 0.0, BETWEEN), cut(list, 0.0, BETWEEN), others)
     };
-    let (finish_at, internet_at) = others.split_left_right_at_fraction(0.5);
+    let (finish_at, internet_at) = others.split_left_right_at_fraction(if firewall::AVAILABLE { 0.5 } else { 1.0 });
     let (limits_at, startup_at) = if startup_at.width() > 900.0 {
         let (left, right) = startup_at.split_left_right_at_fraction(0.4);
         (cut(left, BETWEEN, 0.0), right)
@@ -287,15 +294,45 @@ fn in_view(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, foun
     };
     panel(ui, profiles_at, "PROFILES", Some(PROFILES_NOTE), |ui| profile_cards(ui, cx, state, view, found, true));
     panel(ui, limits_at, "PROGRAM LIMITS", Some(&limit_panel::note()), |ui| limit_panel::overview(ui, cx, state));
-    panel(ui, startup_at, "STARTS WITH WINDOWS", Some(&startup_note(found)), |ui| startup_list(ui, cx, view, found));
-    panel(ui, cut(finish_at, BETWEEN, 0.0), "WHEN IT FINISHES", None, |ui| {
+    panel(ui, startup_at, STARTS, Some(&startup_note(found)), |ui| startup_list(ui, cx, view, found));
+    panel(ui, cut(finish_at, if firewall::AVAILABLE { BETWEEN } else { 0.0 }, 0.0), REST, None, |ui| {
+        ways(ui, view);
         let height = ui.available_height();
-        zoom::scroll(ui, "when_it_finishes", height, |ui| {
-            tabs_training::finish(ui, cx, state);
-            by_itself(ui, found);
-        });
+        zoom::scroll(ui, ("shut down", view.rest), height, |ui| rest(ui, cx, state, view, found));
     });
-    panel(ui, internet_at, "PROGRAMS WITHOUT INTERNET", None, |ui| state.blocker.list(ui, cx.snap.t_unix));
+    if firewall::AVAILABLE {
+        panel(ui, internet_at, "PROGRAMS WITHOUT INTERNET", None, |ui| state.blocker.list(ui, cx.snap.t_unix));
+    }
+}
+
+/// The two ways to a PC that is off, in the row of the title where there is room for them.
+fn ways(ui: &mut Ui, view: &mut View) {
+    let ways = [
+        ("plan", "By plan", "Shut down, restart or sleep in a while, at a time, or when something is over"),
+        ("job", "After a GPU job", "What happens when the last job of the graphics card is over, and keeping the PC awake until then"),
+    ];
+    if let Some(gap) = title_gap(ui).filter(|gap| gap.width() > 190.0) {
+        let place = UiBuilder::new().id_salt("ways to switch off").max_rect(gap.expand2(vec2(0.0, 4.0)).translate(vec2(0.0, 4.0))).layout(Layout::right_to_left(Align::Center));
+        let mut place = ui.new_child(place);
+        place.spacing_mut().item_spacing.x = 5.0;
+        for (key, name, hint) in ways.iter().rev() {
+            if pill_button(&mut place, None, name, view.rest == *key, accent()).on_hover_text(*hint).clicked() {
+                view.rest = key;
+            }
+        }
+    } else if let Some(way) = choices(ui, view.rest, &ways, &[]) {
+        view.rest = way;
+    }
+    ui.add_space(4.0);
+}
+
+fn rest(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &View, found: Option<&Found>) {
+    if view.rest == "plan" {
+        off_card::content(ui, cx, state);
+    } else {
+        tabs_training::finish(ui, cx, state);
+        by_itself(ui, found);
+    }
 }
 
 // ---- the band at the top --------------------------------------------------------------------
@@ -321,7 +358,8 @@ fn hero(ui: &mut Ui, cx: &TabCtx, state: &TabState, found: Option<&Found>) {
             ui.spacing_mut().item_spacing.y = 6.0;
             const TILE: f32 = 96.0;
             let wide = ui.available_width() > 860.0;
-            let text_w = if wide { ui.available_width() - 4.0 * (TILE + 8.0) - 12.0 } else { ui.available_width() };
+            let tiles = if cfg!(windows) { 4.0 } else { 2.0 };
+            let text_w = if wide { ui.available_width() - tiles * (TILE + 8.0) - 12.0 } else { ui.available_width() };
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(vec2(text_w, 48.0), Layout::top_down(Align::Min), |ui| {
                     ui.set_width(text_w);
@@ -340,15 +378,23 @@ fn hero(ui: &mut Ui, cx: &TabCtx, state: &TabState, found: Option<&Found>) {
                 if wide {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let mode = short_mode(&power.overlay_mode);
-                    let tip = format!("Windows works with \"{}\" now, chosen is \"{}\".", or_unknown(&power.overlay_mode), or_unknown(power.mode_chosen));
+                    let tip = crate::words::here(format!("Windows works with \"{}\" now, chosen is \"{}\".", or_unknown(&power.overlay_mode), or_unknown(power.mode_chosen)));
                     number_tile(ui, TILE, mode, "power mode at work", if held { AMBER } else { GREEN }).on_hover_text(tip);
-                    let tip = "Windows' energy saver. While it is on, Windows holds the processor back, whatever power mode is chosen.";
-                    number_tile(ui, TILE, if power.energy_saver { "on" } else { "off" }, "energy saver", if held { AMBER } else { GREEN }).on_hover_text(tip);
+                    if cfg!(windows) {
+                        let tip = "Windows' energy saver. While it is on, Windows holds the processor back, whatever power mode is chosen.";
+                        number_tile(ui, TILE, if power.energy_saver { "on" } else { "off" }, "energy saver", if held { AMBER } else { GREEN }).on_hover_text(tip);
+                    }
                     let count = starts.map_or("…".to_owned(), |n| n.to_string());
-                    number_tile(ui, TILE, &count, "start with Windows", BLUE).on_hover_text("Programs that Windows starts by itself after you sign in.");
-                    number_tile(ui, TILE, &blocked.to_string(), "without internet", PURPLE).on_hover_text("Programs kept off the internet by a rule of Windows' firewall.");
+                    let words = if cfg!(windows) { "start with Windows" } else { "start by themselves" };
+                    number_tile(ui, TILE, &count, words, BLUE).on_hover_text(here!("Programs that Windows starts by itself after you sign in."));
+                    if firewall::AVAILABLE {
+                        number_tile(ui, TILE, &blocked.to_string(), "without internet", PURPLE).on_hover_text("Programs kept off the internet by a rule of Windows' firewall.");
+                    }
                 }
             });
+            if powermode::SETTINGS_PAGE.is_empty() {
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 let settings = ghost_button(ui, Some(Icon::Bolt), "Windows' power settings", if held { AMBER } else { accent() });
@@ -362,9 +408,10 @@ fn hero(ui: &mut Ui, cx: &TabCtx, state: &TabState, found: Option<&Found>) {
 
 fn sentence(key: &str, by_itself: bool, held: bool) -> (&'static str, Color32) {
     if held {
-        return ("Windows' energy saver is on while the PC is plugged in. It holds the processor back and overrules every power mode, also the one of a profile. Switch it off in Windows' power settings.", AMBER);
+        return (here!("Windows' energy saver is on while the PC is plugged in. It holds the processor back and overrules every power mode, also the one of a profile. Switch it off in Windows' power settings."), AMBER);
     }
     let text = match (key, by_itself) {
+        ("", _) if !cfg!(windows) => "A profile sets the power mode, keeps the PC awake and sets the pace of Pulse with one click.",
         ("", _) => "A profile sets the power mode, the overlay, the display and the pace of Pulse with one click.",
         (GAMING, true) => "A game fills the screen. When it ends, everything goes back to what it was.",
         (_, true) => "The graphics card works on a job. When it ends, everything goes back to what it was.",
@@ -380,10 +427,10 @@ fn or_unknown(mode: &str) -> &str {
 /// The names of Windows, short enough for a tile.
 fn short_mode(mode: &str) -> &'static str {
     match mode {
-        "Best performance" => "Best",
+        "Best performance" | "Performance" => "Best",
         "Better performance" => "Better",
         "Balanced" => "Balanced",
-        "Best power efficiency" => "Saving",
+        "Best power efficiency" | "Power saver" => "Saving",
         "Game mode" => "Game",
         "" => "—",
         _ => "Custom",
@@ -395,6 +442,7 @@ fn short_mode(mode: &str) -> &'static str {
 fn look(key: &str) -> (Icon, Color32, &'static str) {
     match key {
         TRAINING => (Icon::Brain, NV_GREEN, "Full power and no sleep, while Pulse itself steps back."),
+        GAMING if !cfg!(windows) => (Icon::Fps, ORANGE, "Full power, and fresh readings twice a second."),
         GAMING => (Icon::Fps, ORANGE, "Full power, the fastest display and the overlay in the game."),
         QUIET => (Icon::Moon, BLUE, "Cool, silent and long on battery."),
         _ => (Icon::Power, MUTED(), ""),
@@ -415,10 +463,16 @@ fn badge(ui: &Ui, rect: Rect, icon: Icon, color: Color32, alive: bool) {
     icons::draw(painter, Rect::from_center_size(middle, vec2(radius * 0.86, radius * 0.86)), icon, color);
 }
 
-/// What a card has to say, and so its height, depends on whether the fans can be controlled.
+/// What a card has to say, and so its height, depends on what this PC lets programs change.
 fn items(cx: &TabCtx, set: &UserSettings) -> impl Iterator<Item = Item> + Clone {
     let fans = hold::has_fans(set, cx.info);
-    Item::ALL.into_iter().filter(move |item| fans || *item != Item::Fan)
+    let here = move |item: &Item| match item {
+        Item::Fan => fans,
+        // the clock of the processor and the rate of the display are up to root and to the desktop on Linux
+        Item::Overlay | Item::Rate | Item::Speed => cfg!(windows),
+        _ => true,
+    };
+    Item::ALL.into_iter().filter(here)
 }
 
 fn card_height(cx: &TabCtx, state: &TabState) -> f32 {
@@ -432,9 +486,9 @@ fn fans_line(ui: &mut Ui, cx: &TabCtx, set: &UserSettings) {
         ui.set_min_size(size);
         ui.spacing_mut().item_spacing.x = 7.0;
         let job = hold::job();
-        let tip = "The fans listen only to a program with administrator rights, so Windows asks you once after each start of the PC.";
+        let tip = here!("The fans listen only to a program with administrator rights, so Windows asks you once after each start of the PC.");
         if job.running().is_some() {
-            status_pill(ui, "Windows asks you", AMBER, true).on_hover_text(tip);
+            status_pill(ui, here!("Windows asks you"), AMBER, true).on_hover_text(tip);
             return;
         }
         if let Some((false, why)) = job.said() {
@@ -465,9 +519,14 @@ fn profile_cards(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View
     const KEYS: [&str; 3] = [TRAINING, GAMING, QUIET];
     ui.spacing_mut().item_spacing.y = 8.0;
     let set = &mut state.settings;
-    switch_row(ui, &mut set.profile_auto, "Switch by itself", "Gaming while a game fills the screen, Heavy load while the graphics card works on a job, and back when it is over");
+    let when = if cfg!(windows) {
+        "Gaming while a game fills the screen, Heavy load while the graphics card works on a job, and back when it is over"
+    } else {
+        "Heavy load while the graphics card works on a job, and back when it is over"
+    };
+    switch_row(ui, &mut set.profile_auto, "Switch by itself", when);
     if let Some((item, why)) = profiles::refused() {
-        notice(ui, Icon::Warn, AMBER, &format!("Windows did not take the {}: {why}.", name_of(item).to_lowercase()));
+        notice(ui, Icon::Warn, AMBER, &crate::words::here(format!("Windows did not take the {}: {why}.", name_of(item).to_lowercase())));
     }
     if hold::wish(set, cx.info).least > 0 {
         fans_line(ui, cx, set);
@@ -670,7 +729,7 @@ fn by_itself(ui: &mut Ui, found: Option<&Found>) {
     let small = FontId::proportional(10.5);
     let columns = [rect.left(), rect.left() + width * 0.42, rect.left() + width * 0.72];
     let mut y = rect.top() + ROW / 2.0;
-    for (x, words) in columns.into_iter().zip(["Windows by itself", "plugged in", "on battery"]) {
+    for (x, words) in columns.into_iter().zip([here!("Windows by itself"), "plugged in", "on battery"]) {
         painter.text(pos2(x, y), Align2::LEFT_CENTER, words, small.clone(), DIM());
     }
     painter.hline(rect.x_range(), y + ROW / 2.0 + 1.0, stroke(1.0, grid_color()));
@@ -711,20 +770,24 @@ fn startup_list(ui: &mut Ui, cx: &TabCtx, view: &mut View, found: Option<&Found>
         let width = (ui.available_width() - BUTTON).max(120.0);
         ui.allocate_ui_with_layout(vec2(width, 26.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(width);
-            let text = "Switched off, an entry stays in the list and can be switched on again at any time, as in the Task Manager.";
+            let text = if cfg!(windows) {
+                "Switched off, an entry stays in the list and can be switched on again at any time, as in the Task Manager."
+            } else {
+                "Switched off, an entry stays in the list and can be switched on again at any time."
+            };
             ui.add(egui::Label::new(RichText::new(text).size(10.5).color(MUTED())).wrap());
         });
-        if ghost_button(ui, Some(Icon::Refresh), "Read", accent()).on_hover_text("Reads the lists of Windows again").clicked() {
+        if ghost_button(ui, Some(Icon::Refresh), "Read", accent()).on_hover_text(here!("Reads the lists of Windows again")).clicked() {
             read(&view.slot, ui.ctx(), view.sort, false);
         }
     });
     message(ui, view, now);
     let Some(found) = found else {
-        crate::tabs_processes::nothing_to_show(ui, Icon::Windows, "Reading …", "Pulse goes through the lists of Windows.");
+        crate::tabs_processes::nothing_to_show(ui, Icon::Windows, "Reading …", here!("Pulse goes through the lists of Windows."));
         return;
     };
     if found.items.is_empty() {
-        crate::tabs_processes::nothing_to_show(ui, Icon::Check, "Nothing starts by itself", "Windows has no program in its startup lists.");
+        crate::tabs_processes::nothing_to_show(ui, Icon::Check, "Nothing starts by itself", here!("Windows has no program in its startup lists."));
         return;
     }
     const ROW: f32 = 26.0;
@@ -815,7 +878,7 @@ fn tip(item: &startup::Item) -> String {
         lines.push(item.path.clone());
     }
     if item.missing {
-        lines.push("The program does not exist any more, so Windows has nothing to start.".to_owned());
+        lines.push(here!("The program does not exist any more, so Windows has nothing to start.").to_owned());
     }
     lines.join("\n")
 }

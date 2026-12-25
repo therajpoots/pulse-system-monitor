@@ -227,6 +227,7 @@ pub struct NetSample {
     pub name: String,
     pub rx_bps: Option<f64>,
     pub tx_bps: Option<f64>,
+    /// What the link could carry: 0 while it is down, None when it is up and nobody tells its speed.
     pub bandwidth_bps: Option<f64>,
     pub packets_rx_ps: Option<f32>,
     pub packets_tx_ps: Option<f32>,
@@ -552,7 +553,29 @@ pub struct SmbiosInfo {
     pub mem_error_correction: String,
 }
 
+/// What makers leave in fields that nobody has filled in.
+fn is_filler(text: &str) -> bool {
+    const WORDS: [&str; 13] = [
+        "unknown", "none", "not specified", "not available", "not provided", "undefined", "n/a", "<out of spec>", "to be filled by o.e.m.", "default string", "system product name", "system manufacturer",
+        "o.e.m.",
+    ];
+    let text = text.trim().to_ascii_lowercase();
+    WORDS.contains(&text.as_str()) || text.chars().all(|c| matches!(c, '0' | 'x' | '-' | ' '))
+}
+
 impl SmbiosInfo {
+    /// Fields that say nothing become empty.
+    pub fn without_fillers(mut self) -> SmbiosInfo {
+        let of_pc = [&mut self.sys_manufacturer, &mut self.sys_product, &mut self.sys_version, &mut self.board_manufacturer, &mut self.board_product];
+        let of_modules = self.memory.iter_mut().flat_map(|m| [&mut m.bank, &mut m.type_name, &mut m.form_factor, &mut m.manufacturer, &mut m.part_number, &mut m.serial, &mut m.technology]);
+        for text in of_pc.into_iter().chain(of_modules) {
+            if is_filler(text) {
+                text.clear();
+            }
+        }
+        self
+    }
+
     /// Maker and model of the computer. Many makers repeat their name in the model.
     pub fn machine(&self) -> String {
         let (maker, model) = (self.sys_manufacturer.trim(), self.sys_product.trim());

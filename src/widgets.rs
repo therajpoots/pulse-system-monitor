@@ -66,6 +66,15 @@ pub fn fmt_link(bytes_per_s: f64) -> String {
     }
 }
 
+/// "link 866 Mb/s", or only that it is up where the system does not tell the speed (Wi-Fi on Linux).
+pub fn link_words(bandwidth_bps: Option<f64>) -> String {
+    match bandwidth_bps {
+        Some(speed) if speed > 0.0 => format!("link {}", fmt_link(speed)),
+        Some(_) => "link down".to_owned(),
+        None => "link up".to_owned(),
+    }
+}
+
 pub fn fmt_bits_rate(bytes_per_s: f64) -> String {
     let bits = bytes_per_s * 8.0 + 0.0;
     if bits >= 1e9 {
@@ -380,8 +389,17 @@ pub fn stat(ui: &mut Ui, label: &str, value: &str, color: Color32) {
     });
 }
 
+/// The parts that say something, with a dot between them.
+pub fn together<const N: usize>(parts: [String; N]) -> String {
+    parts.into_iter().filter(|part| !part.trim().is_empty()).collect::<Vec<_>>().join("  ·  ")
+}
+
 /// Grid of stats, `columns` wide.
 pub fn stat_grid(ui: &mut Ui, id: &str, columns: usize, items: &[(String, String)]) {
+    // what a dash stands for on Windows comes with the next reading or with more rights; Linux
+    // never tells it
+    let known = |(_, value): &&(String, String)| cfg!(windows) || !value.chars().all(|c| matches!(c, '\u{2014}' | '/' | ' '));
+    let items: Vec<&(String, String)> = items.iter().filter(known).collect();
     if items.is_empty() {
         return;
     }
@@ -651,12 +669,21 @@ pub fn section(ui: &mut Ui, title: &str, right: Option<&str>) {
 
 /// Section title with an explicit icon.
 pub fn section_icon(ui: &mut Ui, icon: crate::icons::Icon, title: &str, right: Option<&str>) {
+    section_with(ui, icon, title, None, right);
+}
+
+/// Section title with a `badge` (words, colour, glow) behind it, for which the note makes room.
+pub fn section_with(ui: &mut Ui, icon: crate::icons::Icon, title: &str, sign: Option<(&str, Color32, f32)>, right: Option<&str>) {
     ui.horizontal(|ui| {
         let (icon_rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
         ui.painter().rect_filled(icon_rect, 5.0, accent().gamma_multiply(0.16));
         crate::icons::draw(ui.painter(), icon_rect.shrink(3.5), icon, accent());
         ui.add_space(2.0);
-        let words = ui.label(RichText::new(title).size(11.0).color(TEXT()).strong()).rect;
+        let mut words = ui.label(RichText::new(title).size(11.0).color(TEXT()).strong()).rect;
+        if let Some((sign, color, glow)) = sign {
+            let (place, _) = ui.allocate_exact_size(badge_size(ui.painter(), sign), Sense::hover());
+            words = badge(ui.painter(), place.left_center(), sign, color, true, glow);
+        }
         let mut free = Rect::from_min_max(pos2(words.right() + 10.0, icon_rect.top()), pos2(ui.max_rect().right(), icon_rect.bottom()));
         if let Some(right) = right {
             if !right.is_empty() {
@@ -672,6 +699,11 @@ pub fn section_icon(ui: &mut Ui, icon: crate::icons::Icon, title: &str, right: O
 }
 
 const TITLE_GAP: &str = "gap in the title row";
+
+/// The free part of the title row of the card that is being drawn.
+pub fn title_gap(ui: &Ui) -> Option<Rect> {
+    ui.data(|d| d.get_temp::<Rect>(egui::Id::new(TITLE_GAP)))
+}
 
 /// A small button in the title row of the card that is being drawn, right behind the title;
 /// to be called first after `section`. Leaves its words out where the row is too full.
@@ -696,6 +728,29 @@ pub fn title_button(ui: &mut Ui, icon: crate::icons::Icon, text: &str, tip: &str
         ui.painter().galley(pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0), galley, TEXT());
     }
     named(response, text).on_hover_text(tip).clicked()
+}
+
+/// Width and height of a `badge` with these words.
+pub fn badge_size(painter: &egui::Painter, words: &str) -> egui::Vec2 {
+    vec2(painter.layout_no_wrap(words.to_owned(), FontId::proportional(8.5), TEXT()).size().x + 9.0, 13.0)
+}
+
+/// A small sign beside something: filled for what is new, only an outline for what is older.
+/// `glow` (0..1) lights up the air around it.
+pub fn badge(painter: &egui::Painter, left_center: egui::Pos2, words: &str, color: Color32, filled: bool, glow: f32) -> Rect {
+    let size = badge_size(painter, words);
+    let rect = Rect::from_min_size(pos2(left_center.x, left_center.y - size.y / 2.0), size);
+    if glow > 0.0 {
+        painter.rect_stroke(rect.expand(1.0 + 3.0 * glow), 9.0, stroke(2.0, color.gamma_multiply(0.45 * (1.0 - glow))), egui::StrokeKind::Outside);
+    }
+    if filled {
+        painter.rect_filled(rect, 6.5, color);
+        painter.text(rect.center(), Align2::CENTER_CENTER, words, FontId::proportional(8.5), Color32::BLACK);
+    } else {
+        painter.rect_stroke(rect, 6.5, stroke(1.0, color.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+        painter.text(rect.center(), Align2::CENTER_CENTER, words, FontId::proportional(8.5), color);
+    }
+    rect
 }
 
 /// Bordered pill with muted text (notes, sources, timestamps). Truncates to the available width.
@@ -956,6 +1011,11 @@ pub fn choices<'a>(ui: &mut Ui, current: &str, items: &[(&'a str, &str, &str)], 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
         for (key, label, hint) in items {
+            // a pill never sticks out at the right: it begins the next row
+            let width = ui.painter().layout_no_wrap((*label).to_owned(), FontId::proportional(11.5), TEXT()).size().x + 20.0;
+            if ui.cursor().left() > ui.max_rect().left() + 1.0 && ui.cursor().left() + width > ui.max_rect().right() {
+                ui.end_row();
+            }
             let enabled = !off.contains(key);
             let response = ui.add_enabled_ui(enabled, |ui| pill_button(ui, None, label, enabled && *key == current, accent())).inner;
             let response = if hint.is_empty() { response } else { response.on_hover_text(*hint).on_disabled_hover_text(*hint) };

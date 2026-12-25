@@ -9,7 +9,7 @@ use crate::shell::notice;
 use crate::tabs::{anim, flow_salted, TabCtx, TabState};
 use crate::theme::*;
 use crate::widgets::*;
-use crate::{tabs_disk, zoom};
+use crate::{autoclean, tabs_disk, zoom};
 
 fn kind_color(kind: Kind) -> Color32 {
     match kind {
@@ -202,7 +202,7 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 s.on.insert(k, k == Kind::Temp);
             }
         }
-        cleaner::start_clean(&hub, ctx.clone());
+        cleaner::start_clean(&hub, ctx.clone(), true);
     }
 
     let shown = space.map(|(free, total)| free as f32 / total.max(1) as f32);
@@ -222,12 +222,12 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let freed = match &last_clean {
         _ if cleaning => fmt_bytes(progress.bytes_found),
         Some(result) => fmt_bytes(result.freed),
-        None => dash(),
+        None => crate::autoclean::past(1).first().map_or_else(dash, |done| fmt_bytes(done.freed)),
     };
     let strip = Band {
         title: "Clean",
         pill,
-        sentence: "Finds what programs leave behind: temporary files, caches of browsers and apps, shader caches, crash dumps, leftovers of updates, the Recycle Bin, old installers and duplicate files. Only what you tick is removed. Caches are deleted for good, programs make them again; installers and duplicates go to the Recycle Bin.".to_owned(),
+        sentence: here!("Finds what programs leave behind: temporary files, caches of browsers and apps, shader caches, crash dumps, leftovers of updates, the Recycle Bin, old installers and duplicate files. Only what you tick is removed. Caches are deleted for good, programs make them again; installers and duplicates go to the Recycle Bin.").to_owned(),
         tiles: vec![
             (fmt_bytes(free), "free", free_color(shown), format!("{} of {} are used", fmt_bytes(total.saturating_sub(free)), fmt_bytes(total))),
             (known(fmt_bytes(room)), "can go", AMBER, "Everything that was found, ticked or not.".to_owned()),
@@ -305,7 +305,7 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                             (picked.len(), picked.iter().map(|e| e.bytes).sum::<u64>())
                         };
                         if n > 0 {
-                            rows.push(format!("{} · {n} files · {} · to the Recycle Bin", kind.label(), fmt_bytes(b)));
+                            rows.push(crate::words::here(format!("{} · {n} files · {} · to the Recycle Bin", kind.label(), fmt_bytes(b))));
                         }
                     }
                     _ => {
@@ -323,7 +323,7 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::new(RichText::new("Clean now").size(11.5).strong().color(Color32::BLACK)).fill(GREEN)).clicked() {
-                    cleaner::start_clean(&hub, ctx.clone());
+                    cleaner::start_clean(&hub, ctx.clone(), true);
                     state.clean_confirm = false;
                 }
                 if ui.button("Cancel").clicked() {
@@ -410,13 +410,13 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                         ui.add(egui::Label::new(RichText::new(kind.describe()).size(10.0).color(DIM())).wrap());
                     }
                     if !c.locked_roots.is_empty() {
-                        ui.label(RichText::new(format!("not readable without administrator rights: {}", c.locked_roots.join(", "))).size(10.0).color(AMBER));
+                        ui.label(RichText::new(crate::words::here(format!("not readable without administrator rights: {}", c.locked_roots.join(", ")))).size(10.0).color(AMBER));
                     }
                     if !c.admin_roots.is_empty() {
-                        ui.label(RichText::new(format!("counted, but removing needs administrator rights: {}", c.admin_roots.join(", "))).size(10.0).color(AMBER));
+                        ui.label(RichText::new(crate::words::here(format!("counted, but removing needs administrator rights: {}", c.admin_roots.join(", ")))).size(10.0).color(AMBER));
                     }
                     if needs_admin {
-                        if !cx.elevated && ui.small_button("Restart as administrator").clicked() {
+                        if !cx.elevated && crate::words::CAN_RAISE && ui.small_button("Restart as administrator").clicked() {
                             crate::tabs::relaunch(ui.ctx(), state, cx.args, crate::tabs::Tab::Clean, &[]);
                         }
                     }
@@ -439,29 +439,17 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             }
         });
     }
-    // ---- Windows' own tools ----
+    flow.card(|ui| by_itself(ui, cx, state));
+    // ---- what the system has of its own ----
     flow.card(|ui| {
-        section(ui, "OPTIMIZE · WINDOWS TOOLS", Some("the system's own cleaners, started from here"));
-        ui.add(egui::Label::new(RichText::new("What Pulse does not touch itself is one click away: the component store (needs DISM), the SSD's TRIM / defragmentation pass, Disk Cleanup with its system categories, and Storage Sense for automatic clean-ups.").size(10.5).color(MUTED())).wrap());
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            if ui.button(RichText::new("Optimize drive (TRIM)").size(11.0)).on_hover_text("defrag C: /O - retrims an SSD, defragments a hard disk; asks for administrator rights").clicked() {
-                cleaner::open_tool("optimize");
-            }
-            if ui.button(RichText::new("Component store cleanup").size(11.0)).on_hover_text("DISM /Online /Cleanup-Image /StartComponentCleanup - superseded Windows components; asks for administrator rights, shows how far it is and closes when done").clicked() {
-                cleaner::open_tool("dism");
-            }
-            if ui.button(RichText::new("Disk Cleanup").size(11.0)).on_hover_text("Windows' cleanmgr with its own categories").clicked() {
-                cleaner::open_tool("cleanmgr");
-            }
-            if ui.button(RichText::new("Storage Sense").size(11.0)).on_hover_text("Settings page for automatic clean-ups").clicked() {
-                cleaner::open_tool("storage-sense");
-            }
-        });
+        #[cfg(windows)]
+        tools(ui);
+        #[cfg(not(windows))]
+        for_root(ui);
         ui.add_space(6.0);
         let bin = match cleaner::recycle_bin_now(ui.ctx()) {
-            Some((bytes, items)) => format!("Recycle Bin right now: {} in {} items", fmt_bytes(bytes), group_thousands(items)),
-            None => "Recycle Bin: counting…".to_owned(),
+            Some((bytes, items)) => crate::words::here(format!("Recycle Bin right now: {} in {} items", fmt_bytes(bytes), group_thousands(items))),
+            None => here!("Recycle Bin: counting…").to_owned(),
         };
         ui.label(RichText::new(bin).size(10.5).color(MUTED()));
         let vols: Vec<String> = cx
@@ -479,6 +467,121 @@ pub fn clean_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ui.label(RichText::new(vols.join(" · ")).size(10.0).color(DIM()));
         }
     });
+}
+
+/// Windows' own tools.
+#[cfg(windows)]
+fn tools(ui: &mut Ui) {
+    section(ui, "OPTIMIZE · WINDOWS TOOLS", Some("the system's own cleaners, started from here"));
+    let text = "What Pulse does not touch itself is one click away: the component store (needs DISM), the SSD's TRIM / defragmentation pass, Disk Cleanup with its system categories, and Storage Sense for automatic clean-ups.";
+    ui.add(egui::Label::new(RichText::new(text).size(10.5).color(MUTED())).wrap());
+    ui.add_space(4.0);
+    let tools = [
+        ("optimize", "Optimize drive (TRIM)", "defrag C: /O - retrims an SSD, defragments a hard disk; asks for administrator rights"),
+        (
+            "dism",
+            "Component store cleanup",
+            "DISM /Online /Cleanup-Image /StartComponentCleanup - superseded Windows components; asks for administrator rights, shows how far it is and closes when done",
+        ),
+        ("cleanmgr", "Disk Cleanup", "Windows' cleanmgr with its own categories"),
+        ("storage-sense", "Storage Sense", "Settings page for automatic clean-ups"),
+    ];
+    ui.horizontal_wrapped(|ui| {
+        for (key, name, tip) in tools {
+            if ui.button(RichText::new(name).size(11.0)).on_hover_text(tip).clicked() {
+                cleaner::open_tool(key);
+            }
+        }
+    });
+}
+
+/// What only root may clean here: the commands for it, to paste them into a terminal.
+#[cfg(not(windows))]
+fn for_root(ui: &mut Ui) {
+    section(ui, "WHAT ONLY ROOT MAY CLEAN", Some("commands for a terminal"));
+    ui.add(egui::Label::new(RichText::new("The system and its packages clean up after themselves with these. A click copies the command.").size(10.5).color(MUTED())).wrap());
+    ui.add_space(4.0);
+    for (command, what) in crate::sources::junk::commands() {
+        ui.horizontal(|ui| {
+            if ghost_button(ui, Some(Icon::Doc), "Copy", accent()).clicked() {
+                ui.ctx().copy_text((*command).to_owned());
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(RichText::new(*command).monospace().size(11.0).color(TEXT()));
+                ui.label(RichText::new(*what).size(10.0).color(DIM()));
+            });
+        });
+    }
+}
+
+/// Cleaning on a schedule, and what the last cleanings have brought.
+fn by_itself(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
+    let now = crate::when::now();
+    let set = &mut state.settings;
+    let before = set.clone();
+    let on = autoclean::days(&set.clean_schedule).is_some();
+    let running = autoclean::running();
+    let note = match (running, on) {
+        (true, _) => "cleaning now",
+        (_, true) => "on",
+        _ => "off",
+    };
+    section_icon(ui, Icon::Clock, "CLEAN BY ITSELF", Some(note));
+    let often = [("off", "Off", ""), ("daily", "Every day", ""), ("weekly", "Every week", ""), ("monthly", "Every month", "Every 30 days")];
+    if let Some(key) = choice_field(ui, "How often", "", &set.clean_schedule, &often) {
+        set.clean_schedule = key.to_owned();
+    }
+    if on {
+        let mut hour = set.clean_hour as f32;
+        let text = "When the PC is off at that hour, it happens some minutes after Pulse starts again. Pulse has to run for it, with or without a window.";
+        if slider_row(ui, "At", text, &mut hour, 0.0..=23.0, 1.0, ":00") {
+            set.clean_hour = hour.round() as u32;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for kind in Kind::ALL.into_iter().filter(|kind| kind.may_go_by_itself()) {
+                let chosen = set.clean_kinds.iter().any(|key| key == kind.key());
+                if pill_button(ui, chosen.then_some(Icon::Check), kind.label(), chosen, kind_color(kind)).on_hover_text(kind.describe()).clicked() {
+                    crate::settings::toggle(&mut set.clean_kinds, kind.key(), !chosen);
+                }
+            }
+        });
+        switch_row(ui, &mut set.clean_in_training, "Also during a GPU job", "Otherwise it waits until the job is over");
+        let next = match autoclean::next(set, cx.utc_offset) {
+            _ if running => "Cleaning now.".to_owned(),
+            _ if autoclean::kinds(set).is_empty() => "Nothing is chosen, so nothing goes.".to_owned(),
+            Some(due) if due <= now => "Due now: it starts as soon as Pulse has run for some minutes and nothing fills the screen.".to_owned(),
+            Some(due) => format!("Next: {}.", crate::when::friendly(due, now, cx.utc_offset)),
+            None => String::new(),
+        };
+        ui.label(RichText::new(next).size(11.0).color(if running { GREEN } else { MUTED() }));
+    } else {
+        small(ui, "The caches you choose go at a fixed hour, without a question. Nothing that needs a look, like duplicates and installers, ever goes by itself.");
+    }
+    if (&set.clean_schedule, set.clean_hour) != (&before.clean_schedule, before.clean_hour) {
+        set.clean_since = now;
+    }
+    if *set != before {
+        state.actions.settings_changed = true;
+    }
+
+    let past = autoclean::past(if zoom::in_sheet() { 40 } else { 4 });
+    if past.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.label(RichText::new("LAST TIMES").size(9.5).color(accent()));
+    for done in &past {
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 17.0), Sense::hover());
+        let (painter, y) = (ui.painter(), rect.center().y);
+        let small = FontId::proportional(10.5);
+        painter.text(pos2(rect.left(), y), Align2::LEFT_CENTER, crate::when::friendly(done.t, now, cx.utc_offset), small.clone(), MUTED());
+        painter.text(pos2(rect.left() + rect.width() * 0.42, y), Align2::LEFT_CENTER, fmt_bytes(done.freed), FontId::monospace(10.5), TEXT());
+        painter.text(pos2(rect.left() + rect.width() * 0.64, y), Align2::LEFT_CENTER, format!("{} files", group_thousands(done.files as u64)), small.clone(), DIM());
+        painter.text(pos2(rect.right(), y), Align2::RIGHT_CENTER, if done.by_itself { "by itself" } else { "by hand" }, small, DIM());
+        response.on_hover_text(done.in_words());
+    }
 }
 
 /// One folder of a category: its way, a bar against the largest one, its size and its files, in

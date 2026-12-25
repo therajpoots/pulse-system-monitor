@@ -1,7 +1,8 @@
 //! A small second run of the program file. It holds what only an administrator may hold: the charge
 //! limit of the battery and the speed of the fans. Windows asks the user when it starts. It outlives
-//! Pulse, so that the limit goes on while Pulse is closed; then it has an icon of its own next to the
-//! clock. It ends as soon as nothing is left to hold.
+//! Pulse, so that the limit goes on while Pulse is closed; then the small battery next to the clock is
+//! its icon, and the keys of the limit are heard here. It ends when Pulse is closed and nothing is left
+//! to hold; until then it waits, so that switching the limit on again needs no second question.
 //!
 //! Its window is never shown. The title says how things stand, for every program to read; orders come
 //! as one registered message. No order can do harm, whoever sends it: levels are fitted to the laptop,
@@ -21,6 +22,7 @@ use super::charge::{self, Plan};
 use super::fans;
 use super::firmware::{ACCESS_DENIED, NOT_SUPPORTED};
 use super::win::wide;
+use crate::charge_sign::Sign;
 use crate::tray;
 
 const CLASS: &str = "PulseKeeper";
@@ -82,8 +84,8 @@ pub enum Order {
     Full(bool),
     /// The least speed in percent; 0 = left to the firmware.
     Fans(u8),
-    /// Pulse is there, or about to go.
-    Pulse(bool),
+    /// Pulse is there, or about to go; then the keeper hears the keys of the limit, if they are wanted.
+    Pulse { there: bool, keys: bool },
     /// Read how fast the laptop's own fans turn.
     Turns,
 }
@@ -96,7 +98,7 @@ impl Order {
             Order::NoLimit => (3, 0, 0),
             Order::Full(on) => (4, on as u8, 0),
             Order::Fans(least) => (5, least, 0),
-            Order::Pulse(there) => (6, there as u8, 0),
+            Order::Pulse { there, keys } => (6, there as u8, !keys as u8),
             Order::Turns => (7, 0, 0),
         };
         kind | (first as usize) << 8 | (second as usize) << 16
@@ -110,7 +112,7 @@ impl Order {
             3 => Some(Order::NoLimit),
             4 => Some(Order::Full(byte(1) != 0)),
             5 => Some(Order::Fans(byte(1))),
-            6 => Some(Order::Pulse(byte(1) != 0)),
+            6 => Some(Order::Pulse { there: byte(1) != 0, keys: byte(2) == 0 }),
             7 => Some(Order::Turns),
             _ => None,
         }
@@ -233,6 +235,10 @@ struct Keeper {
     pulse: bool,
     alone_since: Option<Instant>,
     turns: Option<[u16; 2]>,
+    /// Told to end.
+    over: bool,
+    /// The user does not want the keys.
+    no_keys: bool,
 }
 
 impl Keeper {
@@ -240,7 +246,7 @@ impl Keeper {
     const ALONE: Duration = Duration::from_secs(30);
 
     fn idle(&self) -> bool {
-        self.charge.is_none() && self.fans.is_none()
+        self.over || (self.charge.is_none() && self.fans.is_none() && !self.pulse)
     }
 
     /// The code of what does not work. The limit is worth keeping without the fans.
@@ -281,6 +287,13 @@ impl Keeper {
     fn leave(&mut self) {
         self.no_fans();
         self.no_limit();
+        self.over = true;
+    }
+
+    /// A click on the icon or the keys: the limit, or 100 % this once.
+    fn turn(&mut self) {
+        let full = self.charge.as_ref().is_some_and(|charge| charge.state().full);
+        self.obey(Order::Full(!full));
     }
 
     fn pulse_is(&mut self, there: bool) {
@@ -308,7 +321,10 @@ impl Keeper {
                 self.fans.get_or_insert_with(|| fans::Watch::new(least)).set(least);
                 self.look_at_fans();
             }
-            Order::Pulse(there) => self.pulse_is(there),
+            Order::Pulse { there, keys } => {
+                self.no_keys = !keys;
+                self.pulse_is(there);
+            }
             Order::Turns => self.turns = fans::Own::open().and_then(|mut own| own.speeds()).ok(),
         }
     }
@@ -322,11 +338,15 @@ thread_local! {
     static KEEPER: RefCell<Keeper> = RefCell::default();
     /// What the timers are set to, in milliseconds.
     static RHYTHM: Cell<[u32; 2]> = const { Cell::new([0; 2]) };
-    static ICON: Cell<isize> = const { Cell::new(0) };
+    /// The icon and what it was drawn from.
+    static ICON: Cell<(isize, Option<Sign>)> = const { Cell::new((0, None)) };
+    static KEYS: Cell<bool> = const { Cell::new(false) };
+    static KEY_TRIES: Cell<u32> = const { Cell::new(0) };
 }
 
 const CHARGE_TIMER: usize = 1;
 const FANS_TIMER: usize = 2;
+const KEYS_TIMER: usize = 3;
 const FANS_RHYTHM: u32 = 4_000;
 const CALLBACK: u32 = WM_APP + 1;
 
@@ -379,13 +399,13 @@ unsafe fn act(hwnd: HWND, what: impl FnOnce(&mut Keeper)) {
 }
 
 unsafe fn settle(hwnd: HWND) {
-    let (state, idle, alone, charge_rhythm) = KEEPER.with(|keeper| {
+    let (state, idle, alone, keys, charge_rhythm) = KEEPER.with(|keeper| {
         let mut keeper = keeper.borrow_mut();
         // it may have ended without a word
         if keeper.pulse && FindWindowW(wide(tray::CLASS).as_ptr(), null()) == 0 {
             keeper.pulse_is(false);
         }
-        (keeper.state(), keeper.idle(), !keeper.pulse, keeper.charge.as_ref().and_then(|charge| charge.rhythm()))
+        (keeper.state(), keeper.idle(), !keeper.pulse, !keeper.no_keys, keeper.charge.as_ref().and_then(|charge| charge.rhythm()))
     });
     SetWindowTextW(hwnd, wide(&state.title()).as_ptr());
     if idle {
@@ -393,7 +413,9 @@ unsafe fn settle(hwnd: HWND) {
         DestroyWindow(hwnd);
         return;
     }
-    let wanted = [charge_rhythm.unwrap_or(0), if state.fans.is_some_and(|fans| fans.error != NOT_SUPPORTED) { FANS_RHYTHM } else { 0 }];
+    // with nothing to hold it looks now and then whether Pulse is still there
+    let waits = state.charge.is_none() && state.fans.is_none();
+    let wanted = [if waits { 60_000 } else { charge_rhythm.unwrap_or(0) }, if state.fans.is_some_and(|fans| fans.error != NOT_SUPPORTED) { FANS_RHYTHM } else { 0 }];
     let old = RHYTHM.replace(wanted);
     for (timer, (new, old)) in [CHARGE_TIMER, FANS_TIMER].into_iter().zip(wanted.into_iter().zip(old)) {
         match new {
@@ -406,38 +428,81 @@ unsafe fn settle(hwnd: HWND) {
             }
         }
     }
-    show_icon(hwnd, state.charge.filter(|_| alone).map(|charge| format!("Pulse: {}", charge::sentence(&charge))));
+    let charge = state.charge.filter(|_| alone);
+    take_keys(hwnd, keys && charge.is_some());
+    show_icon(hwnd, charge.as_ref());
 }
 
-/// The icon next to the clock while Pulse is closed; None takes it away.
-unsafe fn show_icon(hwnd: HWND, tip: Option<String>) {
+/// What the charging does, as the small battery shows it.
+fn sign(charge: &charge::State) -> Sign {
+    use charge::Doing;
+    match charge.doing {
+        Doing::Charging => Sign::UpToLimit,
+        Doing::Resting => Sign::Resting,
+        Doing::OnBattery => Sign::Unplugged { limited: !charge.full, percent: charge.percent },
+        Doing::Full => Sign::ToFull,
+        Doing::Trouble => Sign::Asks,
+    }
+}
+
+/// Ctrl+Win+B, while Pulse is not there to hear it.
+unsafe fn take_keys(hwnd: HWND, wanted: bool) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_WIN};
+    if !wanted {
+        KEY_TRIES.set(0);
+        if KEYS.replace(false) {
+            UnregisterHotKey(hwnd, tray::BATTERY_KEYS);
+        }
+    } else if !KEYS.get() {
+        let ours = RegisterHotKey(hwnd, tray::BATTERY_KEYS, MOD_CONTROL | MOD_WIN | MOD_NOREPEAT, b'B' as u32) != 0;
+        KEYS.set(ours);
+        // a Pulse on its way out has them for a moment longer
+        if !ours && KEY_TRIES.replace(KEY_TRIES.get() + 1) < 8 {
+            SetTimer(hwnd, KEYS_TIMER, 1000, None);
+        }
+    }
+}
+
+/// The small battery next to the clock while Pulse is closed; None takes it away.
+unsafe fn show_icon(hwnd: HWND, charge: Option<&charge::State>) {
     use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4};
-    let mut data = tray::blank(hwnd);
-    let there = ICON.get() != 0;
-    let Some(tip) = tip else {
+    let mut data = tray::blank(hwnd, tray::BATTERY_ID);
+    let (old, drawn) = ICON.get();
+    let there = old != 0;
+    let Some(charge) = charge else {
         if there {
             Shell_NotifyIconW(NIM_DELETE, &data);
-            DestroyIcon(ICON.replace(0));
+            DestroyIcon(ICON.replace((0, None)).0);
         }
         return;
     };
-    if !there {
-        ICON.set(tray::battery_icon(GetSystemMetrics(SM_CXSMICON).max(16)));
+    let sign = sign(charge);
+    if drawn != Some(sign) {
+        ICON.set((tray::sign_icon(GetSystemMetrics(SM_CXSMICON).max(16), sign), Some(sign)));
     }
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = CALLBACK;
-    data.hIcon = ICON.get();
-    tray::put(&mut data.szTip, &tip);
+    data.hIcon = ICON.get().0;
+    let click = if charge.full { format!("stop at {} %", charge.plan.limit) } else { "charge to 100 % once".to_owned() };
+    let way = if KEYS.get() { "Click or Ctrl+Win+B" } else { "Click" };
+    tray::put(&mut data.szTip, &format!("Pulse: {}\n{way}: {click}", charge::sentence(charge)));
     if !there || Shell_NotifyIconW(NIM_MODIFY, &data) == 0 {
         Shell_NotifyIconW(NIM_ADD, &data);
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         Shell_NotifyIconW(NIM_SETVERSION, &data);
+    }
+    if there && drawn != Some(sign) {
+        DestroyIcon(old);
     }
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_TIMER if wparam == FANS_TIMER => act(hwnd, Keeper::look_at_fans),
+        WM_TIMER if wparam == KEYS_TIMER => {
+            KillTimer(hwnd, KEYS_TIMER);
+            act(hwnd, |_| {});
+        }
         WM_TIMER => act(hwnd, |keeper| keeper.look(false)),
         WM_POWERBROADCAST => {
             match wparam as u32 {
@@ -464,17 +529,20 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_CLOSE => act(hwnd, Keeper::leave),
         WM_DESTROY => PostQuitMessage(0),
         CALLBACK => {
-            if matches!(lparam as u32 & 0xffff, tray::NIN_SELECT | tray::NIN_KEYSELECT | WM_CONTEXTMENU) {
-                open_menu(hwnd, wparam as u16 as i16 as i32, (wparam >> 16) as u16 as i16 as i32);
+            match lparam as u32 & 0xffff {
+                tray::NIN_SELECT | tray::NIN_KEYSELECT if tray::first_click() => act(hwnd, Keeper::turn),
+                WM_CONTEXTMENU => open_menu(hwnd, wparam as u16 as i16 as i32, (wparam >> 16) as u16 as i16 as i32),
+                _ => {}
             }
         }
+        WM_HOTKEY => act(hwnd, Keeper::turn),
         m if m != 0 && m == order_message() => {
             if let Some(order) = Order::read(wparam) {
                 act(hwnd, |keeper| keeper.obey(order));
             }
         }
         m if m != 0 && m == tray::taskbar_created() => {
-            DestroyIcon(ICON.replace(0));
+            DestroyIcon(ICON.replace((0, None)).0);
             act(hwnd, |_| {});
         }
         _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -516,7 +584,8 @@ mod tests {
             Order::Full(false),
             Order::Fans(100),
             Order::Fans(0),
-            Order::Pulse(true),
+            Order::Pulse { there: true, keys: true },
+            Order::Pulse { there: false, keys: false },
             Order::Turns,
         ];
         for order in orders {

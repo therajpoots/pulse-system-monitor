@@ -297,7 +297,7 @@ impl Stage {
     }
 }
 
-fn capital(words: &str) -> String {
+pub(crate) fn capital(words: &str) -> String {
     match words.chars().next() {
         Some(first) if first.is_ascii() => first.to_ascii_uppercase().to_string() + &words[1..],
         // the small pi stays small

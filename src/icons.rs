@@ -59,7 +59,9 @@ pub enum Icon {
 pub fn for_title(title: &str) -> Icon {
     let t = title.to_ascii_uppercase();
     let has = |k: &str| t.contains(k);
-    if has("HEAVY") {
+    if has("SHUT DOWN") {
+        Icon::Power
+    } else if has("HEAVY") {
         Icon::Gauge
     } else if has("LIMITS") {
         Icon::Sliders
@@ -334,6 +336,12 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 pos2(c.x + s * 0.34 * a.cos(), c.y + s * 0.42 + s * 0.3 * a.sin())
             }).collect();
             poly(pts, st);
+        }
+        // a window with a prompt: Linux has no sign that everybody may use
+        Icon::Windows if !cfg!(windows) => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.42, -0.36), p(0.42, 0.36)), 2.0, st, egui::StrokeKind::Inside);
+            poly(vec![p(-0.24, -0.14), p(-0.06, 0.02), p(-0.24, 0.18)], st);
+            line(p(0.04, 0.18), p(0.24, 0.18), st);
         }
         Icon::Windows => {
             for (x, y) in [(-0.4, -0.4), (0.04, -0.4), (-0.4, 0.04), (0.04, 0.04)] {

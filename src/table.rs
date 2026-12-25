@@ -517,7 +517,7 @@ impl Table<'_> {
                 response = named(response, column.title).on_hover_cursor(CursorIcon::PointingHand);
             }
             if !column.tip.is_empty() {
-                response = response.on_hover_text(column.tip);
+                response = response.on_hover_text(crate::words::shown(column.tip));
             }
             if response.clicked() {
                 clicked = Some(i);

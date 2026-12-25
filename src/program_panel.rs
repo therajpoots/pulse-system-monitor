@@ -299,7 +299,7 @@ impl Panel {
             Act::LookUp => {
                 let path = self.path();
                 let file = if path.is_empty() { name } else { firewall::file_name(&path) };
-                win::search_web(&format!("what is {file} in Windows"));
+                win::search_web(&crate::words::here(format!("what is {file} in Windows")));
             }
             Act::Follow => {
                 if let Some(services) = engine::get() {
@@ -376,7 +376,7 @@ impl Panel {
             Send::CommandLine => {
                 let lines: Vec<String> = subject.members.iter().filter_map(|m| proc::command_line(m.pid)).filter(|line| !line.trim().is_empty()).collect();
                 match lines.len() {
-                    0 => self.say(false, "Windows does not tell how it was started.", now),
+                    0 => self.say(false, here!("Windows does not tell how it was started."), now),
                     n => {
                         ctx.copy_text(lines.join("\r\n"));
                         self.say(true, if n == 1 { "Copied. You can paste it anywhere.".to_owned() } else { format!("Copied {n} command lines, one below the other.") }, now);
@@ -389,6 +389,7 @@ impl Panel {
             Send::Memory(level) => {
                 self.each(&subject.members, now, commands::done(what, &name), |m| command::set_memory_priority(m.pid, level));
             }
+            #[cfg(windows)]
             Send::GiveBack => self.work.run(ctx, "Taking unused memory out of the RAM", move || {
                 let given: Vec<Result<u64, String>> = pids.iter().map(|pid| command::give_back(*pid)).collect();
                 let sum: u64 = given.iter().flatten().sum();
@@ -398,6 +399,20 @@ impl Panel {
                 }
             }),
             Send::Answer => self.work.run(ctx, "Asking its window", move || command::answers(&pids)),
+            #[cfg(not(windows))]
+            Send::Signal(number) => {
+                let members: Vec<(u32, f64, String)> = subject.members.iter().map(|m| (m.pid, m.started, m.name.clone())).collect();
+                self.work.run(ctx, "Sending it", move || {
+                    for (pid, _, name) in members.iter().filter(|(pid, started, _)| proc::still_runs(*pid, *started)) {
+                        command::signal(*pid, name, number)?;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    let left = members.iter().filter(|(pid, started, _)| proc::still_runs(*pid, *started)).count();
+                    let words = commands::done(what, &name);
+                    Ok(if left == 0 { format!("{words} It has ended.") } else { format!("{words} It goes on running.") })
+                });
+            }
+            #[cfg(windows)]
             Send::Terminal(signal) => {
                 // one of each terminal is enough: all programs in it hear the same
                 let first: Vec<(u32, f64)> = subject.members.iter().map(|m| (m.pid, m.started)).collect();
@@ -413,8 +428,8 @@ impl Panel {
                     })
                 });
             }
-            Send::Restart | Send::RestartAsAdministrator => {
-                let owner = (what == Send::RestartAsAdministrator).then(win::active_window);
+            _ if commands::starts_again(what) => {
+                let owner = (what != Send::Restart).then(win::active_window);
                 let members: Vec<(u32, f64, String)> = subject.members.iter().map(|m| (m.pid, m.started, m.name.clone())).collect();
                 // the ones that were not started by another one of the same name
                 let parent = |pid: u32| cx.snap.processes.iter().find(|p| p.pid == pid).and_then(|p| p.parent_pid);
@@ -424,6 +439,7 @@ impl Panel {
                 });
             }
             Send::Mute(on) => self.work.run(ctx, "Changing its sound", move || command::mute(&pids, on).map(|()| commands::done(what, &name))),
+            #[cfg(windows)]
             Send::Window(on) => self.work.run(ctx, "Moving its window", move || command::window(&pids, on).map(|_| commands::done(what, &name))),
             _ => {}
         }
@@ -511,7 +527,7 @@ impl Panel {
             }
             graphs(ui, cx, subject);
             if let Some(what) = self.job.running() {
-                notice(ui, Icon::Shield, accent(), &format!("Waiting for Windows: {what}."));
+                notice(ui, Icon::Shield, accent(), &crate::words::here(format!("Waiting for Windows: {what}.")));
             } else if let Some(what) = self.work.running() {
                 notice(ui, Icon::Refresh, accent(), &format!("{what}."));
             } else if let Some((worked, words, _)) = self.said.as_ref().filter(|(_, _, since)| now - since < SAID_S) {
@@ -524,14 +540,14 @@ impl Panel {
                     notice(ui, Icon::Shield, accent(), why);
                 } else if d.locked {
                     let why = if cx.elevated {
-                        "Windows protects this process: nobody may change it."
+                        here!("Windows protects this process: nobody may change it.")
                     } else if state.relaunch_failed {
-                        "Pulse was not started again, because Windows' question was answered with no."
+                        here!("Pulse was not started again, because Windows' question was answered with no.")
                     } else {
-                        "It belongs to Windows or runs as administrator, so Pulse may only look at it."
+                        here!("It belongs to Windows or runs as administrator, so Pulse may only look at it.")
                     };
                     notice(ui, Icon::Shield, AMBER, why);
-                    if !cx.elevated && action_button(ui, Some(Icon::Shield), "Restart Pulse as administrator", accent(), true).clicked() {
+                    if !cx.elevated && crate::words::CAN_RAISE && action_button(ui, Some(Icon::Shield), here!("Restart Pulse as administrator"), accent(), true).clicked() {
                         act = Some(Act::Elevate);
                     }
                 } else {
@@ -579,7 +595,9 @@ impl Panel {
             row(ui, Icon::Moon, accent(), change && d.efficiency.is_some(), if eco { "Full speed" } else { "Efficiency mode" }, Act::Efficiency(!eco));
             row(ui, Icon::Sliders, accent(), change, "Limits…", Act::Limit);
             row(ui, Icon::Bolt, accent(), true, "Send a command…", Act::Commands);
-            if free == 0 && rules.of(&d.path).is_some() {
+            if !firewall::AVAILABLE {
+                // blocking a program is up to root here
+            } else if free == 0 && rules.of(&d.path).is_some() {
                 row(ui, Icon::Globe, accent(), blocked > 0, "Allow internet", Act::Allow);
             } else {
                 row(ui, Icon::Block, accent(), known && free > 0, "Block internet", Act::Block);
@@ -631,8 +649,8 @@ impl Panel {
                 return;
             }
             if d.locked && !cx.elevated {
-                notice(ui, Icon::Shield, AMBER, "It belongs to Windows or runs as administrator, so only an administrator can end it.");
-                if choice_row(ui, Icon::Shield, "Restart Pulse as administrator", "Windows asks you first. Then try again.", AMBER).clicked() {
+                notice(ui, Icon::Shield, AMBER, here!("It belongs to Windows or runs as administrator, so only an administrator can end it."));
+                if crate::words::CAN_RAISE && choice_row(ui, Icon::Shield, here!("Restart Pulse as administrator"), here!("Windows asks you first. Then try again."), AMBER).clicked() {
                     act = Some(Act::Elevate);
                 }
                 close = choice_row(ui, Icon::Check, "Leave it running", "Nothing changes.", accent()).clicked();
@@ -640,6 +658,12 @@ impl Panel {
             }
             if let Some(title) = &run {
                 notice(ui, Icon::Brain, AMBER, &format!("The GPU job \"{title}\" is part of it and stops too. What it did since its last checkpoint is lost."));
+            }
+            if cfg!(not(windows)) && known {
+                let text = "Sends it SIGTERM, the usual way: it can save first and end in peace.";
+                if choice_row(ui, Icon::Check, "Ask it to end", text, GREEN).clicked() {
+                    act = Some(Act::CloseWindows);
+                }
             }
             if subject.windows > 0 && subject.entry.condition != Condition::Stuck {
                 let text = "Like the X of its window: it can save first and may ask you.";
@@ -754,9 +778,9 @@ fn tags(ui: &mut Ui, subject: &Subject, d: &Details, files: &[String], rules: &R
     let growth = format!("Its memory grew by {} in {}.", fmt_bytes(e.growth.unsigned_abs()), fmt_duration(e.growth_s as f64));
     let mut tags: Vec<(&str, Color32, &str)> = vec![match e.condition {
         Condition::Runs => ("running", GREEN, "It works, or waits for something to do."),
-        Condition::Asleep => ("asleep", MUTED(), "Windows put this app to sleep while nobody sees it. It takes no processor time."),
+        Condition::Asleep => ("asleep", MUTED(), here!("Windows put this app to sleep while nobody sees it. It takes no processor time.")),
         Condition::Paused => ("paused", AMBER, "It does nothing until it is resumed, and keeps its memory."),
-        Condition::Stuck => ("not responding", RED, "Its window has not answered Windows for more than five seconds. It may come back by itself."),
+        Condition::Stuck => ("not responding", RED, here!("Its window has not answered Windows for more than five seconds. It may come back by itself.")),
     }];
     if e.count > 1 {
         tags.push((&count, accent(), "All processes of this program together. The arrow in the list shows them one by one."));
@@ -765,14 +789,14 @@ fn tags(ui: &mut Ui, subject: &Subject, d: &Details, files: &[String], rules: &R
         tags.push(("GPU job", NV_GREEN, title));
     }
     if d.refused.is_some() {
-        tags.push(("part of Windows", BLUE, "Pulse does not end or pause it."));
+        tags.push((here!("part of Windows"), BLUE, "Pulse does not end or pause it."));
     } else if d.locked {
-        tags.push(("needs administrator", AMBER, "Windows only lets an administrator change it."));
+        tags.push((here!("needs administrator"), AMBER, here!("Windows only lets an administrator change it.")));
     }
     let cut: Vec<_> = files.iter().filter_map(|file| rules.of(file)).collect();
     let words = if cut.len() == files.len() { "no internet".to_owned() } else { format!("no internet for {} of {} files", cut.len(), files.len()) };
     if let Some(rule) = cut.first() {
-        let tip = if rule.by_pulse { "Blocked here. The rule stands in Windows' firewall." } else { "A rule in Windows' firewall blocks it. It was not made by Pulse." };
+        let tip = if rule.by_pulse { here!("Blocked here. The rule stands in Windows' firewall.") } else { here!("A rule in Windows' firewall blocks it. It was not made by Pulse.") };
         tags.push((&words, RED, tip));
     }
     if d.efficiency == Some(true) {
@@ -823,7 +847,7 @@ fn graphs(ui: &mut Ui, cx: &TabCtx, subject: &Subject) {
     let network_tip = if measured {
         "Download and upload together."
     } else {
-        "Its open connections. How much it sends and receives is known when Pulse runs as administrator."
+        here!("Its open connections. How much it sends and receives is known when Pulse runs as administrator.")
     };
     // name, value, colour, full height at least, explanation
     let cells: [(&str, String, Color32, f32, &str); 6] = [
@@ -831,7 +855,7 @@ fn graphs(ui: &mut Ui, cx: &TabCtx, subject: &Subject) {
         ("Graphics", gpu, NV_GREEN, 95.0, "Load of the busiest engine it uses."),
         ("Memory", fmt_bytes(e.memory), PURPLE, (64u64 << 20) as f32, "Memory that only this program uses."),
         ("Graphics memory", fmt_bytes(e.vram), TEAL, (64u64 << 20) as f32, "Memory of the graphics card, and normal memory the card uses."),
-        ("Drive", fmt_rate(e.disk), AMBER, 1e6, "Reading and writing together. Files Windows still holds in memory count too."),
+        ("Drive", fmt_rate(e.disk), AMBER, 1e6, here!("Reading and writing together. Files Windows still holds in memory count too.")),
         ("Network", network, CYAN, 100e3, network_tip),
     ];
     let width = ui.available_width();
@@ -882,7 +906,7 @@ fn buttons(ui: &mut Ui, subject: &Subject, d: &Details, files: &[String], rules:
         offer(ghost_button(ui, Some(Icon::Bolt), "Send a command…", accent()), &tip, Act::Commands);
         let (blocked, free) = online(files, rules);
         if blocked > 0 {
-            offer(ghost_button(ui, Some(Icon::Globe), "Allow internet", GREEN), "Takes the block out of Windows' firewall. Windows asks you first.", Act::Allow);
+            offer(ghost_button(ui, Some(Icon::Globe), "Allow internet", GREEN), here!("Takes the block out of Windows' firewall. Windows asks you first."), Act::Allow);
         }
         if free > 0 {
             let mut tip = blocklist::block_tip(&d.path, rules);
@@ -908,7 +932,7 @@ fn speed(ui: &mut Ui, cx: &TabCtx, subject: &Subject, d: &Details, act: &mut Opt
     let hint = |p: Priority| match p {
         Priority::Idle => "Works only when nothing else wants the processor.",
         Priority::Below => "Steps back behind normal programs. Good for long jobs while you work.",
-        Priority::Normal => "What Windows gives every program.",
+        Priority::Normal => here!("What Windows gives every program."),
         Priority::Above => "Goes before normal programs.",
         Priority::High | Priority::Realtime => "Goes before nearly everything. The PC can feel slow while it is busy.",
     };

@@ -38,7 +38,11 @@ enum What {
 }
 
 impl What {
+    #[cfg(windows)]
     const ALL: [What; 5] = [What::Processor, What::Memory, What::Download, What::Upload, What::Graphics];
+    /// The speed on the internet and the graphics card belong to root on Linux.
+    #[cfg(not(windows))]
+    const ALL: [What; 2] = [What::Processor, What::Memory];
 
     fn name(self) -> &'static str {
         match self {
@@ -632,7 +636,7 @@ impl Panel {
             let words = if !running {
                 "It is not running now. The limits wait for it."
             } else {
-                "Limits work as long as Pulse runs, also while it is hidden next to the clock."
+                here!("Limits work as long as Pulse runs, also while it is hidden next to the clock.")
             };
             ui.add(egui::Label::new(RichText::new(words).size(10.5).color(DIM())).wrap());
         }
@@ -682,13 +686,17 @@ impl Panel {
                     below(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                            let soft = pill_button(ui, None, "The rest goes to the page file", !rule.strict, PURPLE);
+                            let soft = pill_button(ui, None, here!("The rest goes to the page file"), !rule.strict, PURPLE);
                             if soft.on_hover_text("The program goes on with everything it has, but gets slower.").clicked() && rule.strict {
                                 rule.strict = false;
                                 effect = true;
                             }
                             let strict = pill_button(ui, None, "More is refused", rule.strict, PURPLE);
-                            let tip = "Windows gives the program no more than this. Many programs stop with an error then.";
+                            let tip = if cfg!(windows) {
+                                "Windows gives the program no more than this. Many programs stop with an error then."
+                            } else {
+                                "Linux ends the program when it wants more than this."
+                            };
                             if strict.on_hover_text(tip).clicked() && !rule.strict {
                                 rule.strict = true;
                                 effect = true;
@@ -792,17 +800,17 @@ impl Panel {
         if self.closed > 0 {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.set_height(foot);
-                if !cx.elevated {
-                    let tip = "Then services and programs that run as administrator are in the list too. Windows asks first; Pulse closes and opens again here.";
-                    let button = ghost_button(ui, Some(Icon::Shield), "Restart as administrator", AMBER);
+                if !cx.elevated && crate::words::CAN_RAISE {
+                    let tip = here!("Then services and programs that run as administrator are in the list too. Windows asks first; Pulse closes and opens again here.");
+                    let button = ghost_button(ui, Some(Icon::Shield), here!("Restart as administrator"), AMBER);
                     if button.on_hover_text(tip).clicked() {
                         tabs::relaunch(ui.ctx(), state, cx.args, Tab::Control, &[]);
                     }
                 }
                 let text = match (state.relaunch_failed, cx.elevated) {
-                    (true, _) => "The Windows question was answered with No.".to_owned(),
-                    (_, true) => format!("{} more processes belong to Windows itself and are not offered.", self.closed),
-                    (_, false) => format!("{} more processes belong to Windows, to services or to other users.", self.closed),
+                    (true, _) => here!("The Windows question was answered with No.").to_owned(),
+                    (_, true) => crate::words::here(format!("{} more processes belong to Windows itself and are not offered.", self.closed)),
+                    (_, false) => crate::words::here(format!("{} more processes belong to Windows, to services or to other users.", self.closed)),
                 };
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| aside(ui, &text));
             });
@@ -1071,7 +1079,11 @@ pub fn overview(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     }
     let rules = limits::rules();
     if rules.is_empty() {
-        let text = "Hold a program back that takes too much of the internet line, the processor, the memory or the graphics card.";
+        let text = if cfg!(windows) {
+        "Hold a program back that takes too much of the internet line, the processor, the memory or the graphics card."
+    } else {
+        "Hold a program back that takes too much of the processor or of the memory."
+    };
         nothing_to_show(ui, Icon::Sliders, "Nothing is limited", text);
         return;
     }
@@ -1262,6 +1274,8 @@ mod tests {
         let (large, unit) = speed_units()[1];
         rule.down = Some(large as u64);
         let words: Vec<String> = in_words(&rule).into_iter().map(|(text, _)| text).collect();
-        assert_eq!(words, ["processor 12 %".to_owned(), format!("down 1 {unit}")]);
+        // without root Linux holds nobody back on the internet, so there it is not among the limits
+        let (cpu, down) = ("processor 12 %".to_owned(), format!("down 1 {unit}"));
+        assert_eq!(words, if What::ALL.contains(&What::Download) { vec![cpu, down] } else { vec![cpu] });
     }
 }

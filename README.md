@@ -1,6 +1,6 @@
 <div align="center">
 
-# Pulse - system monitor for Windows
+# Pulse - system monitor for Windows and Linux
 
 **See what your PC really does: true GPU load (also while an AI model trains), FPS of every game, temperatures, network, battery, screen time and much more. One small portable file, written in Rust.**
 
@@ -8,20 +8,24 @@
 [![Release](https://img.shields.io/github/v/release/therajpoots/pulse-system-monitor?color=76b900)](https://github.com/therajpoots/pulse-system-monitor/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/therajpoots/pulse-system-monitor/total?color=58a6ff)](https://github.com/therajpoots/pulse-system-monitor/releases)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
+![Linux x86-64](https://img.shields.io/badge/Linux-x86--64-e8a33d)
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-4c9a2a)](LICENSE)
 
-### [Download Pulse.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe)
+| | Installer | Portable: one file, nothing to install |
+|---|---|---|
+| **Windows 10 and 11** | [Pulse-Setup.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse-Setup.exe) | [Pulse.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe) |
+| **Linux, x86-64** | [pulse-linux-amd64.deb](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb) for Debian, Ubuntu, Mint | [pulse-linux-x86_64](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64) |
 
-no installer, no account, no advertisements
+free and open source, no account, no advertisements
 
-[Quick start](#quick-start) · [Features](#features) · [Guide](#guide) · [Questions](#questions) · [All capabilities](CAPABILITIES.md) · [What is new](CHANGELOG.md)
+[Quick start](#quick-start) · [Linux](#linux) · [Features](#features) · [Guide](#guide) · [Questions](#questions) · [All capabilities](CAPABILITIES.md) · [What is new](CHANGELOG.md)
 
 ![Pulse shows GPU, processor, memory, network and processes live](docs/dashboard.gif)
 
 </div>
 
-Pulse is a performance monitor for Windows in the place of five separate tools: a hardware monitor, an FPS counter with overlay, a network monitor, a disk space viewer and a better Task Manager. Every number is read live from Windows, the drivers or the hardware. What your PC does not report is shown as "not reported", never guessed.
+Pulse is a performance monitor for Windows and Linux in the place of five separate tools: a hardware monitor, an FPS counter with overlay, a network monitor, a disk space viewer and a better Task Manager. Every number is read live from the system, the drivers or the hardware. What your PC does not report is shown as "not reported", never guessed.
 
 | | Task Manager | Pulse |
 |---|---|---|
@@ -31,17 +35,71 @@ Pulse is a performance monitor for Windows in the place of five separate tools: 
 | Limit a program's processor, memory, GPU or internet speed | no | yes |
 | Which program sends data, how often and where to | no | yes |
 | Stop charging at 50 % (or any level) and run from the charger | no | yes, where the laptop's firmware allows it |
+| Shut down when a download, a render or the night is over | no | yes |
 | Time spent in every program and on every website | no | yes, and it stays on your PC |
 
 ## Quick start
 
-1. **[Download `Pulse.exe`](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe)** and put it in any folder, or on a USB stick.
+1. **[Download `Pulse.exe`](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe)** and put it in any folder, or on a USB stick. Or take the [installer](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse-Setup.exe): it makes an entry in the start menu and needs no administrator.
 2. **Start it.** Windows may say "Windows protected your PC", because the file is new and not signed: choose *More info*, then *Run anyway*. [Why?](#windows-or-my-antivirus-warns-about-the-file)
 3. **Look around.** Click a tab, hover over a value to read what it means, double-click a card to see it large.
 
 Everything works without administrator rights except FPS and the data use of each program: Windows tells these only to an administrator. Pulse has a button for it and asks when you want it.
 
-Pulse keeps its settings and history in the folder `Pulse-data` next to the file. To remove Pulse, delete both.
+The portable Pulse keeps its settings and history in the folder `Pulse-data` next to the file; to remove it, delete both. The installed one keeps them in `%LOCALAPPDATA%\Pulse` and goes away through *Settings > Apps* like any other program.
+
+## Linux
+
+Debian, Ubuntu and Mint: download the [package](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb) and open it, or
+
+```
+sudo apt install ./pulse-linux-amd64.deb
+```
+
+Everywhere else, or without installing anything:
+
+```
+wget https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64
+chmod +x pulse-linux-x86_64
+./pulse-linux-x86_64
+```
+
+### Build it on Linux
+
+First a C compiler, Git and curl, with the line of your distribution:
+
+```
+sudo apt install -y build-essential git curl    # Debian, Ubuntu, Mint
+sudo dnf install -y gcc git curl                # Fedora
+sudo pacman -S --needed base-devel git curl     # Arch, Manjaro
+```
+
+Then [Rust](https://rustup.rs), if it is not there yet, and Pulse:
+
+```
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+. "$HOME/.cargo/env"
+
+git clone https://github.com/therajpoots/pulse-system-monitor
+cd pulse-system-monitor
+cargo build --release
+./target/release/pulse
+```
+
+On Debian, Ubuntu and Mint this makes a package of it and installs it, with an entry in the menu:
+
+```
+.github/build-deb.sh
+sudo apt install ./pulse-linux-amd64.deb
+```
+
+### What to know on Linux
+
+It runs on x86-64 distributions since about 2018 (glibc 2.28 or later) under X11 and Wayland, and needs no root. The pages are the same as on Windows: graphics card, processor, memory, drives, network, history, load monitoring, alerts, processes, screen time, disk map, cleaner, profiles and benchmarks. NVIDIA cards need NVIDIA's own driver; load and temperature of AMD cards come from the kernel.
+
+What Linux does not have yet: FPS and the overlay, the benchmark of the graphics card, the reliability page, blocking a program from the internet and the traffic of each program. Limits work for processor and memory, through systemd. Screen time needs X11, Hyprland or Sway, because other Wayland desktops do not tell which window is in front.
+
+Settings and history lie in `~/.local/share/pulse`, or in a folder `Pulse-data` next to the program if you make one there.
 
 ## Features
 
@@ -67,13 +125,23 @@ FPS, GPU, processor, memory, network and ping on top of the game. Choose the cor
 
 A laptop that is always plugged in wears its battery out. Pull the limit to the level you like: the battery charges up to it and rests, and the laptop runs from the charger. *Charge to 100 % once* fills it before a trip. The card only appears on laptops whose firmware lets programs do this.
 
+On Windows a small battery next to the clock shows what the charging does: blue while the limit is on, green when it charges to 100 %. A click on it or `Ctrl`+`Win`+`B` switches between the two, from any program.
+
 ![The charge limit is pulled from 80 to 50 percent](docs/charge-limit.gif)
+
+![Messages after Ctrl+Win+B: charging is off at 62 %, and charging to 100 %](docs/charge-keys.png)
 
 ### Limits for a program: processor, memory, GPU, internet speed
 
 Right-click a program and choose *Limits...* to keep a render job at 25 % of the processor, or a download at 2 MB/s, while you work or play. Limits can come back each time the program starts, and they include the programs it starts itself.
 
 ![A program is held at a quarter of the processor](docs/limits.gif)
+
+### Shut down by plan
+
+Shut down, restart, sleep or hibernate in a while, at a time (once or on chosen days), when a program has ended, when a download is done, or when nobody has touched the PC for a while. A minute before, a window asks: cancel, ten minutes later, or now. A program with unsaved work can still keep the PC on, unless you say otherwise.
+
+![A planned shutdown counts down](docs/shutdown.png)
 
 ### Send a command to a program
 
@@ -95,7 +163,7 @@ Every folder is as large as what lies in it. Double-click to go inside, and find
 
 ### Disk cleaner
 
-Finds temporary files, browser and program caches, shader caches, crash dumps, leftovers of updates, old installers and duplicate files. You see everything first and only what you tick is removed. Cookies, logins and passwords are never touched, so you stay signed in.
+Finds temporary files, browser and program caches, shader caches, crash dumps, leftovers of updates, old installers and duplicate files. You see everything first and only what you tick is removed. Cookies, logins and passwords are never touched, so you stay signed in. If you like, the caches go by themselves every day, week or month at the hour you choose, never in the middle of a game.
 
 ![The cleaner looks through a drive](docs/cleaner.gif)
 
@@ -122,6 +190,10 @@ Every value, second by second at first and minute by minute for a whole day, and
 33 tests for the graphics card, processor, memory, drive and network: a city at dusk, a path-traced studio, a mountain lake, colliding galaxies, AI kernels, digits of pi, video and audio encoding. The scene opens large while it renders. All tests are short and harmless.
 
 ![The benchmark scenes](docs/benchmarks.gif)
+
+Run all of them or only the ones you tick: what the last run measured carries a **NEW** badge, everything else says how old it is. Every test keeps its history, so you see whether the PC gets slower, and all results fit into one picture to keep or to share.
+
+![All results as one picture](docs/benchmark-results.png)
 
 ### Profiles
 
@@ -170,11 +242,13 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 
 **Hold the battery at a level.** Open *Power*, switch *Stop charging at the limit* on and pull the mark. The firmware listens to administrators only, so Windows asks once after each start of the PC. A small battery icon shows the limit while Pulse itself is closed.
 
+**Let the PC switch itself off.** *Control > Shut down and sleep*: choose what and when, then *Plan it*. Pulse has to keep running for it, hidden next to the clock is enough. The line at the bottom of the window shows the plan, and the menu of the icon next to the clock has it too.
+
 **Slow a program down.** *Processes*, right-click the program, *Limits...*, switch a limit on and pull the slider. Limits hold while Pulse runs, also when it is hidden next to the clock.
 
 **Find out what sends data.** *Network > Open the network window > Apps*. Point at a pattern to read what it means. Without administrator rights only the connections are known, not the amounts.
 
-**Free some space.** *Clean > Scan the drive*, look through the list, *Clean selected*. *Disk map* shows the rest.
+**Free some space.** *Clean > Scan the drive*, look through the list, *Clean selected*. *Disk map* shows the rest. *Clean by itself* on the same page does it on a schedule; the list below it shows what was removed and when.
 
 **Make it yours.** The pencil in the title bar moves, resizes, adds and removes tiles. *Settings > Look* has the theme, colours and size.
 
@@ -219,7 +293,7 @@ You can check it yourself: every release is built by GitHub from this source, in
 
 ### Does Pulse send anything about me?
 
-No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page, the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Screen time, history and settings stay in `Pulse-data` on your PC.
+No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page, the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Screen time, history and settings stay on your PC.
 
 ### Does cleaning log me out of websites or programs?
 
@@ -231,11 +305,13 @@ About 0.1 to 0.7 % of the processor and 60 to 110 MB of memory. *Settings > Gene
 
 ### Which graphics cards and laptops work?
 
-Load, memory and programs are read on every graphics card. Temperature, power, clocks, fans and throttle reasons need an NVIDIA card for now. The charge limit knows HP, Lenovo, ASUS, Acer, MSI, Huawei, LG, Gigabyte, Framework and Dell; it has been tried on real HP hardware only, the others follow what open-source drivers do. Reports are welcome.
+Load, memory and programs are read on every graphics card. Temperature, power, clocks, fans and throttle reasons need an NVIDIA card for now (on Linux the temperature of AMD cards is read as well). The charge limit knows HP, Lenovo, ASUS, Acer, MSI, Huawei, LG, Gigabyte, Framework and Dell; it has been tried on real HP hardware only, the others follow what open-source drivers do. Reports are welcome.
+
+Pulse also opens where there is no graphics driver: on a fresh Windows, in a virtual machine, over Remote Desktop. There the processor draws its windows.
 
 ### Is there a version for Linux?
 
-It is being worked on.
+Yes, since 0.6.0. [What it can do and what is missing](#linux). It is tried on GitHub's Ubuntu machines only, so [reports from real desktops](https://github.com/therajpoots/pulse-system-monitor/issues) are very welcome.
 
 ## What Pulse cannot do
 
@@ -247,7 +323,7 @@ It is being worked on.
 
 ## Build it yourself
 
-You need [Rust](https://rustup.rs) and either Microsoft's build tools or MinGW.
+On Linux, take [the commands above](#build-it-on-linux). On Windows you need [Rust](https://rustup.rs) and either Microsoft's build tools or MinGW:
 
 ```
 git clone https://github.com/therajpoots/pulse-system-monitor
@@ -255,7 +331,7 @@ cd pulse-system-monitor
 cargo build --release
 ```
 
-The program is then `target/release/pulse.exe`. `cargo test` runs the tests. Every change is built and tested on GitHub ([ci.yml](.github/workflows/ci.yml)), and a tag like `v0.5.0` makes a release ([release.yml](.github/workflows/release.yml)).
+The program is then `target/release/pulse.exe`. `cargo test` runs the tests. Every change is built and tested on Windows and Linux by GitHub ([ci.yml](.github/workflows/ci.yml)), and a tag like `v0.6.0` makes a release ([release.yml](.github/workflows/release.yml)).
 
 ## Licence
 
@@ -267,4 +343,4 @@ Something is wrong or missing? [Open an issue](https://github.com/therajpoots/pu
 
 ---
 
-<sub>The pictures were made with Pulse itself. Program names, addresses, frame rates, the battery, the drive and the times in them are made up, so that nothing private is shown. Windows, NVIDIA, CUDA and other names belong to their owners. Pulse is not connected with them.</sub>
+<sub>The pictures were made with Pulse itself. Program names, addresses, frame rates, the battery, the drive and the times in them are made up, so that nothing private is shown. Windows, Linux, NVIDIA, CUDA and other names belong to their owners. Pulse is not connected with them.</sub>

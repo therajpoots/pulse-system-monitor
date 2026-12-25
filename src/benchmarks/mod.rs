@@ -7,7 +7,9 @@
 pub mod cpu;
 pub mod cpu_more;
 pub mod cpu_scenes;
+#[cfg(windows)]
 pub mod gpu;
+pub mod marks;
 pub mod network;
 pub mod ram;
 pub mod storage;
@@ -16,7 +18,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// The scenes and the arithmetic of the graphics tests are written for Direct3D, so Linux has none yet.
+#[cfg(not(windows))]
+pub mod gpu {
+    use super::{GpuResult, Options, Reporter};
+
+    pub fn adapter_names() -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn run_all(_reporter: &Reporter, _o: &Options, _loads: &[(String, f32)], _old: &[GpuResult]) -> Vec<GpuResult> {
+        Vec::new()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
     Cpu,
     Ram,
@@ -27,7 +43,10 @@ pub enum Kind {
 }
 
 impl Kind {
+    #[cfg(windows)]
     pub const ALL: [Kind; 6] = [Kind::Cpu, Kind::Ram, Kind::Storage, Kind::Gpu, Kind::Lan, Kind::Web];
+    #[cfg(not(windows))]
+    pub const ALL: [Kind; 5] = [Kind::Cpu, Kind::Ram, Kind::Storage, Kind::Lan, Kind::Web];
     pub fn label(self) -> &'static str {
         match self {
             Kind::Cpu => "CPU",
@@ -38,6 +57,23 @@ impl Kind {
             Kind::Web => "Internet",
         }
     }
+    /// Its name on the command line.
+    pub fn from_key(key: &str) -> Option<Kind> {
+        let kind = match key.trim().to_ascii_lowercase().as_str() {
+            "cpu" => Kind::Cpu,
+            "ram" | "memory" => Kind::Ram,
+            "storage" | "disk" => Kind::Storage,
+            "gpu" => Kind::Gpu,
+            "lan" => Kind::Lan,
+            "web" | "internet" => Kind::Web,
+            _ => return None,
+        };
+        Kind::ALL.contains(&kind).then_some(kind)
+    }
+    /// Its place among the sections.
+    pub fn index(self) -> usize {
+        Kind::ALL.iter().position(|kind| *kind == self).unwrap_or(0)
+    }
     /// The individual tests of this section, in running order.
     pub fn tests(self) -> Vec<Test> {
         Test::ALL.iter().copied().filter(|t| t.kind() == self).collect()
@@ -46,7 +82,7 @@ impl Kind {
 
 /// One selectable test. The selection is a bit mask (`Options::tests`); a section runs
 /// only the tests that are switched on and keeps the earlier numbers of the others.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Test {
     CpuPi,
     CpuFma,
@@ -224,7 +260,7 @@ impl Test {
             Test::CpuAudio => "Analysis stage of a transform audio coder: 2048-point FFTs of 48 kHz stereo and band bit allocation.",
             Test::RamBandwidth => "Streaming read, write and copy over buffers far larger than the caches, all threads and one thread.",
             Test::RamLatency => "Dependent loads over a random cycle in 16 KiB … 512 MiB working sets: L1, L2, L3 and DRAM latency.",
-            Test::StorageSeq => "Sequential write then read of the test file in 1 MiB blocks with the Windows cache bypassed. (The file is written in any case — the random tests need it.)",
+            Test::StorageSeq => here!("Sequential write then read of the test file in 1 MiB blocks with the Windows cache bypassed. (The file is written in any case — the random tests need it.)"),
             Test::StorageRandom => "Random 4 KiB reads and writes at queue depth 1 for one second each: IOPS and latency.",
             Test::GpuPeak => "FP32 FMA peak of the shader cores from timestamp queries.",
             Test::GpuAi => "2048×2048 FP32 and FP16 matrix multiplies — the AI training / inference load.",
@@ -260,18 +296,27 @@ impl Test {
             Test::CpuPrimes => format!("{value:.0} M/s"),
             Test::CpuSort => format!("{value:.0} M keys/s"),
             Test::CpuAudio => format!("{value:.0} × realtime"),
-            Test::CpuFma | Test::CpuAi | Test::GpuFp64 | Test::GpuNbody | Test::GpuConv => format!("{value:.0} GFLOPS"),
+            Test::CpuFma | Test::CpuAi | Test::GpuFp64 | Test::GpuNbody | Test::GpuConv => format!("{} GFLOPS", short(value)),
             Test::GpuPeak | Test::GpuAi => format!("{value:.2} TFLOPS"),
             Test::GpuTrace => format!("{} M paths/s", short(value)),
             Test::GpuGame | Test::GpuRender | Test::GpuDct | Test::CpuVideo => format!("{} fps", short(value)),
             Test::GpuFill => format!("{value:.1} Gpix/s"),
-            Test::RamBandwidth | Test::GpuVram | Test::GpuReduce | Test::LanLoopback => format!("{value:.0} GB/s"),
-            Test::RamLatency => format!("{value:.0} ns"),
+            Test::RamBandwidth | Test::GpuVram | Test::GpuReduce => format!("{} GB/s", short(value)),
+            Test::LanLoopback => format!("{} Gb/s", short(value)),
+            Test::RamLatency => format!("{} ns", short(value)),
             Test::StorageSeq => format!("{value:.0} MB/s"),
             Test::StorageRandom => format!("{} IOPS", crate::widgets::group_thousands(value as u64)),
             Test::LanPing | Test::LanTcp | Test::LanDns | Test::WebDns | Test::WebPing => format!("{value:.1} ms"),
             Test::WebDownload | Test::WebUpload => format!("{value:.0} Mbit/s"),
         }
+    }
+    /// Times: the shorter the better.
+    pub fn less_is_better(self) -> bool {
+        matches!(self, Test::RamLatency | Test::LanPing | Test::LanTcp | Test::LanDns | Test::WebDns | Test::WebPing)
+    }
+    /// The test that draws this picture.
+    pub fn of_scene(file: &str) -> Option<Test> {
+        Test::ALL.into_iter().find(|test| test.scene().is_some_and(|scene| scene.file == file))
     }
     /// What is to be seen while it runs.
     pub fn scene(self) -> Option<Scene> {
@@ -339,9 +384,9 @@ impl Test {
     }
 }
 
-/// "4.7", "28": small numbers with a decimal.
+/// "4.7", "27.3", "284": small numbers with a decimal.
 fn short(value: f64) -> String {
-    if value < 10.0 {
+    if value < 99.95 {
         format!("{value:.1}")
     } else {
         format!("{value:.0}")
@@ -451,6 +496,13 @@ pub struct CpuResult {
     pub extras: Vec<(String, f64)>,
     /// Saved frames of the CPU scenes (label, PNG path).
     pub previews: Vec<(String, String)>,
+}
+
+impl CpuResult {
+    /// The threads with which a test ran.
+    pub fn threads_of(&self, test: Test) -> usize {
+        extra(&self.extras, &format!("threads_{}", test.key())).map_or(self.threads, |n| n as usize)
+    }
 }
 
 #[derive(Clone, Default, Debug)]
@@ -598,6 +650,28 @@ impl Results {
         found
     }
 
+    /// When a section was run last, on this volume or graphics card.
+    pub fn when(&self, kind: Kind, on: &str) -> f64 {
+        self.about(kind, on).0
+    }
+
+    /// Why the last run of a section came to nothing; empty when all went well.
+    pub fn error(&self, kind: Kind, on: &str) -> &str {
+        self.about(kind, on).1
+    }
+
+    fn about(&self, kind: Kind, on: &str) -> (f64, &str) {
+        let found = match kind {
+            Kind::Cpu => self.cpu.as_ref().map(|r| (r.when, "")),
+            Kind::Ram => self.ram.as_ref().map(|r| (r.when, "")),
+            Kind::Storage => self.storage.iter().find(|r| r.volume == on).map(|r| (r.when, r.error.as_str())),
+            Kind::Gpu => self.gpu.iter().find(|r| r.name == on).map(|r| (r.when, r.error.as_str())),
+            Kind::Lan => self.lan.as_ref().map(|r| (r.when, r.error.as_str())),
+            Kind::Web => self.web.as_ref().map(|r| (r.when, r.error.as_str())),
+        };
+        found.unwrap_or((0.0, ""))
+    }
+
     /// The same in words; a test without a result is left out.
     pub fn words(&self, test: Test) -> Vec<(String, String)> {
         self.of(test).into_iter().filter(|(_, v)| *v > 0.0).map(|(on, v)| (on, test.words(v))).collect()
@@ -648,6 +722,8 @@ pub struct State {
     pub live: Live,
     pub results: Results,
     pub previous: Results,
+    /// Every number so far, and which of them are new.
+    pub marks: Arc<marks::Marks>,
     pub running: bool,
     /// How many runs there have been since the start of Pulse, and the sections of the newest one.
     pub runs: u64,
@@ -669,12 +745,14 @@ pub type Hub = Arc<Mutex<State>>;
 
 pub fn new_hub() -> Hub {
     let (results, previous) = load();
+    let marks = Arc::new(marks::Marks::load(&results, &previous));
     let volumes = storage::volumes();
     let volume = volumes.first().map(|v| v.letter.clone()).unwrap_or_else(|| "C:".to_owned());
     Arc::new(Mutex::new(State {
         live: Live::default(),
         results,
         previous,
+        marks,
         running: false,
         runs: 0,
         plan: Vec::new(),
@@ -787,6 +865,7 @@ pub fn start(hub: &Hub, kinds: Vec<Kind>, ctx: egui::Context) {
         s.cancel = Arc::new(AtomicBool::new(false));
         s.live = Live { frame_seq: s.live.frame_seq, ..Live::default() };
         s.log.clear();
+        Arc::make_mut(&mut s.marks).begin();
         (Arc::clone(&s.cancel), s.options, s.volume.clone(), s.gpu_loads.clone(), s.net_adapter.clone(), s.results.clone())
     };
     let kinds: Vec<Kind> = { hub.lock().unwrap().queue.clone() };
@@ -853,6 +932,9 @@ pub fn start(hub: &Hub, kinds: Vec<Kind>, ctx: egui::Context) {
                 let all = kind.tests().len();
                 let which = if selected == all { String::new() } else { format!(" · {selected} of {all} tests") };
                 s.log.push(format!("{} finished in {:.1} s{which}", kind.label(), started.elapsed().as_secs_f64()));
+                let (ran, marks) = marks::measured(&earlier, &s.results, kind, &options, &volume, reporter.cancelled());
+                Arc::make_mut(&mut s.marks).add(kind, ran, marks);
+                s.marks.save();
                 if !reporter.cancelled() {
                     // now with the numbers that are kept
                     let through: Vec<(Test, String, String)> = kind

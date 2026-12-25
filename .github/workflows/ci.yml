@@ -1,9 +1,9 @@
-# Every change is built and tested on a clean machine of GitHub.
+# Every change is built and tested on clean machines of GitHub.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, linux]
     paths-ignore: ["docs/**", "**.md"]
   pull_request:
   workflow_dispatch:
@@ -50,8 +50,122 @@ jobs:
         shell: pwsh
         run: ./.github/start-check.ps1 target/release/pulse.exe
 
+      - name: Installer
+        shell: pwsh
+        run: |
+          ./.github/build-installer.ps1 target/release/pulse.exe
+          ./.github/installer-check.ps1 Pulse-Setup.exe
+
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: Pulse-windows
-          path: target/release/pulse.exe
+          path: |
+            target/release/pulse.exe
+            Pulse-Setup.exe
+            screen.png
           retention-days: 14
+
+  # built on an old system, so that it also starts on Linux of the last seven years (glibc 2.28)
+  linux-build:
+    name: Linux, build
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: linux-build-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: linux-build-${{ hashFiles('Cargo.lock') }}-
+
+      - name: Release build
+        run: .github/build-linux.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Pulse-linux
+          path: pulse-linux-x86_64
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: Linux, tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustc -Vv
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: linux-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: linux-${{ hashFiles('Cargo.lock') }}-
+
+      - name: Tests
+        run: cargo test --locked
+
+      # with the service manager of a user, as on a desktop
+      - name: Limits and the internet test
+        if: always()
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+          for try in $(seq 40); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 0.5; done
+          cargo test --locked -- --ignored --nocapture --test-threads 1 live_limit live_download
+
+  linux-start:
+    name: Linux, start
+    needs: linux-build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: A screen without a monitor
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb xauth libgl1-mesa-dri libegl1 libgl1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Pulse-linux
+
+      # as somebody would install it
+      - name: Package for Debian and Ubuntu
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          .github/build-deb.sh pulse-linux-x86_64 "$version" pulse-linux-amd64.deb
+          sudo apt-get install -y -q --no-install-recommends ./pulse-linux-amd64.deb
+          desktop-file-validate /usr/share/applications/pulse-system-monitor.desktop || true
+          bash .github/start-check.sh /usr/bin/pulse-system-monitor installed overview
+          sudo apt-get remove -y -q pulse-system-monitor
+          test ! -e /usr/bin/pulse-system-monitor
+
+      - name: Pictures of its pages
+        run: |
+          chmod +x pulse-linux-x86_64
+          bash .github/start-check.sh ./pulse-linux-x86_64 pictures overview gpu memory network power processes clean settings dashboard network-window limits
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Linux-pictures
+          path: |
+            pictures
+            pulse-linux-amd64.deb
+          retention-days: 3

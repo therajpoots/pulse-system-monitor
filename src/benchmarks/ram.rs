@@ -137,12 +137,12 @@ pub fn run(reporter: &Reporter, o: &Options, old: Option<&RamResult>) -> RamResu
     let threads = o.worker_threads().max(1);
     let mut r = old.cloned().unwrap_or_default();
     r.when = now_unix();
-    r.threads = threads;
     reporter.note("Streaming passes over buffers far larger than the caches; latency = one dependent load after another over a random cycle.");
     let mut slots = Slots::new(&Kind::Ram.tests(), o, o.tests);
     if o.has(Test::RamBandwidth) {
         let (from, span) = slots.next(Test::RamBandwidth, o);
         let at = |k: f32| from + span * k;
+        r.threads = threads;
         reporter.begin(Test::RamBandwidth, "read · all threads", at(0.0));
         r.read_gbs = bandwidth(reporter, Op::Read, threads, PER_THREAD_BYTES, 1.5, (at(0.0), span * 0.22));
         reporter.phase("write · all threads", at(0.22));

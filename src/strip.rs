@@ -11,8 +11,9 @@ pub struct Item {
     pub label: &'static str,
     pub hint: &'static str,
     pub selected: bool,
-    /// Number on the pill (new alerts); 0 = none.
+    /// Number on the pill (new alerts, new results) in its colour; 0 = none.
     pub count: usize,
+    pub color: Color32,
     /// Something is going on there right now: a small light on the pill.
     pub live: bool,
     /// Starts a new group: a thin line in front of it.
@@ -171,7 +172,7 @@ fn pill(ui: &Ui, rect: Rect, item: &Item, look: &Look) -> bool {
     painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, ink);
     if item.count > 0 {
         let badge = Rect::from_center_size(pos2(x + text_w + 5.0 + (count_w - 5.0) / 2.0, rect.center().y), vec2(count_w - 5.0, 13.0));
-        painter.rect_filled(badge, 6.5, if item.selected { Color32::WHITE } else { AMBER });
+        painter.rect_filled(badge, 6.5, if item.selected { Color32::WHITE } else { item.color });
         painter.text(badge.center(), Align2::CENTER_CENTER, item.count.min(99).to_string(), FontId::proportional(9.0), Color32::BLACK);
     }
     if item.live {

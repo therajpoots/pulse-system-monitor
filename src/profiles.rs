@@ -160,7 +160,7 @@ type Order = (Item, String);
 impl Pc {
     fn read() -> Pc {
         Pc {
-            name: std::env::var("COMPUTERNAME").unwrap_or_default().replace([';', '='], ""),
+            name: win::host_name().replace([';', '='], ""),
             power: powermode::chosen(),
             speed: powermode::speed_limit(),
             displays: display::displays(),
@@ -478,10 +478,24 @@ fn game_in_front(snap: &Snapshot) -> bool {
 mod tests {
     use super::*;
 
+    /// Power modes as the system names them.
+    #[cfg(windows)]
+    const USUAL: &str = "381b4222-f694-41f0-9685-ff5bb260df2e/00000000-0000-0000-0000-000000000000/961cc777-2547-4f9d-8174-7d86181b8a7a";
+    #[cfg(windows)]
+    const FAST: &str = "381b4222-f694-41f0-9685-ff5bb260df2e/ded574b5-45a0-4f42-8737-46345c09c238/ded574b5-45a0-4f42-8737-46345c09c238";
+    #[cfg(windows)]
+    const SPARING: &str = "381b4222-f694-41f0-9685-ff5bb260df2e/961cc777-2547-4f9d-8174-7d86181b8a7a/961cc777-2547-4f9d-8174-7d86181b8a7a";
+    #[cfg(not(windows))]
+    const USUAL: &str = "balanced";
+    #[cfg(not(windows))]
+    const FAST: &str = "performance";
+    #[cfg(not(windows))]
+    const SPARING: &str = "power-saver";
+
     fn pc() -> Pc {
         Pc {
             name: "HERE".to_owned(),
-            power: powermode::Choice::parse("381b4222-f694-41f0-9685-ff5bb260df2e/00000000-0000-0000-0000-000000000000/961cc777-2547-4f9d-8174-7d86181b8a7a"),
+            power: powermode::Choice::parse(USUAL),
             speed: Some((100, 90)),
             displays: vec![display::Display { device: r"\\.\DISPLAY1".to_owned(), hz: 60, rates: vec![60, 144] }],
             underway: Vec::new(),
@@ -535,13 +549,13 @@ mod tests {
         let kept = set.profile_restore.clone();
 
         // a crash: the values of the profile are still set and must not become "before"
-        pc.power = powermode::Choice::parse("381b4222-f694-41f0-9685-ff5bb260df2e/ded574b5-45a0-4f42-8737-46345c09c238/ded574b5-45a0-4f42-8737-46345c09c238");
+        pc.power = powermode::Choice::parse(FAST);
         pc.displays[0].hz = 144;
         refresh_record(&mut set, &pc);
         assert_eq!(set.profile_restore, kept);
 
         // closed properly, and somebody chose another mode since
-        pc.power = powermode::Choice::parse("381b4222-f694-41f0-9685-ff5bb260df2e/961cc777-2547-4f9d-8174-7d86181b8a7a/961cc777-2547-4f9d-8174-7d86181b8a7a");
+        pc.power = powermode::Choice::parse(SPARING);
         refresh_record(&mut set, &pc);
         assert_eq!(Record::parse(&set.profile_restore).before.get(Item::Power), Some(power_of(&pc).as_str()));
 

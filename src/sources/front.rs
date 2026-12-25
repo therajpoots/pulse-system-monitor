@@ -14,6 +14,11 @@ use windows::Win32::UI::Accessibility::*;
 use super::proc::file_version_text;
 use super::win::wide;
 
+/// Windows always tells which program is in front.
+pub fn possible() -> bool {
+    true
+}
+
 pub const CAN_SEE_SITES: bool = true;
 
 /// What is in front.
@@ -54,7 +59,7 @@ impl Eyes {
         }
         let program = self.known.entry(path.clone()).or_insert_with(|| title(&stem, &path)).clone();
         let site = if with_sites && BROWSERS.contains(&small.as_str()) { self.reader.get_or_insert_with(Reader::start).site(window) } else { String::new() };
-        Some(Seen { program, path, site, untouched: crate::awake::untouched_seconds() as f32, held: screen_is_held() })
+        Some(Seen { program, path, site, untouched: super::sleep::untouched_seconds() as f32, held: screen_is_held() })
     }
 }
 
@@ -98,7 +103,7 @@ fn window_in_front() -> Option<(isize, u32)> {
 }
 
 /// Whether some program asks Windows not to switch the screen off.
-fn screen_is_held() -> bool {
+pub fn screen_is_held() -> bool {
     use windows_sys::Win32::System::Power::{CallNtPowerInformation, SystemExecutionState, ES_DISPLAY_REQUIRED};
     let mut state = 0u32;
     let done = unsafe { CallNtPowerInformation(SystemExecutionState, std::ptr::null(), 0, (&mut state as *mut u32).cast(), 4) };

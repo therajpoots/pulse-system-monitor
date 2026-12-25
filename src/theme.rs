@@ -212,13 +212,25 @@ pub fn set_still(on: bool) {
     STILL.set(on);
 }
 
+/// No graphics card with OpenGL: the processor fills every pixel.
+static BY_CPU: AtomicBool = AtomicBool::new(false);
+pub fn set_drawn_by_cpu(on: bool) {
+    BY_CPU.store(on, Ordering::Relaxed);
+}
+pub fn drawn_by_cpu() -> bool {
+    BY_CPU.load(Ordering::Relaxed)
+}
+
 /// Frames per second of the continuous animations (0 = animations off).
 static ANIM_FPS: AtomicU32 = AtomicU32::new(12);
 pub fn set_anim_fps(fps: u32) {
     ANIM_FPS.store(fps, Ordering::Relaxed);
 }
 pub fn anim_fps() -> u32 {
-    if animations() { OWN_PACE.get().unwrap_or_else(|| ANIM_FPS.load(Ordering::Relaxed)) } else { 0 }
+    /// More would keep a processor busy that has to draw everything itself.
+    const BY_CPU_MOST: u32 = 5;
+    let wanted = if animations() { OWN_PACE.get().unwrap_or_else(|| ANIM_FPS.load(Ordering::Relaxed)) } else { 0 };
+    if drawn_by_cpu() { wanted.min(BY_CPU_MOST) } else { wanted }
 }
 /// Milliseconds between animation frames right now: the configured rate while the
 /// window has the focus, a third of it (at least 3 fps) while the user works elsewhere.
@@ -329,6 +341,8 @@ pub fn dot_grid(painter: &egui::Painter, rect: egui::Rect) {
 }
 
 pub fn apply(ctx: &egui::Context) {
+    // egui keeps a style for each of the two and would change to its own one with the colours of the system
+    ctx.set_theme(if dark() { egui::Theme::Dark } else { egui::Theme::Light });
     let p = palette();
     let mut style = (*ctx.style()).clone();
     style.visuals = if dark() { egui::Visuals::dark() } else { egui::Visuals::light() };
@@ -363,4 +377,22 @@ pub fn apply(ctx: &egui::Context) {
     style.text_styles.insert(egui::TextStyle::Monospace, FontId::monospace(11.5));
     style.text_styles.insert(egui::TextStyle::Heading, FontId::proportional(16.0));
     ctx.set_style(style);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_colours_of_the_system_change_nothing() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let wanted = ctx.style();
+        for system in [egui::Theme::Light, egui::Theme::Dark] {
+            let input = egui::RawInput { system_theme: Some(system), ..Default::default() };
+            let mut seen = None;
+            let _ = ctx.run(input, |ctx| seen = Some(ctx.style()));
+            assert!(seen.is_some_and(|seen| *seen == *wanted), "{system:?}");
+        }
+    }
 }

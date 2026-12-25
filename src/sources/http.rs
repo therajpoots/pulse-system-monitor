@@ -6,6 +6,8 @@ use std::ffi::c_void;
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::Networking::WinHttp::*;
 
+pub use crate::json::{json_field, json_string};
+
 pub struct Reply {
     pub status: u32,
     pub body: String,
@@ -156,41 +158,6 @@ pub fn download(url: &str, mut take: impl FnMut(&[u8]) -> Result<(), String>) ->
             got => take(&buffer[..got])?,
         }
     }
-}
-
-/// A JSON string literal with its quotes.
-pub fn json_string(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => {}
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// Text value of a key in a JSON answer ("description" of a Telegram error, "error" of ntfy).
-pub fn json_field(body: &str, key: &str) -> Option<String> {
-    let at = body.find(&format!("\"{key}\""))? + key.len() + 2;
-    let rest = body[at..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
-    let mut out = String::new();
-    let mut chars = rest.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => return Some(out),
-            '\\' => out.extend(chars.next().map(|c| if c == 'n' { ' ' } else { c })),
-            c => out.push(c),
-        }
-    }
-    None
 }
 
 #[cfg(test)]

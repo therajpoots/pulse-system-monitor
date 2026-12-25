@@ -38,12 +38,55 @@ impl Json {
         }
     }
 
+    #[cfg(not(windows))]
+    pub fn truth(&self) -> Option<bool> {
+        match self {
+            Json::Truth(truth) => Some(*truth),
+            _ => None,
+        }
+    }
+
     pub fn list(&self) -> &[Json] {
         match self {
             Json::List(list) => list,
             _ => &[],
         }
     }
+}
+
+/// A JSON string literal with its quotes.
+pub fn json_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Text value of a key in a JSON answer ("description" of a Telegram error, "error" of ntfy).
+pub fn json_field(body: &str, key: &str) -> Option<String> {
+    let at = body.find(&format!("\"{key}\""))? + key.len() + 2;
+    let rest = body[at..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => out.extend(chars.next().map(|c| if c == 'n' { ' ' } else { c })),
+            c => out.push(c),
+        }
+    }
+    None
 }
 
 struct Reader<'a> {

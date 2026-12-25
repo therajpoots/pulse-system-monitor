@@ -1,4 +1,4 @@
-//! Short notification sounds, computed instead of shipped as files, played with `PlaySoundW`.
+//! Short notification sounds, computed instead of shipped as files, played by the system.
 
 use std::f32::consts::TAU;
 
@@ -99,7 +99,23 @@ pub fn wav(kind: &str, level: Level, volume: f32) -> Vec<u8> {
     file
 }
 
+/// Plays it and returns when it is over (a second or two): not for the window thread. The players of
+/// PipeWire, PulseAudio and ALSA want a file.
+#[cfg(not(windows))]
+pub fn play(kind: &str, level: Level, volume: f32) -> bool {
+    use crate::sources::linux::told;
+    let path = std::env::temp_dir().join(format!("pulse-sound-{}.wav", std::process::id()));
+    if std::fs::write(&path, wav(kind, level, volume)).is_err() {
+        return false;
+    }
+    let file = path.display().to_string();
+    let played = ["pw-play", "paplay"].iter().any(|player| told(player, &[&file]).is_some()) || told("aplay", &["-q", &file]).is_some();
+    let _ = std::fs::remove_file(&path);
+    played
+}
+
 /// Plays it and returns when it is over (a second or two): not for the window thread.
+#[cfg(windows)]
 pub fn play(kind: &str, level: Level, volume: f32) -> bool {
     use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
     let file = wav(kind, level, volume);

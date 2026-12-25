@@ -11,6 +11,7 @@ use crate::plot;
 use crate::sampler::Shared;
 use crate::settings::UserSettings;
 use crate::snapshot::*;
+use crate::sources;
 use crate::table::{numbers, unless_zero, words, Column, Table};
 use crate::theme::*;
 use crate::widgets::*;
@@ -151,10 +152,10 @@ impl Tab {
             Tab::Alerts => "What Pulse told you, what it watches for, and how it reaches you.",
             Tab::Processes => "Every program with its CPU, GPU, memory and disk use.",
             Tab::Clean => "Junk files, the biggest folders, and cleaning on a schedule.",
-            Tab::Control => "Profiles for heavy load, gaming and quiet, and what starts with Windows.",
+            Tab::Control => here!("Profiles for heavy load, gaming and quiet, and what starts with Windows."),
             Tab::Bench => "Tests for CPU, memory, drive, GPU and network, compared with earlier results.",
-            Tab::System => "Everything about the hardware and Windows.",
-            Tab::Settings => "Look, refresh rate, widget, overlay, limits and data.",
+            Tab::System => here!("Everything about the hardware and Windows."),
+            Tab::Settings => "Look, refresh rate, widget, limits and data.",
             Tab::Raw => "Every counter Pulse reads, as text.",
         }
     }
@@ -162,8 +163,20 @@ impl Tab {
     pub fn starts_group(self) -> bool {
         matches!(self, Tab::Gpu | Tab::Training | Tab::Processes | Tab::System)
     }
+    /// The tabs of this PC. Linux measures no frames, its log is not read here, and only some of its
+    /// desktops tell which program is in front.
+    pub fn shown() -> &'static [Tab] {
+        static SHOWN: std::sync::OnceLock<Vec<Tab>> = std::sync::OnceLock::new();
+        let here = |tab: &Tab| match tab {
+            Tab::Fps => sources::etw::AVAILABLE,
+            Tab::Reliability => sources::eventlog::AVAILABLE,
+            Tab::Screen => sources::front::possible(),
+            _ => true,
+        };
+        SHOWN.get_or_init(|| Tab::ALL.iter().copied().filter(here).collect())
+    }
     pub fn from_key(key: &str) -> Option<Tab> {
-        Tab::ALL.iter().copied().find(|t| t.key() == key.trim().to_ascii_lowercase())
+        Tab::shown().iter().copied().find(|t| t.key() == key.trim().to_ascii_lowercase())
     }
 }
 
@@ -191,6 +204,10 @@ pub struct TabState {
     pub bench_live_seq: u64,
     /// The large view of the running test.
     pub bench_stage: crate::bench_stage::Stage,
+    /// All runs of a test so far.
+    pub bench_past: crate::bench_past::View,
+    /// All results as one picture.
+    pub bench_card: crate::bench_card::View,
     pub actions: Actions,
     /// Board / dashboard layout editing.
     pub board_edit: bool,
@@ -255,6 +272,8 @@ impl Default for TabState {
             bench_textures: std::collections::HashMap::new(),
             bench_live_seq: 0,
             bench_stage: Default::default(),
+            bench_past: Default::default(),
+            bench_card: Default::default(),
             actions: Actions::default(),
             board_edit: false,
             board_drag: None,
@@ -277,6 +296,12 @@ impl Default for TabState {
 }
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// What is left of the visible part of a page that scrolls, below what stands on it already. The
+/// place where a page may draw is a little higher than the part that is shown.
+pub(crate) fn left_in_view(ui: &Ui) -> f32 {
+    ui.clip_rect().height() - 2.0 * ui.visuals().clip_rect_margin - (ui.cursor().top() - ui.min_rect().top())
+}
 
 /// Eased value animation capped at ~25 fps (egui's built-in animation
 /// repaints at full refresh rate, which costs CPU for a monitor that is
@@ -396,7 +421,8 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     // captions drawn under the sparkline may use the whole chip width
     let wide_painter = painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.right() - 6.0, rect.bottom())).intersect(painter.clip_rect()));
     let wide_w = rect.width() - 16.0;
-    text_painter.text(pos2(rect.left() + 9.0, rect.top() + 9.0), Align2::LEFT_CENTER, &chip.title, FontId::proportional(9.5), MUTED());
+    let (title, title_font) = fit_text(&text_painter, &chip.title, 9.5, 8.5, text_area.width() - 9.0, MUTED());
+    text_painter.text(pos2(rect.left() + 9.0, rect.top() + 9.0), Align2::LEFT_CENTER, title, title_font, MUTED());
     // rows adapt to the tile height: a short dashboard row keeps the value and one
     // caption instead of cutting the last line in half (the rest stays in the tooltip)
     let h = rect.height();
@@ -1466,20 +1492,18 @@ fn gpu_card(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
         }
     });
     ui.label(
-        RichText::new(format!(
-            "LUID {}  ·  vendor 0x{:04X} device 0x{:04X}  ·  dedicated {}  ·  shared {}",
-            gpu.luid,
-            gpu.vendor_id,
-            gpu.device_id,
-            fmt_gib(gpu.dedicated_total),
-            fmt_gib(gpu.shared_total)
-        ))
+        RichText::new(together([
+            if cfg!(windows) { format!("LUID {}", gpu.luid) } else { String::new() },
+            format!("vendor 0x{:04X} device 0x{:04X}", gpu.vendor_id, gpu.device_id),
+            format!("dedicated {}", fmt_gib(gpu.dedicated_total)),
+            format!("shared {}", fmt_gib(gpu.shared_total)),
+        ]))
         .size(10.0)
         .color(DIM()),
     );
     if gpu.asleep {
         ui.label(
-            RichText::new("Windows has switched this card off to save power. Pulse leaves it asleep; its readings come back as soon as a program uses it.")
+            RichText::new(here!("Windows has switched this card off to save power. Pulse leaves it asleep; its readings come back as soon as a program uses it."))
                 .size(11.0)
                 .color(BLUE),
         );
@@ -1512,7 +1536,7 @@ fn gpu_card(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
 }
 
 fn gpu_engines(ui: &mut Ui, gpu: &GpuSample) {
-    section(ui, "ENGINES", Some("Windows' own counters"));
+    section(ui, "ENGINES", Some(if cfg!(windows) { "Windows' own counters" } else { "as the driver counts them" }));
     if gpu.engines.is_empty() {
         ui.label(RichText::new("no engine activity reported").size(11.0).color(DIM()));
     }
@@ -1528,15 +1552,15 @@ fn gpu_engines(ui: &mut Ui, gpu: &GpuSample) {
         };
         hbar(ui, name, &format!("{pct:.1}%"), Some(pct / 100.0), color);
     }
-    if let Some(n) = &gpu.nvml {
+    if let Some(n) = gpu.nvml.as_ref().filter(|_| cfg!(windows)) {
         // always there, so that nothing below moves when the load comes and goes
         let seen = gpu.engines.iter().map(|(_, v)| *v).fold(0.0, f32::max);
         let hidden = n.gpu_util.is_some_and(|u| u as f32 > seen + 20.0);
         let text = if hidden { "Working now, but not counted here: trust the LOAD ring" } else { "CUDA work is not counted here: trust the LOAD ring" };
-        ui.add(egui::Label::new(RichText::new(text).size(10.5).color(if hidden { AMBER } else { DIM() })).truncate()).on_hover_text(format!(
+        ui.add(egui::Label::new(RichText::new(text).size(10.5).color(if hidden { AMBER } else { DIM() })).truncate()).on_hover_text(crate::words::here(format!(
             "The driver reports {} % work on the compute cores, Windows' counters see at most {seen:.0} %. With this driver, training and other CUDA programs do not reach the counters that Task Manager shows.",
             n.gpu_util.unwrap_or(0)
-        ));
+        )));
     }
     ui.add_space(4.0);
 }
@@ -1803,16 +1827,21 @@ fn cpu_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     flops_card(&mut flow, cx, state);
     let sm = &cx.info.smbios;
     flow.card(|ui| {
-        section(ui, "PROCESSOR (SMBIOS)", None);
-        let rows = vec![
+        section(ui, if sm.cpu_cores > 0 { "PROCESSOR (SMBIOS)" } else { "PROCESSOR" }, None);
+        let topology = &cx.info.specs.topology;
+        let (cores, threads) = if sm.cpu_cores > 0 { (sm.cpu_cores, sm.cpu_threads) } else { (topology.physical_cores, topology.logical) };
+        let mhz = |value: u32| if value > 0 { format!("{value} MHz") } else { String::new() };
+        let mut rows = vec![
             ("Model".to_owned(), if sm.cpu_version.is_empty() { cx.info.cpu_name.clone() } else { sm.cpu_version.clone() }),
             ("Socket".to_owned(), sm.cpu_socket.clone()),
-            ("Cores / threads".to_owned(), format!("{} / {}", sm.cpu_cores, sm.cpu_threads)),
+            ("Cores / threads".to_owned(), format!("{cores} / {threads}")),
             ("Logical processors (OS)".to_owned(), cx.info.logical_cpus.to_string()),
-            ("Max speed (SMBIOS)".to_owned(), format!("{} MHz", sm.cpu_max_mhz)),
-            ("Current speed (SMBIOS)".to_owned(), format!("{} MHz", sm.cpu_current_mhz)),
+            ("Max speed (SMBIOS)".to_owned(), mhz(sm.cpu_max_mhz)),
+            ("Current speed (SMBIOS)".to_owned(), mhz(sm.cpu_current_mhz)),
             ("Base frequency (OS)".to_owned(), cpu.base_mhz.map(|b| format!("{b:.0} MHz")).unwrap_or_else(dash)),
         ];
+        // what the firmware does not tell is left out
+        rows.retain(|(_, value)| !value.is_empty());
         kv_list(ui, "cpu_static", &rows);
     });
     thermal_card(&mut flow, cx);
@@ -1831,7 +1860,8 @@ const ZONE_COLORS: [Color32; 10] = [AMBER, BLUE, RED, NV_GREEN, PURPLE, CYAN, PI
 fn thermal_card(flow: &mut Flow, cx: &TabCtx) {
     let zones = &cx.snap.thermal;
     flow.card(|ui| {
-        section(ui, "ACPI THERMAL ZONES", Some(&format!("{} zones", zones.len())));
+        let title = if cfg!(windows) { "ACPI THERMAL ZONES" } else { "TEMPERATURES" };
+        section(ui, title, Some(&format!("{} zones", zones.len())));
         if let Some(turns) = cx.snap.fan_turns {
             fans_row(ui, turns);
         }
@@ -2087,7 +2117,8 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     flow.card(|ui| {
         section(ui, "MEMORY MODULES (SMBIOS)", Some(&format!("{} populated", modules.len())));
         if modules.is_empty() {
-            ui.label(RichText::new("no module information from firmware").size(11.0).color(DIM()));
+            let why = if cfg!(windows) { "no module information from firmware" } else { "This Linux shows them only to root: sudo dmidecode -t memory" };
+            ui.label(RichText::new(why).size(11.0).color(DIM()));
             return;
         }
         let width = ui.available_width();
@@ -2104,10 +2135,12 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 let slot = if width >= 600.0 { format!("{} {}", m.locator, m.bank) } else { m.locator.clone() };
                 mono(ui, &slot);
                 mono(ui, &fmt_gib(m.size_bytes));
-                mono(ui, &format!("{} {}", m.type_name, m.form_factor));
-                mono(ui, &format!("{} MT/s", m.speed_mts));
+                let speed = |mts: u32| if mts > 0 { format!("{mts} MT/s") } else { dash() };
+                let kind = format!("{} {}", m.type_name, m.form_factor);
+                mono(ui, if kind.trim().is_empty() { "\u{2014}" } else { kind.trim() });
+                mono(ui, &speed(m.speed_mts));
                 if with_conf {
-                    mono(ui, &format!("{} MT/s{}", m.configured_mts, if m.configured_mv > 0 { format!(" · {:.2} V", m.configured_mv as f32 / 1000.0) } else { String::new() }));
+                    mono(ui, &format!("{}{}", speed(m.configured_mts), if m.configured_mv > 0 { format!(" · {:.2} V", m.configured_mv as f32 / 1000.0) } else { String::new() }));
                 }
                 if with_maker {
                     ui.label(RichText::new(&m.manufacturer).size(11.0));
@@ -2119,7 +2152,7 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             }
         });
         if !(with_part && with_maker) {
-            for m in modules {
+            for m in modules.iter().filter(|m| !m.manufacturer.is_empty() || !m.part_number.is_empty()) {
                 ui.label(RichText::new(format!("{}: {} {}", m.locator, m.manufacturer, m.part_number)).size(10.0).color(DIM()));
             }
         }
@@ -2139,7 +2172,11 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
             section(
                 ui,
                 &if is_total { "ALL PHYSICAL DISKS".to_owned() } else { format!("PHYSICAL DISK {}", d.name) },
-                Some(if is_total { "PhysicalDisk(_Total)" } else { "PhysicalDisk" }),
+                Some(match () {
+                    _ if !cfg!(windows) => "/proc/diskstats",
+                    _ if is_total => "PhysicalDisk(_Total)",
+                    _ => "PhysicalDisk",
+                }),
             );
             ui.horizontal(|ui| {
                 let busy = d.busy_pct.map(|b| b.min(100.0));
@@ -2163,7 +2200,9 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
             });
             if let Some(h) = &d.health {
                 ui.add_space(4.0);
-                section(ui, "DRIVE HEALTH", Some(&format!("{} · {} · fw {} · S/N {}", h.model, h.bus_type, h.firmware, h.serial)));
+                let named = |name: &str, value: &str| if value.trim().is_empty() { String::new() } else { format!("{name}{value}") };
+                let about = together([h.model.clone(), h.bus_type.clone(), named("fw ", &h.firmware), named("S/N ", &h.serial)]);
+                section(ui, "DRIVE HEALTH", Some(&about));
                 let mut items = vec![
                     ("Temperature".to_owned(), h.temperature_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash)),
                     ("Warning / critical".to_owned(), format!("{} / {}", h.warning_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash), h.critical_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash))),
@@ -2184,7 +2223,7 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
                         ("Time over warning / critical temp".to_owned(), format!("{} / {} min", n.warning_temp_minutes, n.critical_temp_minutes)),
                     ]);
                 } else {
-                    items.push(("NVMe SMART".to_owned(), "not available (SATA/USB drive or access denied)".to_owned()));
+                    items.push(("NVMe health log".to_owned(), "not available".to_owned()));
                 }
                 stat_grid(ui, &format!("smart_{}", d.name), 4, &items);
             }
@@ -2317,8 +2356,8 @@ pub(crate) fn link_quality(ui: &mut Ui, cx: &TabCtx, compact: bool) {
 pub(crate) fn top_net_apps(ui: &mut Ui, cx: &TabCtx, n: usize, compact: bool) -> Option<(u32, String)> {
     let snap = cx.snap;
     if !snap.net_apps_available {
-        let why = if snap.fps.needs_admin || !cx.elevated {
-            "How much each program moves is known when Pulse runs as administrator."
+        let why = if snap.fps.needs_admin || !cx.elevated || !sources::etw::AVAILABLE {
+            crate::words::TRAFFIC_UNKNOWN
         } else {
             "How much each program moves is measured together with the FPS. Switch that on in the FPS tab."
         };
@@ -2505,7 +2544,7 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx) {
         crate::netwindow::answer_times(ui, cx);
     });
     flow.card(|ui| {
-        section(ui, "APPS USING BANDWIDTH", Some("measured by Windows · per program"));
+        section(ui, "APPS USING BANDWIDTH", cfg!(windows).then_some("measured by Windows · per program"));
         if let Some((pid, name)) = top_net_apps(ui, cx, 5, false) {
             open_network_at(ui, pid, name);
         }
@@ -2527,7 +2566,11 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx) {
             ui.horizontal_wrapped(|ui| {
                 tag(ui, if a.up { "UP" } else { "DOWN" }, if a.up { GREEN } else { DIM() });
                 ui.label(RichText::new(format!("{} ({})", a.name, a.kind)).size(11.0).color(if a.up { TEXT() } else { DIM() })).on_hover_text(&a.description);
-                ui.label(RichText::new(format!("{}  ·  {}  ·  gw {}  ·  dns {}  ·  {}", a.addresses.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" "), a.mac, a.gateways.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" "), a.dns_servers.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" "), if a.dhcp { "DHCP" } else { "static" })).size(10.0).color(MUTED()));
+                let list = |name: &str, ips: &[std::net::IpAddr]| if ips.is_empty() { String::new() } else { format!("{name}{}", ips.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" ")) };
+                // Linux does not say where an address came from
+                let way = if !cfg!(windows) || a.addresses.is_empty() { "" } else if a.dhcp { "DHCP" } else { "static" };
+                let words = together([list("", &a.addresses), a.mac.clone(), list("gw ", &a.gateways), list("dns ", &a.dns_servers), way.to_owned()]);
+                ui.label(RichText::new(words).size(10.0).color(MUTED()));
             });
         }
     });
@@ -2539,7 +2582,7 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx) {
     for n in &snap.nets {
         flow.card(|ui| {
             let bw = n.bandwidth_bps.unwrap_or(0.0);
-            section(ui, &n.name.to_uppercase(), Some(&if bw > 0.0 { format!("link {}", fmt_link(bw)) } else { "link down / unknown speed".to_owned() }));
+            section(ui, &n.name.to_uppercase(), Some(&link_words(n.bandwidth_bps)));
             let rx = n.rx_bps.unwrap_or(0.0);
             let tx = n.tx_bps.unwrap_or(0.0);
             hbar(ui, "Receive", &fmt_net_rate(rx), (bw > 0.0).then(|| (rx / bw) as f32), GREEN);
@@ -2587,62 +2630,74 @@ fn power_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             battery_bar(ui, pw, cx.snap.charge_limit(), vec2(ui.available_width(), 58.0));
             ui.add_space(4.0);
         }
-        ui.columns(4, |cols| {
-            let pct = pw.battery_pct.map(|p| p as f32);
-            cols[0].vertical_centered(|ui| {
-                let f = pct.map(|p| anim(ui, Id::new("pw_ring_pct"), p / 100.0));
-                ring_gauge(
-                    ui,
-                    74.0,
-                    f,
-                    pct.map(|p| if p < 20.0 { RED } else { GREEN }).unwrap_or(MUTED()),
-                    &pct.map(|p| format!("{p:.0}%")).unwrap_or_else(dash),
-                    "BATTERY",
-                    &pw.battery_life_s.map(|s| format!("{} left", fmt_duration(s as f64))).unwrap_or_else(|| if pw.battery_present { "no estimate".to_owned() } else { "no battery".to_owned() }),
-                );
+        let columns = match (pw.battery_present, pw.gpu_power_w) {
+            (true, _) => 4,
+            // a PC without a battery has nothing to show in the first three rings
+            (false, Some(_)) => 1,
+            (false, None) => 0,
+        };
+        let gpu_ring = |ui: &mut Ui| {
+            let gpu = pw.gpu_power_w;
+            let f = gpu.map(|g| anim(ui, Id::new("pw_ring_gpu"), g / 100.0));
+            ring_gauge(ui, 74.0, f, NV_GREEN, &gpu.map(|g| format!("{g:.1} W")).unwrap_or_else(dash), "GPU POWER", "NVML, all NVIDIA GPUs");
+        };
+        if columns == 1 {
+            ui.vertical_centered(gpu_ring);
+        }
+        if columns == 4 {
+            ui.columns(4, |cols| {
+                let pct = pw.battery_pct.map(|p| p as f32);
+                cols[0].vertical_centered(|ui| {
+                    let f = pct.map(|p| anim(ui, Id::new("pw_ring_pct"), p / 100.0));
+                    ring_gauge(
+                        ui,
+                        74.0,
+                        f,
+                        pct.map(|p| if p < 20.0 { RED } else { GREEN }).unwrap_or(MUTED()),
+                        &pct.map(|p| format!("{p:.0}%")).unwrap_or_else(dash),
+                        "BATTERY",
+                        &pw.battery_life_s.map(|s| format!("{} left", fmt_duration(s as f64))).unwrap_or_else(|| if pw.battery_present { "no estimate".to_owned() } else { "no battery".to_owned() }),
+                    );
+                });
+                let rate = pw.battery.as_ref().and_then(|b| b.rate_mw).map(|r| r as f32 / 1000.0);
+                let max_rate = bs.designed_mwh.map(|d| d as f32 / 1000.0 / 2.0).unwrap_or(60.0).max(10.0);
+                cols[1].vertical_centered(|ui| {
+                    let f = rate.map(|r| anim(ui, Id::new("pw_ring_rate"), r.abs() / max_rate));
+                    ring_gauge(
+                        ui,
+                        74.0,
+                        f,
+                        if rate.unwrap_or(0.0) > 0.0 { GREEN } else { ORANGE },
+                        &rate.map(|r| format!("{:.1} W", r.abs())).unwrap_or_else(dash),
+                        match rate {
+                            Some(r) if r > 0.05 => "CHARGE RATE",
+                            Some(r) if r < -0.05 => "SYSTEM DRAW",
+                            _ => "RATE",
+                        },
+                        "battery class driver",
+                    );
+                });
+                let health = match (bs.full_charged_mwh, bs.designed_mwh) {
+                    (Some(f), Some(d)) if d > 0 => Some(f as f32 / d as f32),
+                    _ => None,
+                };
+                cols[2].vertical_centered(|ui| {
+                    let f = health.map(|h| anim(ui, Id::new("pw_ring_health"), h));
+                    ring_gauge(
+                        ui,
+                        74.0,
+                        f,
+                        health.map(|h| if h < 0.6 { RED } else if h < 0.8 { AMBER } else { TEAL }).unwrap_or(MUTED()),
+                        &health.map(|h| format!("{:.0}%", h * 100.0)).unwrap_or_else(dash),
+                        "HEALTH",
+                        &format!("full {} / design {}", bs.full_charged_mwh.map(|v| format!("{:.1} Wh", v as f32 / 1000.0)).unwrap_or_else(dash), bs.designed_mwh.map(|v| format!("{:.1} Wh", v as f32 / 1000.0)).unwrap_or_else(dash)),
+                    );
+                });
+                cols[3].vertical_centered(gpu_ring);
             });
-            let rate = pw.battery.as_ref().and_then(|b| b.rate_mw).map(|r| r as f32 / 1000.0);
-            let max_rate = bs.designed_mwh.map(|d| d as f32 / 1000.0 / 2.0).unwrap_or(60.0).max(10.0);
-            cols[1].vertical_centered(|ui| {
-                let f = rate.map(|r| anim(ui, Id::new("pw_ring_rate"), r.abs() / max_rate));
-                ring_gauge(
-                    ui,
-                    74.0,
-                    f,
-                    if rate.unwrap_or(0.0) > 0.0 { GREEN } else { ORANGE },
-                    &rate.map(|r| format!("{:.1} W", r.abs())).unwrap_or_else(dash),
-                    match rate {
-                        Some(r) if r > 0.05 => "CHARGE RATE",
-                        Some(r) if r < -0.05 => "SYSTEM DRAW",
-                        _ => "RATE",
-                    },
-                    "battery class driver",
-                );
-            });
-            let health = match (bs.full_charged_mwh, bs.designed_mwh) {
-                (Some(f), Some(d)) if d > 0 => Some(f as f32 / d as f32),
-                _ => None,
-            };
-            cols[2].vertical_centered(|ui| {
-                let f = health.map(|h| anim(ui, Id::new("pw_ring_health"), h));
-                ring_gauge(
-                    ui,
-                    74.0,
-                    f,
-                    health.map(|h| if h < 0.6 { RED } else if h < 0.8 { AMBER } else { TEAL }).unwrap_or(MUTED()),
-                    &health.map(|h| format!("{:.0}%", h * 100.0)).unwrap_or_else(dash),
-                    "HEALTH",
-                    &format!("full {} / design {}", bs.full_charged_mwh.map(|v| format!("{:.1} Wh", v as f32 / 1000.0)).unwrap_or_else(dash), bs.designed_mwh.map(|v| format!("{:.1} Wh", v as f32 / 1000.0)).unwrap_or_else(dash)),
-                );
-            });
-            cols[3].vertical_centered(|ui| {
-                let gpu = pw.gpu_power_w;
-                let f = gpu.map(|g| anim(ui, Id::new("pw_ring_gpu"), g / 100.0));
-                ring_gauge(ui, 74.0, f, NV_GREEN, &gpu.map(|g| format!("{g:.1} W")).unwrap_or_else(dash), "GPU POWER", "NVML, all NVIDIA GPUs");
-            });
-        });
+        }
         let b = pw.battery.as_ref();
-        let items = vec![
+        let mut items = vec![
             ("Voltage".to_owned(), b.and_then(|b| b.voltage_mv).map(|v| format!("{:.3} V", v as f32 / 1000.0)).unwrap_or_else(dash)),
             ("Remaining capacity".to_owned(), b.and_then(|b| b.capacity_mwh).map(|c| format!("{:.2} Wh", c as f32 / 1000.0)).unwrap_or_else(dash)),
             ("Estimated time".to_owned(), b.and_then(|b| b.estimated_time_s).map(|s| fmt_duration(s as f64)).unwrap_or_else(dash)),
@@ -2656,6 +2711,10 @@ fn power_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ("Energy saver".to_owned(), if pw.energy_saver { "on".to_owned() } else { "off".to_owned() }),
             ("Power meter (EMI)".to_owned(), pw.power_meter_w.map(|w| format!("{w:.2} W")).unwrap_or_else(|| "not reporting".to_owned())),
         ];
+        if !pw.battery_present {
+            const OF_BATTERY: usize = 8;
+            items.drain(..OF_BATTERY);
+        }
         stat_grid(ui, "power_stats", 4, &items);
         ui.add_space(4.0);
         fill_history(
@@ -2741,21 +2800,25 @@ fn system_tab(ui: &mut Ui, cx: &TabCtx) {
     });
     flow.card(|ui| {
         section(ui, "HARDWARE (SMBIOS)", None);
+        let topology = &info.specs.topology;
+        let (cores, threads) = if sm.cpu_cores > 0 { (sm.cpu_cores, sm.cpu_threads) } else { (topology.physical_cores, topology.logical) };
+        let memory = if sm.memory.is_empty() {
+            format!("{} in use by the system", fmt_gib(cx.snap.mem.total))
+        } else {
+            format!(
+                "{} in {} module(s){}",
+                fmt_gib(sm.memory.iter().map(|m| m.size_bytes).sum()),
+                sm.memory.len(),
+                sm.memory.first().map(|m| format!(" · {} {} MT/s", m.type_name, m.speed_mts)).unwrap_or_default()
+            )
+        };
         let rows = vec![
             ("System".to_owned(), format!("{} {}", sm.machine(), sm.sys_version).trim().to_owned()),
             ("Mainboard".to_owned(), format!("{} {}", sm.board_manufacturer, sm.board_product).trim().to_owned()),
             ("BIOS".to_owned(), format!("{} {} ({})", sm.bios_vendor, sm.bios_version, sm.bios_date).trim().to_owned()),
             ("Processor".to_owned(), if sm.cpu_version.is_empty() { info.cpu_name.clone() } else { sm.cpu_version.clone() }),
-            ("Cores / threads".to_owned(), format!("{} / {} (OS sees {} logical)", sm.cpu_cores, sm.cpu_threads, info.logical_cpus)),
-            (
-                "Memory".to_owned(),
-                format!(
-                    "{} in {} module(s){}",
-                    fmt_gib(sm.memory.iter().map(|m| m.size_bytes).sum()),
-                    sm.memory.len(),
-                    sm.memory.first().map(|m| format!(" · {} {} MT/s", m.type_name, m.speed_mts)).unwrap_or_default()
-                ),
-            ),
+            ("Cores / threads".to_owned(), format!("{cores} / {threads} (OS sees {} logical)", info.logical_cpus)),
+            ("Memory".to_owned(), memory),
         ];
         kv_list(ui, "sys_hw", &rows);
     });
@@ -2764,7 +2827,7 @@ fn system_tab(ui: &mut Ui, cx: &TabCtx) {
         for gpu in &cx.snap.gpus {
             let mut rows = vec![
                 ("Adapter".to_owned(), format!("{} ({})", gpu.name, gpu.vendor)),
-                ("IDs".to_owned(), format!("vendor 0x{:04X} · device 0x{:04X} · LUID {}", gpu.vendor_id, gpu.device_id, gpu.luid)),
+                ("IDs".to_owned(), format!("vendor 0x{:04X} · device 0x{:04X}{}", gpu.vendor_id, gpu.device_id, if cfg!(windows) { format!(" · LUID {}", gpu.luid) } else { String::new() })),
                 ("Memory".to_owned(), format!("dedicated {} · shared {}", fmt_gib(gpu.dedicated_total), fmt_gib(gpu.shared_total))),
             ];
             if let Some(n) = &gpu.nvml {
@@ -2894,19 +2957,19 @@ pub(crate) fn fps_controls(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let fps = &cx.snap.fps;
     let want = cx.want_fps.load(Relaxed);
     let (pill, color, text, button) = if fps.running {
-        ("On", GREEN, "Every DirectX, Vulkan and OpenGL program is measured from Windows' own events; nothing is put into the games.".to_owned(), "Switch off")
+        ("On", GREEN, here!("Every DirectX, Vulkan and OpenGL program is measured from Windows' own events; nothing is put into the games.").to_owned(), "Switch off")
     } else if want && fps.needs_admin {
-        ("Needs administrator", AMBER, "Windows shows these events to administrators only. Pulse closes and opens again at the same place.".to_owned(), "Restart as administrator")
+        (here!("Needs administrator"), AMBER, here!("Windows shows these events to administrators only. Pulse closes and opens again at the same place.").to_owned(), here!("Restart as administrator"))
     } else if want {
         match fps.error {
-            Some(code) => ("Not possible", RED, format!("Windows refused the measurement (error {code})."), "Switch off"),
+            Some(code) => ("Not possible", RED, crate::words::here(format!("Windows refused the measurement (error {code}).")), "Switch off"),
             None => ("Starting", MUTED(), "One moment.".to_owned(), "Switch off"),
         }
     } else {
         let text = if cx.elevated {
             "Off keeps Pulse at its lightest."
         } else {
-            "Off keeps Pulse at its lightest. To switch it on, Pulse opens again as administrator; Windows asks first."
+            here!("Off keeps Pulse at its lightest. To switch it on, Pulse opens again as administrator; Windows asks first.")
         };
         ("Off", DIM(), text.to_owned(), "Switch on")
     };
@@ -2933,7 +2996,7 @@ pub(crate) fn fps_controls(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             }
         }
         if state.relaunch_failed {
-            ui.label(RichText::new("The Windows question was answered with No.").size(10.5).color(RED));
+            ui.label(RichText::new(here!("The Windows question was answered with No.")).size(10.5).color(RED));
         }
     });
     if ui.available_height() >= 30.0 {
@@ -2956,7 +3019,7 @@ fn flops_card(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
         }
     }
     let cpu = &cx.snap.cpu;
-    let cores = cx.info.smbios.cpu_cores.max(1) as f64;
+    let cores = if cx.info.smbios.cpu_cores > 0 { cx.info.smbios.cpu_cores } else { cx.info.specs.topology.physical_cores }.max(1) as f64;
     let threads = cx.info.logical_cpus.max(1) as f64;
     let freq = cpu.freq_mhz.unwrap_or(cpu.base_mhz.unwrap_or(0.0)) as f64 * 1e6;
     #[cfg(target_arch = "x86_64")]

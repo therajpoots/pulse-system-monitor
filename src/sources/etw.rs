@@ -433,6 +433,9 @@ pub enum FpsStatus {
     Off,
 }
 
+/// Frames can be measured here.
+pub const AVAILABLE: bool = true;
+
 pub fn is_elevated() -> bool {
     unsafe { IsUserAnAdmin() != 0 }
 }
