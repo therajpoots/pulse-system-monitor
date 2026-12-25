@@ -39,6 +39,8 @@ pub struct Flow<'a> {
     index: usize,
     /// The next card may be as low as this, see `yielding`.
     least: Option<f32>,
+    /// How many rows of each card can take more height, in the frame before and in this one.
+    airy: [Vec<usize>; 2],
 }
 
 /// Number of card columns that fit in `width` points.
@@ -73,6 +75,50 @@ pub fn flow_flex(ui: &Ui, min_height: f32) {
         let current: f32 = d.get_temp(id).unwrap_or(0.0);
         d.insert_temp(id, current.max(min_height));
     });
+}
+
+/// The height that a card has beyond what is in it, for its rows to take.
+#[derive(Clone, Copy, Default)]
+struct Air {
+    /// For every row that can use it.
+    each: f32,
+    /// How many can, and what they have taken together.
+    rows: usize,
+    taken: f32,
+}
+
+const AIR: &str = "flow_air";
+
+/// More height for a row of a card (a bar, a large number), at most this much. A card that is
+/// higher than what is in it is filled to its end that way. 0 anywhere else.
+pub fn air(ui: &Ui, most: f32) -> f32 {
+    let each = air_for(ui, 1, most);
+    air_taken(ui, each);
+    each
+}
+
+/// `air` for each of several rows that are drawn in one go; `air_taken` tells what became of it.
+pub fn air_for(ui: &Ui, rows: usize, most: f32) -> f32 {
+    ui.data_mut(|d| {
+        let id = egui::Id::new(AIR);
+        let Some(mut air) = d.get_temp::<Air>(id) else { return 0.0 };
+        air.rows += rows;
+        d.insert_temp(id, air);
+        air.each.min(most)
+    })
+}
+
+/// By how much the card has become higher with what `air_for` gave.
+pub fn air_taken(ui: &Ui, height: f32) {
+    if height > 0.0 {
+        ui.data_mut(|d| {
+            let id = egui::Id::new(AIR);
+            if let Some(mut air) = d.get_temp::<Air>(id) {
+                air.taken += height;
+                d.insert_temp(id, air);
+            }
+        });
+    }
 }
 
 /// Which column a card is pinned to: `Some(true)` = the rightmost, `Some(false)` = the leftmost.
@@ -120,24 +166,42 @@ fn cut_height(heights: &[f32], space: f32) -> f32 {
     f32::INFINITY
 }
 
-/// What a column of cards loses: the points that are cut away with something for every card that is
-/// cut, and the points that those are missing which may scroll.
-fn loss(cards: &[usize], sizes: &[Size], gap: f32, avail: f32) -> (f32, f32) {
-    const PER_CARD: f32 = 30.0;
-    if cards.is_empty() {
-        return (0.0, 0.0);
+/// What a column of cards loses, in points.
+#[derive(Clone, Copy, Default)]
+struct Loss {
+    /// What is cut away, with something for every card that is cut.
+    cut: f32,
+    /// What those are missing that may scroll.
+    missing: f32,
+    /// What no card can use.
+    unused: f32,
+}
+
+impl Loss {
+    fn of(cards: &[usize], sizes: &[Size], gap: f32, avail: f32) -> Self {
+        const PER_CARD: f32 = 30.0;
+        if cards.is_empty() {
+            return Self::default();
+        }
+        let space = avail - gap * (cards.len() as f32 - 1.0);
+        let least: Vec<f32> = cards.iter().map(|&i| sizes[i].least).collect();
+        let limit = cut_height(&least, space);
+        let cut = least.iter().filter(|h| **h > limit).map(|h| h - limit + PER_CARD).sum();
+        let wishes: f32 = cards.iter().map(|&i| sizes[i].wish()).sum();
+        let rest = (space - least.iter().sum::<f32>()).max(0.0) - wishes;
+        let unused = if cards.iter().any(|&i| sizes[i].elastic()) { 0.0 } else { rest.max(0.0) };
+        Self { cut, missing: (-rest).max(0.0), unused }
     }
-    let space = avail - gap * (cards.len() as f32 - 1.0);
-    let least: Vec<f32> = cards.iter().map(|&i| sizes[i].least).collect();
-    let limit = cut_height(&least, space);
-    let cut = least.iter().filter(|h| **h > limit).map(|h| h - limit + PER_CARD).sum();
-    let wishes: f32 = cards.iter().map(|&i| sizes[i].wish()).sum();
-    (cut, (wishes - (space - least.iter().sum::<f32>()).max(0.0)).max(0.0))
+
+    /// A cut is worst, blank space the least.
+    fn sum(self) -> f32 {
+        self.cut + 0.25 * self.missing + 0.2 * self.unused
+    }
 }
 
 /// What all columns cut away; 0 when every card has the room it needs.
 fn cut_away(columns: &[Vec<usize>], sizes: &[Size], gap: f32, avail: f32) -> f32 {
-    columns.iter().map(|cards| loss(cards, sizes, gap, avail).0).sum()
+    columns.iter().map(|cards| Loss::of(cards, sizes, gap, avail).cut).sum()
 }
 
 /// The columns the cards go to: pinned ones to their side, every other to the shortest so far.
@@ -171,19 +235,16 @@ fn arrange(sizes: &[Size], n: usize, gap: f32, avail: f32) -> Vec<Vec<usize>> {
     columns
 }
 
-/// Moves single cards to other columns, or lets two change places, as long as less is cut that way.
-/// The very first card stays where the reading begins, and no column is emptied.
+/// Moves single cards to other columns, or lets two change places, as long as less is cut or less
+/// stays empty that way. The very first card stays where the reading begins, and no column is emptied.
 fn improve(columns: &mut Vec<Vec<usize>>, sizes: &[Size], gap: f32, avail: f32) {
     // it has to be worth the change
     const LEAST: f32 = 12.0;
-    let bad = |columns: &[Vec<usize>]| -> f32 {
-        let of = |cards: &Vec<usize>| loss(cards, sizes, gap, avail);
-        columns.iter().map(of).map(|(cut, missing)| cut + 0.25 * missing).sum()
-    };
+    let bad = |columns: &[Vec<usize>]| -> f32 { columns.iter().map(|cards| Loss::of(cards, sizes, gap, avail).sum()).sum() };
     let mut now = bad(columns);
     for _ in 0..sizes.len() * 2 {
         if now < LEAST {
-            return;
+            break;
         }
         let mut best: Option<(f32, Vec<Vec<usize>>)> = None;
         let mut consider = |mut next: Vec<Vec<usize>>| {
@@ -217,10 +278,12 @@ fn improve(columns: &mut Vec<Vec<usize>>, sizes: &[Size], gap: f32, avail: f32) 
                 }
             }
         }
-        let Some((of_next, next)) = best else { return };
+        let Some((of_next, next)) = best else { break };
         now = of_next;
         *columns = next;
     }
+    // read from left to right
+    columns.sort_by_key(|cards| cards.first().copied());
 }
 
 /// The heights of the cards of one column. One that is too full cuts its tallest cards; one with
@@ -328,6 +391,7 @@ impl<'a> Flow<'a> {
         let id = parent.id().with("flow_heights").with(salt).with(n);
         let (prev, prev_n): (Vec<Size>, usize) = parent.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
         let prev_cols: Vec<usize> = parent.ctx().data(|d| d.get_temp(id.with("cols"))).unwrap_or_default();
+        let airy: Vec<usize> = parent.ctx().data(|d| d.get_temp(id.with("airy"))).unwrap_or_default();
         let pinned = prev.iter().any(|size| size.pin.is_some());
         let n = n.max(1);
         // full screen: the fewest columns that hold the cards at their natural height (a few short
@@ -354,8 +418,10 @@ impl<'a> Flow<'a> {
                     k
                 } else {
                     fitted.thought = thought;
-                    // a pinned card means "keep it on one side": never a single column then
-                    let least = if pinned && max_n >= 2 { 2 } else { 1 };
+                    // a pinned card means "keep it on one side": never a single column then, and
+                    // no line of text is read well across a whole large screen
+                    let wide = rect.width() > 1100.0 && prev.len() > 2;
+                    let least = if (pinned || wide) && max_n >= 2 { 2 } else { 1 };
                     let floor = fitted.floor.clamp(least, max_n);
                     let col_width = |cols: usize| (rect.width() - gap * (cols as f32 - 1.0)) / cols as f32;
                     // heights were measured at the current column width; text re-wraps when the
@@ -447,6 +513,7 @@ impl<'a> Flow<'a> {
             cols: Vec::new(),
             index: 0,
             least: None,
+            airy: [airy, Vec::new()],
         }
     }
 
@@ -510,6 +577,7 @@ impl<'a> Flow<'a> {
             self.parent.painter().add(background);
             self.measured.push(known);
             self.cols.push(col);
+            self.airy[1].push(self.airy[0].get(i).copied().unwrap_or(0));
             if slot_h.is_none() {
                 self.bottoms[col] = logical_top + height + self.gap;
             }
@@ -536,7 +604,19 @@ impl<'a> Flow<'a> {
         if self.zoomable {
             zoom::begin_card(self.parent);
         }
-        self.parent.ctx().data_mut(|d| d.remove_temp::<f32>(egui::Id::new("flow_flex_hint")));
+        // rows that can use it share the height which the card has to spare, in half points
+        let spare = match (slot_h, self.prev.get(i)) {
+            (Some(height), Some(size)) if !size.elastic() => (height - size.full).max(0.0),
+            _ => 0.0,
+        };
+        let each = match self.airy[0].get(i) {
+            Some(rows) if *rows > 0 => (spare / *rows as f32 * 2.0).floor() / 2.0,
+            _ => 0.0,
+        };
+        self.parent.ctx().data_mut(|d| {
+            d.remove_temp::<f32>(egui::Id::new("flow_flex_hint"));
+            d.insert_temp(egui::Id::new(AIR), Air { each, ..Air::default() });
+        });
         let (content_h, cut) = if needs_scroll {
             child.spacing_mut().scroll = egui::style::ScrollStyle::floating();
             let width = inner.width();
@@ -560,8 +640,10 @@ impl<'a> Flow<'a> {
             crate::layoutlog::card(content_h, inner.height());
         }
         let hint: Option<f32> = self.parent.ctx().data_mut(|d| d.remove_temp(egui::Id::new("flow_flex_hint")));
+        let air: Air = self.parent.ctx().data_mut(|d| d.remove_temp(egui::Id::new(AIR))).unwrap_or_default();
+        self.airy[1].push(air.rows);
         let with_edge = |height: f32| (height.max(12.0) + 2.0 * margin.y).round();
-        let natural = with_edge(content_h);
+        let natural = with_edge(content_h - air.taken);
         let size = match (hint, least) {
             // content for any height: its minimum is what the layout plans with
             (Some(min_h), _) if self.fit.is_some() => Size { least: with_edge(min_h), full: f32::INFINITY, pin },
@@ -626,9 +708,15 @@ impl Drop for Flow<'_> {
             let cols = std::mem::take(&mut self.cols);
             let id = self.id.with("cols");
             self.parent.ctx().data_mut(|d| d.insert_temp(id, cols));
+            let [before, airy] = std::mem::take(&mut self.airy);
+            let other_rows = before != airy;
+            if other_rows {
+                let id = self.id.with("airy");
+                self.parent.ctx().data_mut(|d| d.insert_temp(id, airy));
+            }
             // another frame only while the measurements still move (first frames of a tab);
             // a settled layout must not keep the window redrawing
-            if self.fit.is_some() && (changed || self.slots.is_empty()) {
+            if self.fit.is_some() && (changed || other_rows || self.slots.is_empty()) {
                 self.parent.ctx().request_repaint();
             }
         }
@@ -676,6 +764,23 @@ mod tests {
         let mut columns = vec![vec![0, 3], vec![1, 2]];
         improve(&mut columns, &sizes, GAP, 400.0);
         assert_eq!(columns, [vec![0, 3], vec![1, 2]]);
+    }
+
+    #[test]
+    fn a_card_for_any_height_goes_where_most_is_empty() {
+        // the page of the local network before its first run: a list half as high as the page beside
+        // the graphs
+        let sizes = [fixed(90.0), fixed(70.0), elastic(190.0), fixed(180.0), fixed(60.0)];
+        let columns = arrange(&sizes, 2, GAP, 610.0);
+        assert_eq!(columns, [vec![0, 1, 3, 4], vec![2]]);
+        // facts that may scroll fill a column as well
+        let facts = Size { least: 150.0, ..fixed(410.0) };
+        let sizes = [elastic(390.0), fixed(396.0), fixed(298.0), fixed(369.0), fixed(274.0), facts];
+        let columns = arrange(&sizes, 4, GAP, 614.0);
+        assert_eq!(cut_away(&columns, &sizes, GAP, 614.0), 0.0);
+        let unused: f32 = columns.iter().map(|cards| Loss::of(cards, &sizes, GAP, 614.0).unused).sum();
+        assert!(unused < 280.0, "{unused} points of {columns:?} stay empty");
+        assert!(columns.is_sorted_by_key(|cards| cards[0]), "{columns:?} are read from left to right");
     }
 
     #[test]

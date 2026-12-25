@@ -1,5 +1,19 @@
 # What is new
 
+## 0.7.2 - 2026-12-25
+
+The benchmark pages use the whole screen, like all others.
+
+### New
+
+- **Live drives:** the storage benchmark shows what all drives are doing right now, because one that is busy with something else measures slower
+
+### Better
+
+- **No card stands half empty on a large screen:** numbers, bars, pictures and lists of facts take the height their card has, and cards move to the column that would stay empty
+- The pictures of the graphics test fill their card, and none of them is cut
+- The live graphs of a network page are all equally high
+
 ## 0.7.1 - 2026-12-25
 
 Every page looked at again, in every size of the window: what was cut has room now, and what stood half empty is filled.
