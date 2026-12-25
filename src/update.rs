@@ -349,6 +349,18 @@ mod tests {
         assert!(!is_newer("0.6.0-beta1", "0.5.0") && !is_newer("latest", "0.5.0") && !is_newer("", "0.5.0") && !is_newer("1.2.3.4", "0.5.0"));
     }
 
+    /// Windows shows the one in the resources, and every PC compares it with the newest release.
+    #[test]
+    fn the_file_says_the_same_version() {
+        let (resources, version) = (include_str!("../assets/pulse.rc"), env!("CARGO_PKG_VERSION"));
+        for key in ["FileVersion", "ProductVersion"] {
+            assert!(resources.contains(&format!("\"{key}\", \"{version}\"")), "{key} in assets/pulse.rc is not {version}");
+        }
+        let numbers = version.replace('.', ",") + ",0";
+        assert_eq!(resources.matches(&format!("VERSION {numbers}")).count(), 2, "FILEVERSION and PRODUCTVERSION are not {numbers}");
+        assert!(include_str!("../CHANGELOG.md").contains(&format!("\n## {version} - ")), "CHANGELOG.md says nothing about {version}");
+    }
+
     #[test]
     fn github_is_understood() {
         let release = read(&answer("v9.1.0", "https://example.com/Pulse.exe", "AB")).unwrap();
