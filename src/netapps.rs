@@ -24,6 +24,7 @@ use crate::table::{numbers, unless_zero, words, Clicks, Column, Pen, Sort, Table
 use crate::tabs::{anim, TabCtx, TabState};
 use crate::tabs_processes::nothing_to_show;
 use crate::theme::*;
+use crate::trust::{self, Seal};
 use crate::widgets::*;
 use crate::{owners, zoom};
 
@@ -185,6 +186,8 @@ struct App {
     key: String,
     path: String,
     origin: &'static str,
+    /// The signature of its file, once it has been read.
+    seal: Option<Seal>,
     /// Open connections, the ones to the internet among them, and ports that wait for somebody.
     links: usize,
     internet: usize,
@@ -207,6 +210,7 @@ impl App {
             name,
             path: String::new(),
             origin: "",
+            seal: None,
             links: 0,
             internet: 0,
             listening: 0,
@@ -226,6 +230,15 @@ impl App {
         self.talker.as_ref().map(|t| t.bytes).unwrap_or_default()
     }
 
+    /// What is wrong with its signature; nothing as long as that is not known.
+    fn doubt(&self) -> &'static str {
+        match &self.seal {
+            Some(Seal::None) => "not signed",
+            Some(Seal::Broken(..)) => "signature not valid",
+            _ => "",
+        }
+    }
+
     fn matches(&self, words: &str) -> bool {
         words.is_empty() || self.key.contains(words) || self.path.to_lowercase().contains(words) || self.pid.to_string() == words
     }
@@ -233,7 +246,7 @@ impl App {
     /// One line of the measured table.
     fn draw_live(&self, pen: &mut Pen) {
         let t = self.talker.as_ref();
-        pen.process(self.pid, &self.name, "");
+        pen.process(self.pid, &self.name, self.doubt());
         match self.habit {
             _ if self.ended() => pen.tag("ended", DIM()),
             Some(habit) => pen.tag(habit.word(), habit.color()),
@@ -260,7 +273,7 @@ impl App {
 
     /// One line when only the connections are known.
     fn draw_plain(&self, pen: &mut Pen) {
-        pen.process(self.pid, &self.name, "");
+        pen.process(self.pid, &self.name, self.doubt());
         pen.colored(if self.origin.is_empty() { NOTHING } else { self.origin }, origin_color(self.origin));
         for n in [self.links, self.internet, self.listening] {
             pen.number(&unless_zero(n as f64, || n.to_string()));
@@ -271,6 +284,12 @@ impl App {
         let mut tip = format!("{} (ID {})", self.name, self.pid);
         if !self.path.is_empty() {
             tip += &format!("\n{}", self.path);
+        }
+        match &self.seal {
+            Some(Seal::Good(signer)) if !signer.is_empty() => tip += &format!("\nSigned by {signer}"),
+            Some(Seal::None) => tip += "\nNot signed: nobody vouches for this file. Many small tools are harmless all the same.",
+            Some(seal @ Seal::Broken(..)) => tip += &format!("\nSignature: {}", seal.words()),
+            _ => {}
         }
         if let (Some(habit), Some(t)) = (self.habit.filter(|_| !self.ended()), &self.talker) {
             tip += &format!("\n{}\n{}", habit.sentence(t), habit.meaning());
@@ -337,10 +356,11 @@ enum Pick {
     Internet,
     Listening,
     Unusual,
+    Unsigned,
 }
 
 impl Pick {
-    const ALL: [(Pick, &'static str, &'static str); 7] = [
+    const ALL: [(Pick, &'static str, &'static str); 8] = [
         (Pick::All, "All", "Every program with traffic or an open connection."),
         (Pick::Now, "Active now", "Programs that send or receive at this moment."),
         (Pick::Uploads, "Uploads nonstop", "Programs that have been sending for at least 45 seconds without a pause."),
@@ -348,6 +368,7 @@ impl Pick {
         (Pick::Internet, "On the internet", "Programs with an open connection outside your own network."),
         (Pick::Listening, "Listening", "Programs that wait for others to connect to this PC."),
         (Pick::Unusual, "Unusual place", "Programs that run from TEMP, Downloads, the Desktop or another computer."),
+        (Pick::Unsigned, "Not signed", "Programs without a valid signature: nobody vouches for their files."),
     ];
 
     fn shows(self, app: &App) -> bool {
@@ -359,6 +380,7 @@ impl Pick {
             Pick::Internet => app.internet > 0,
             Pick::Listening => app.listening > 0,
             Pick::Unusual => unusual(app.origin),
+            Pick::Unsigned => !app.doubt().is_empty() && !app.ended(),
         }
     }
 }
@@ -589,7 +611,7 @@ pub struct Lists {
     apps: Vec<App>,
     rows: Vec<usize>,
     order: Vec<u32>,
-    counts: [usize; 7],
+    counts: [usize; 8],
     links: Vec<Link>,
     link_rows: Vec<usize>,
     side_counts: [usize; 4],
@@ -619,7 +641,7 @@ impl Default for Lists {
             apps: Vec::new(),
             rows: Vec::new(),
             order: Vec::new(),
-            counts: [0; 7],
+            counts: [0; 8],
             links: Vec::new(),
             link_rows: Vec::new(),
             side_counts: [0; 4],
@@ -707,6 +729,7 @@ impl Lists {
                 app.origin = here!("Windows");
             } else if let Some(path) = appicon::path_of(ctx, app.pid, &app.name) {
                 app.origin = program_origin(&path);
+                app.seal = trust::seal_of(&path);
                 app.path = path;
             }
         }
