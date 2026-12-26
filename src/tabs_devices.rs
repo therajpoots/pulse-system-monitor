@@ -79,6 +79,9 @@ impl View {
                 self.trouble.clone_from(&state.trouble);
             }
         }
+        if self.device().is_none() {
+            self.chosen = self.place.as_ref().and_then(first_look);
+        }
         let due = self.place.as_ref().is_some_and(|place| now - place.searched > AGAIN_S);
         if due && self.searching.is_none() && self.trouble.is_none() {
             self.search();
@@ -99,6 +102,13 @@ impl View {
         let mac = self.chosen?;
         self.place.as_ref()?.devices.iter().find(|device| device.mac == mac)
     }
+}
+
+/// The device to show before one was chosen: a new one, or else the router.
+fn first_look(place: &Place) -> Option<Mac> {
+    let find = |wanted: &dyn Fn(&&Device) -> bool| place.devices.iter().find(wanted);
+    let device = find(&|device| device.here && !device.known).or_else(|| find(&|device| device.kind == Kind::Router)).or_else(|| find(&|device| device.here));
+    device.map(|device| device.mac)
 }
 
 fn state_of(device: &Device, now: f64) -> (String, Color32) {
@@ -397,6 +407,8 @@ fn devices(ui: &mut Ui, cx: &TabCtx, view: &mut View, place: &Place, height: f32
     ];
     let now = cx.snap.t_unix;
     let mut table = Table::new("network_devices", &COLUMNS, height);
+    // the name matters more than the maker where it gets narrow
+    table.rest = 190.0;
     table.clicks = Clicks::Choose;
     let answer = table.show(ui, place.devices.len(), &mut |i, pen| {
         let device = &place.devices[i];

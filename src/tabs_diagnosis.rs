@@ -222,7 +222,8 @@ fn block(ui: &mut Ui, finding: &Finding) {
     let end = ui.painter().layout_no_wrap(end, FontId::proportional(10.0), DIM());
     let title = ui.painter().layout(finding.title.clone(), FontId::proportional(12.5), title_ink, inner - end.size().x - 12.0);
     let detail = ui.painter().layout(finding.detail.clone(), FontId::proportional(11.0), if over { DIM() } else { MUTED() }, inner);
-    let height = 8.0 + title.size().y + 2.0 + detail.size().y + 8.0;
+    let more = if finding.leak { 33.0 } else { 0.0 };
+    let height = 8.0 + title.size().y + 2.0 + detail.size().y + more + 8.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, 7.0, faint(4));
@@ -232,7 +233,14 @@ fn block(ui: &mut Ui, finding: &Finding) {
     let below = top + title.size().y + 2.0;
     painter.galley(pos2(rect.right() - 10.0 - end.size().x, top + 2.0), end, DIM());
     painter.galley(pos2(left, top), title, title_ink);
+    let button_at = pos2(left, below + detail.size().y + 7.0);
     painter.galley(pos2(left, below), detail, MUTED());
+    if finding.leak {
+        let mut place = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(button_at, vec2(inner, 26.0))).layout(Layout::left_to_right(Align::Center)));
+        if ghost_button(&mut place, Some(Icon::Search), "Find out who it is", accent()).clicked() {
+            crate::tabs_leaks::ask(ui.ctx());
+        }
+    }
     response.on_hover_text(match finding.severity {
         Severity::Crit => "Critical: something breaks or is lost soon.",
         Severity::Warn => "Warning: slows the PC down or gets worse with time.",

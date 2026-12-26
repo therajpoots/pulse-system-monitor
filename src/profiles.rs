@@ -45,13 +45,14 @@ pub enum Item {
     /// Refresh rate of the displays.
     Rate,
     Awake,
-    /// The least speed of the fans. Not carried out here: the keeper looks what the profile in
-    /// force wants (`hold`).
+    /// The least speed of the fans, and the highest clock of the graphics card. Not carried out here:
+    /// the keeper looks what the profile in force wants (`hold`).
     Fan,
+    Clock,
 }
 
 impl Item {
-    pub const ALL: [Item; 7] = [Item::Power, Item::Speed, Item::Overlay, Item::Refresh, Item::Rate, Item::Awake, Item::Fan];
+    pub const ALL: [Item; 8] = [Item::Power, Item::Speed, Item::Overlay, Item::Refresh, Item::Rate, Item::Awake, Item::Fan, Item::Clock];
 
     fn key(self) -> &'static str {
         match self {
@@ -62,13 +63,14 @@ impl Item {
             Item::Rate => "hz",
             Item::Awake => "awake",
             Item::Fan => "fan",
+            Item::Clock => "clock",
         }
     }
 }
 
 /// A value for some of the items.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Values([String; 7]);
+pub struct Values([String; 8]);
 
 impl Values {
     pub fn get(&self, item: Item) -> Option<&str> {
@@ -145,6 +147,11 @@ pub fn least_fan_speed(set: &UserSettings) -> u8 {
     definition(set, in_force(set)).get(Item::Fan).and_then(|value| value.parse().ok()).filter(|speed| crate::sources::fans::CHOICES.contains(speed)).unwrap_or(0)
 }
 
+/// The highest clock of the graphics card the profile in force wants, in MHz; 0 = none.
+pub fn card_clock(set: &UserSettings) -> u16 {
+    definition(set, in_force(set)).get(Item::Clock).and_then(|value| value.parse().ok()).unwrap_or(0)
+}
+
 /// What Windows has set, or is about to have.
 #[derive(Default)]
 struct Pc {
@@ -179,7 +186,7 @@ impl Pc {
             Item::Refresh => Some(set.interval_ms.to_string()),
             Item::Rate => (!self.displays.is_empty()).then(|| display::text(&self.displays)),
             Item::Awake => Some(set.keep_awake.clone()),
-            Item::Fan => None,
+            Item::Fan | Item::Clock => None,
         }
     }
 
@@ -215,7 +222,7 @@ fn force(set: &mut UserSettings, key: &str, pc: &Pc) -> Vec<Order> {
             Item::Refresh => set.interval_ms = value.parse().unwrap_or(set.interval_ms),
             Item::Awake => set.keep_awake = value,
             Item::Power | Item::Speed | Item::Rate => orders.push((item, value)),
-            Item::Fan => {}
+            Item::Fan | Item::Clock => {}
         }
     }
     set.profile_restore = if key.is_empty() { String::new() } else { Record { on: key.to_owned(), pc: pc.name.clone(), before }.text() };

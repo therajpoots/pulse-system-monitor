@@ -4,7 +4,7 @@
 
 use super::{number, win};
 use crate::sources::charge::{self, Doing, Plan};
-use crate::sources::fans;
+use crate::sources::{clocks, fans};
 
 const LIMIT: &str = "charge_control_end_threshold";
 const RESUME: &str = "charge_control_start_threshold";
@@ -14,6 +14,8 @@ pub struct State {
     pub charge: Option<charge::State>,
     pub fans: Option<fans::State>,
     pub turns: Option<[u16; 2]>,
+    pub clock: Option<clocks::State>,
+    pub old: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,6 +27,7 @@ pub enum Order {
     Fans(u8),
     Pulse { there: bool, keys: bool },
     Turns,
+    Clock(u16),
 }
 
 /// Whether the battery has such a file, and whether there is one for the lower level too.
@@ -73,7 +76,7 @@ fn write(plan: Plan) -> Result<(), u32> {
     Ok(())
 }
 
-pub fn start(plan: Option<Plan>, _least: u8) -> Result<(), u32> {
+pub fn start(plan: Option<Plan>, _least: u8, _clock: u16) -> Result<(), u32> {
     plan.map_or(Ok(()), write)
 }
 

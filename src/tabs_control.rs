@@ -19,14 +19,17 @@ use crate::table::{numbers, unless_zero, words, Column, Sort, Table, NOTHING};
 use crate::tabs::{self, TabCtx, TabState};
 use crate::theme::*;
 use crate::widgets::*;
-use crate::{appicon, hold, limit_panel, off_card, program_notes, tabs_training, zoom};
+use crate::tune::{self, Advice};
+use crate::{appicon, hold, limit_panel, off_card, program_notes, tabs_training, tabs_tune, zoom};
 
 const BETWEEN: f32 = 10.0;
 /// A profile card with all of its lines, and the least width that shows them without cutting.
 const PROFILE_H: f32 = 226.0;
 const PROFILE_W: f32 = 182.0;
-/// The line about the fans above the cards.
-const FANS_H: f32 = 26.0;
+/// The line about the fans and the clock above the cards.
+const HELD_H: f32 = 26.0;
+/// The line of a menu that opens something instead of being a value.
+const FIND: &str = "find";
 /// How long the page says how the last change went.
 const SAID_S: f64 = 10.0;
 
@@ -271,8 +274,8 @@ fn in_view(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, foun
     let (area, _) = ui.allocate_exact_size(ui.available_size().floor(), Sense::hover());
     let low = area.height() < 560.0;
     let refused = if profiles::refused().is_some() { 46.0 } else { 0.0 };
-    let fans = if hold::wish(&state.settings, cx.info).least > 0 { FANS_H + 8.0 } else { 0.0 };
-    let profiles_h = card_height(cx, state) + 86.0 + refused + fans;
+    let held = if holds_something(cx, &state.settings) { HELD_H + 8.0 } else { 0.0 };
+    let profiles_h = card_height(cx, state) + 86.0 + refused + held;
     let cut = |rect: Rect, right: f32, bottom: f32| Rect::from_min_max(rect.min, pos2(rect.right() - right, rect.bottom() - bottom));
     let (profiles_at, startup_at, others) = if low || area.width() >= 1180.0 {
         let (left, right) = area.split_left_right_at_fraction(if low { 0.5 } else { 0.58 });
@@ -470,9 +473,10 @@ fn badge(ui: &Ui, rect: Rect, icon: Icon, color: Color32, alive: bool) {
 
 /// What a card has to say, and so its height, depends on what this PC lets programs change.
 fn items(cx: &TabCtx, set: &UserSettings) -> impl Iterator<Item = Item> + Clone {
-    let fans = hold::has_fans(set, cx.info);
+    let (fans, clock) = (hold::has_fans(set, cx.info), hold::has_clock(set, cx.info));
     let here = move |item: &Item| match item {
         Item::Fan => fans,
+        Item::Clock => clock,
         // the clock of the processor and the rate of the display are up to root and to the desktop on Linux
         Item::Overlay | Item::Rate | Item::Speed => cfg!(windows),
         _ => true,
@@ -484,37 +488,60 @@ fn card_height(cx: &TabCtx, state: &TabState) -> f32 {
     PROFILE_H + (items(cx, &state.settings).count() as f32 - 5.0) * 22.0
 }
 
-/// The fans while a profile asks for a speed: how they turn, or the question of Windows.
-fn fans_line(ui: &mut Ui, cx: &TabCtx, set: &UserSettings) {
-    let size = vec2(ui.available_width(), FANS_H);
+/// Whether the profile in force holds the fans or the clock of the graphics card.
+fn holds_something(cx: &TabCtx, set: &UserSettings) -> bool {
+    let wish = hold::wish(set, cx.info);
+    wish.least > 0 || wish.clock > 0
+}
+
+/// The fans and the clock while a profile holds them: how it goes, or the question of Windows.
+pub(crate) fn held_line(ui: &mut Ui, cx: &TabCtx, set: &UserSettings) {
+    let size = vec2(ui.available_width(), HELD_H);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_size(size);
         ui.spacing_mut().item_spacing.x = 7.0;
-        let job = hold::job();
-        let tip = here!("The fans listen only to a program with administrator rights, so Windows asks you once after each start of the PC.");
+        let (job, wish, keeper) = (hold::job(), hold::wish(set, cx.info), cx.snap.keeper.as_ref());
+        let (what, waits) = match (wish.least > 0, wish.clock > 0) {
+            (true, true) => ("fans and the clock", "The fans and the clock wait for your yes"),
+            (false, true) => ("clock", "The clock waits for your yes"),
+            _ => ("fans", "The fans wait for your yes"),
+        };
+        let tip = format!("Only a program with administrator rights may set the {what} of the graphics card, so Windows asks you once after each start of the PC.");
         if job.running().is_some() {
-            status_pill(ui, here!("Windows asks you"), AMBER, true).on_hover_text(tip);
+            status_pill(ui, "Windows asks you", AMBER, true).on_hover_text(tip);
             return;
         }
         if let Some((false, why)) = job.said() {
-            status_pill(ui, &format!("Fans: {why}"), AMBER, false);
+            status_pill(ui, &why, AMBER, false);
         }
-        match cx.snap.keeper.as_ref().and_then(|keeper| keeper.fans) {
+        if hold::missing(set, cx.info, keeper) {
+            status_pill(ui, waits, AMBER, false).on_hover_text(&tip);
+            if ghost_button(ui, Some(Icon::Shield), "Allow it", accent()).on_hover_text(tip).clicked() {
+                job.forget();
+                hold::ask(ui.ctx(), set, cx.info);
+            }
+            return;
+        }
+        match keeper.and_then(|keeper| keeper.fans).filter(|_| wish.least > 0) {
             Some(fans) if fans.error != 0 => {
                 status_pill(ui, "The fans do not answer, trying again", AMBER, false);
             }
             Some(fans) => {
                 let hot = fans.level > fans.chosen;
-                let words = if hot { format!("Fans of the graphics card at {} % because of {} °C", fans.level, fans.celsius) } else { format!("Fans of the graphics card at {} %, {} °C", fans.chosen, fans.celsius) };
+                let words = if hot { format!("Fans of the graphics card at {} % because of {} °C", fans.level, fans.celsius) } else { format!("Fans of the graphics card at {} %, {} °C", fans.level, fans.celsius) };
                 status_pill(ui, &words, if hot { ORANGE } else { TEAL }, true).on_hover_text("The speed of the profile is the least one. When it gets hot the fans turn faster by themselves.");
             }
-            None => {
-                status_pill(ui, "The fans wait for your yes", AMBER, false).on_hover_text(tip);
-                if hold::missing(set, cx.info, cx.snap.keeper.as_ref()) && ghost_button(ui, Some(Icon::Shield), "Allow it", accent()).on_hover_text(tip).clicked() {
-                    job.forget();
-                    hold::ask(ui.ctx(), set, cx.info);
-                }
+            None => {}
+        }
+        match keeper.and_then(|keeper| keeper.clock).filter(|_| wish.clock > 0) {
+            Some(clock) if clock.error != 0 => {
+                status_pill(ui, "The driver does not take the clock, trying again", AMBER, false);
             }
+            Some(clock) => {
+                let words = format!("Graphics card held at {} MHz or less", group_thousands(u64::from(clock.chosen)));
+                status_pill(ui, &words, TEAL, true).on_hover_text("Below that it still goes up and down by itself. It is free again when the profile ends, and when Pulse closes.");
+            }
+            None => {}
         }
     });
 }
@@ -533,8 +560,8 @@ fn profile_cards(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View
     if let Some((item, why)) = profiles::refused() {
         notice(ui, Icon::Warn, AMBER, &crate::words::here(format!("Windows did not take the {}: {why}.", name_of(item).to_lowercase())));
     }
-    if hold::wish(set, cx.info).least > 0 {
-        fans_line(ui, cx, set);
+    if holds_something(cx, set) {
+        held_line(ui, cx, set);
     }
     let width = ui.available_width();
     let all = width >= 3.0 * PROFILE_W + 16.0;
@@ -607,13 +634,16 @@ fn profile_card(ui: &mut Ui, cx: &TabCtx, rect: Rect, key: &str, state: &mut Tab
         }
         let ways = [in_words(item, current), in_short(item, current)];
         let shown = best_wording(ui.painter(), &ways, 11.5, field.width() - 22.0);
-        if let Some(value) = drop_down(ui, field, name, shown, if current == KEEP { DIM() } else { TEXT() }, current, &offers(item, current, rates)) {
-            wanted = Some((item, value));
+        if let Some(value) = drop_down(ui, field, name, shown, if current == KEEP { DIM() } else { TEXT() }, current, &offers(item, current, rates, &cx.info.card_clocks)) {
+            match value.as_str() {
+                FIND => tabs_tune::ask(ui.ctx()),
+                _ => wanted = Some((item, value)),
+            }
         }
     }
     if let Some((item, value)) = wanted {
         profiles::change(set, key, item, &value);
-        if item == Item::Fan {
+        if matches!(item, Item::Fan | Item::Clock) {
             hold::ask(ui.ctx(), set, cx.info);
         }
     }
@@ -646,12 +676,13 @@ fn name_of(item: Item) -> &'static str {
         Item::Rate => "Display",
         Item::Awake => "Keep awake",
         Item::Fan => "GPU fans",
+        Item::Clock => "GPU clock",
     }
 }
 
 fn in_words(item: Item, value: &str) -> String {
     match (item, value) {
-        (Item::Fan, KEEP) => "automatic".to_owned(),
+        (Item::Fan | Item::Clock, KEEP) => "automatic".to_owned(),
         (_, KEEP) => "as it is".to_owned(),
         (Item::Power, mode) => powermode::label(mode).to_owned(),
         (Item::Speed, "100") => "full speed".to_owned(),
@@ -671,7 +702,13 @@ fn in_words(item: Item, value: &str) -> String {
         (Item::Awake, _) => "always".to_owned(),
         (Item::Fan, "100") => "full speed".to_owned(),
         (Item::Fan, speed) => format!("at least {speed} %"),
+        (Item::Clock, FIND) => "find the best one …".to_owned(),
+        (Item::Clock, most) => format!("at most {}", megahertz(most)),
     }
+}
+
+fn megahertz(number: &str) -> String {
+    format!("{} MHz", number.parse().map_or_else(|_| number.to_owned(), group_thousands))
 }
 
 fn in_short(item: Item, value: &str) -> String {
@@ -682,12 +719,14 @@ fn in_short(item: Item, value: &str) -> String {
         (Item::Speed, "99") => "no boost".to_owned(),
         (Item::Rate, display::MAX) => "highest".to_owned(),
         (Item::Fan, speed) if speed != KEEP => format!("{speed} %"),
+        (Item::Clock, most) if most != KEEP => megahertz(most),
         _ => in_words(item, value),
     }
 }
 
 /// The lines of the menu of an item: key, words and hint.
-fn offers(item: Item, current: &str, rates: &[u32]) -> Vec<(String, String, String)> {
+fn offers(item: Item, current: &str, rates: &[u32], clocks: &[u32]) -> Vec<(String, String, String)> {
+    let steps = if item == Item::Clock { tune::choices(clocks) } else { Vec::new() };
     let mut keys: Vec<String> = match item {
         Item::Power => [powermode::BEST, powermode::BALANCED, powermode::SAVER].map(str::to_owned).to_vec(),
         Item::Speed => ["100", "99", "80", "60"].map(str::to_owned).to_vec(),
@@ -696,15 +735,20 @@ fn offers(item: Item, current: &str, rates: &[u32]) -> Vec<(String, String, Stri
         Item::Rate => std::iter::once(display::MAX.to_owned()).chain(rates.iter().filter(|hz| **hz >= 30).take(7).map(u32::to_string)).collect(),
         Item::Awake => ["off", "training", "always"].map(str::to_owned).to_vec(),
         Item::Fan => fans::CHOICES.map(|speed| speed.to_string()).to_vec(),
+        Item::Clock => steps.iter().map(|(clock, _)| clock.to_string()).collect(),
     };
     if current != KEEP && !keys.iter().any(|k| k == current) {
         keys.push(current.to_owned());
     }
     keys.push(KEEP.to_owned());
+    if item == Item::Clock {
+        keys.push(FIND.to_owned());
+    }
+    let advice = |key: &str| steps.iter().find(|(clock, _)| clock.to_string() == key).and_then(|(_, advice)| *advice);
     keys.into_iter()
         .map(|key| {
             let hint = match (item, key.as_str()) {
-                (Item::Fan, KEEP) => "The driver decides, as ever",
+                (Item::Fan | Item::Clock, KEEP) => "The driver decides, as ever",
                 (Item::Fan, _) => "When it gets hot the fans turn faster than this",
                 (_, KEEP) => "The profile does not touch it",
                 (Item::Speed, "99") => "It stays at its base clock: much cooler, so the fans turn slower and the battery lasts longer",
@@ -713,6 +757,12 @@ fn offers(item: Item, current: &str, rates: &[u32]) -> Vec<(String, String, Stri
                 (Item::Refresh, "250" | "500") => "Finer graphs, a little more work for the processor",
                 (Item::Refresh, "3000" | "5000") => "The least work for the processor",
                 (Item::Rate, _) => "The picture goes black for a moment when it changes",
+                (Item::Clock, FIND) => "Runs the card for a minute and shows the clock at which a watt does the most work",
+                (Item::Clock, key) => match advice(key) {
+                    Some(Advice::MostWork) => "The most work per watt, as you measured it",
+                    Some(Advice::NearlyFull) => "Nearly the full speed for less power, as you measured it",
+                    None => "The card never runs faster than this; below it, it goes up and down as ever",
+                },
                 _ => "",
             };
             let words = in_words(item, &key);

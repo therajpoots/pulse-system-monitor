@@ -189,7 +189,7 @@ impl Worker {
         if services.persist {
             self.health.tick(snap, info, services, &set);
             self.profiles.tick(services, snap, &set);
-            self.hold.tick(&set, info, snap.keeper.as_ref());
+            self.hold.tick(&set, info, snap);
             self.screen.tick(snap.t_unix, &set, services.utc_offset);
             let gpu_job = services.training.lock().is_ok_and(|training| training.active.iter().any(|run| !run.idle()));
             self.clean.tick(services, &set, gpu_job);

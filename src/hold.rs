@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::charge_sign::Sign;
 use crate::profiles;
 use crate::settings::UserSettings;
-use crate::snapshot::StaticInfo;
+use crate::snapshot::{Snapshot, StaticInfo};
 use crate::sources::charge::{self, Doing, Plan};
 use crate::sources::firmware::NOT_SUPPORTED;
 use crate::sources::helper::Job;
@@ -21,6 +21,8 @@ pub struct Wish {
     pub plan: Option<Plan>,
     /// The least fan speed in percent; 0 = left to the firmware.
     pub least: u8,
+    /// The highest clock of the graphics card in MHz; 0 = left to the driver.
+    pub clock: u16,
 }
 
 /// What this laptop offers; nothing when its firmware has refused before.
@@ -28,9 +30,20 @@ pub fn charge_offer<'a>(set: &UserSettings, info: &'a StaticInfo) -> Option<&'a 
     info.charge.as_ref().filter(|offer| set.charge_refused != offer.model)
 }
 
+/// What a refusal is remembered for: Pulse travels on USB sticks. Boards of home-built PCs may have no
+/// name.
+fn this_pc(info: &StaticInfo) -> String {
+    Some(charge::model(&info.smbios)).filter(|model| !model.is_empty()).unwrap_or_else(|| "a PC without a name".to_owned())
+}
+
 /// A graphics card whose fans can be told how fast to turn.
 pub fn has_fans(set: &UserSettings, info: &StaticInfo) -> bool {
-    info.card_fans && (set.fans_refused.is_empty() || set.fans_refused != charge::model(&info.smbios))
+    info.card_fans && (set.fans_refused.is_empty() || set.fans_refused != this_pc(info))
+}
+
+/// A graphics card whose clock can be held down.
+pub fn has_clock(set: &UserSettings, info: &StaticInfo) -> bool {
+    KEEPER && !info.card_clocks.is_empty() && (set.clocks_refused.is_empty() || set.clocks_refused != this_pc(info))
 }
 
 /// The levels as the user set them.
@@ -42,6 +55,7 @@ pub fn wish(set: &UserSettings, info: &StaticInfo) -> Wish {
     Wish {
         plan: charge_offer(set, info).filter(|_| set.charge_on).map(|offer| offer.reach.fit(chosen(set))),
         least: if has_fans(set, info) { profiles::least_fan_speed(set) } else { 0 },
+        clock: if has_clock(set, info) { profiles::card_clock(set) } else { 0 },
     }
 }
 
@@ -75,7 +89,15 @@ pub fn ask(ctx: &egui::Context, set: &UserSettings, info: &StaticInfo) {
 
 /// `then` hears whether it worked, on another thread; nothing when there is nothing to ask for.
 fn ask_then(ctx: &egui::Context, set: &UserSettings, info: &StaticInfo, then: impl FnOnce(bool) + Send + 'static) {
-    let wish = wish(set, info);
+    ask_for(ctx, wish(set, info), then);
+}
+
+/// The keeper has to be there for the measurement of the clocks; `then` hears whether it is.
+pub fn ask_for_clock(ctx: &egui::Context, set: &UserSettings, info: &StaticInfo, clock: u16, then: impl FnOnce(bool) + Send + 'static) {
+    ask_for(ctx, Wish { clock, ..wish(set, info) }, then);
+}
+
+fn ask_for(ctx: &egui::Context, wish: Wish, then: impl FnOnce(bool) + Send + 'static) {
     let held = keeper::state();
     if !KEEPER {
         let held = held.and_then(|state| state.charge).map(|charge| charge.plan);
@@ -86,17 +108,14 @@ fn ask_then(ctx: &egui::Context, set: &UserSettings, info: &StaticInfo, then: im
         if wish.plan.is_none() || wish.plan == held {
             return;
         }
-    } else if wish == Wish::default() || held.is_some() {
+    } else if wish == Wish::default() || held.is_some_and(|state| !state.old || wish.clock == 0) {
         return;
     }
     let (limit, resume) = wish.plan.map_or((0, 0), |plan| (plan.limit, plan.resume));
-    let numbers = [limit, resume, wish.least].map(|number| number.to_string());
-    let what = match (wish.plan, wish.least) {
-        (Some(_), 0) => "hold the battery at the chosen level",
-        (None, _) => "control the fans of the graphics card",
-        _ => "hold the battery at the chosen level and control the fans of the graphics card",
-    };
-    job().start(ctx, &["keeper", &numbers[0], &numbers[1], &numbers[2]], what, "", then);
+    let numbers = [u16::from(limit), u16::from(resume), u16::from(wish.least), wish.clock].map(|number| number.to_string());
+    let parts = [(wish.plan.is_some(), "hold the battery at the chosen level"), (wish.least > 0, "control the fans of the graphics card"), (wish.clock > 0, "hold down the clock of the graphics card")];
+    let what: Vec<&str> = parts.iter().filter(|(wanted, _)| *wanted).map(|(_, words)| *words).collect();
+    job().start(ctx, &["keeper", &numbers[0], &numbers[1], &numbers[2], &numbers[3]], &what.join(" and "), "", then);
 }
 
 /// What the small battery, its menu or the keys ask for.
@@ -248,13 +267,18 @@ pub fn tell(set: &UserSettings, info: &StaticInfo, state: Option<&State>) {
 
 /// Something should be held and nobody does it.
 pub fn missing(set: &UserSettings, info: &StaticInfo, state: Option<&State>) -> bool {
-    state.is_none() && job().running().is_none() && wish(set, info) != Wish::default()
+    let wish = wish(set, info);
+    let nobody = match state {
+        None => wish != Wish::default(),
+        Some(state) => state.old && wish.clock > 0,
+    };
+    nobody && job().running().is_none()
 }
 
 /// Whether to ask for it by itself after a start of the PC. A laptop that holds its level alone
 /// does not forget it.
 pub fn worth_a_question(set: &UserSettings, info: &StaticInfo) -> bool {
-    wish(set, info).least > 0 || info.charge.as_ref().is_some_and(|offer| offer.reach.watched || offer.open)
+    wish(set, info).least > 0 || wish(set, info).clock > 0 || info.charge.as_ref().is_some_and(|offer| offer.reach.watched || offer.open)
 }
 
 /// Remembers what was found out about this laptop. Returns words for the user when something
@@ -275,9 +299,14 @@ pub fn learn(set: &mut UserSettings, info: &StaticInfo, state: Option<&State>) -
         }
     }
     if wish.least > 0 && (failed || state.and_then(|state| state.fans).is_some_and(|fans| fans.error == NOT_SUPPORTED)) {
-        set.fans_refused = charge::model(&info.smbios);
+        set.fans_refused = this_pc(info);
         job().forget();
         return Some("The driver of this graphics card does not let programs control its fans, so the fan speed is gone from the profiles.");
+    }
+    if state.and_then(|state| state.clock).is_some_and(|clock| clock.error == NOT_SUPPORTED) || (failed && wish.clock > 0 && wish.least == 0) {
+        set.clocks_refused = this_pc(info);
+        job().forget();
+        return Some("The driver of this graphics card does not let programs hold down its clock, so the clock is gone from the profiles.");
     }
     None
 }
@@ -293,6 +322,10 @@ fn orders(wish: Wish, state: &State) -> Vec<Order> {
     if state.fans.map_or(0, |fans| fans.chosen) != wish.least {
         orders.push(Order::Fans(wish.least));
     }
+    // while the best clock is looked for, that has the say
+    if !state.old && !crate::tune::running() && state.clock.map_or(0, |clock| clock.chosen) != wish.clock {
+        orders.push(Order::Clock(wish.clock));
+    }
     orders
 }
 
@@ -301,16 +334,19 @@ fn orders(wish: Wish, state: &State) -> Vec<Order> {
 pub struct Follower {
     greeted: bool,
     told: Vec<(Order, Instant)>,
+    /// Readings in a row at which the card ran faster than it should, and when it was told again.
+    too_fast: u32,
+    told_again: Option<Instant>,
 }
 
 impl Follower {
-    pub fn tick(&mut self, set: &UserSettings, info: &StaticInfo, state: Option<&State>) {
+    pub fn tick(&mut self, set: &UserSettings, info: &StaticInfo, snap: &Snapshot) {
         /// An order that did not help is repeated only now and then.
         const AGAIN: Duration = Duration::from_secs(10);
         if !KEEPER {
             return;
         }
-        let Some(state) = state else {
+        let Some(state) = &snap.keeper else {
             self.greeted = false;
             return;
         };
@@ -324,6 +360,16 @@ impl Follower {
                 self.told.push((order, Instant::now()));
             }
         }
+        // a card that was switched off in between has forgotten its clock
+        if let Some(clock) = state.clock.filter(|clock| clock.error == 0 && clock.chosen > 0 && !crate::tune::running()) {
+            const MORE_MHZ: u32 = 45;
+            let now = snap.gpus.iter().find_map(|gpu| gpu.nvml.as_ref()?.clk_graphics).unwrap_or(0);
+            self.too_fast = if now > u32::from(clock.chosen) + MORE_MHZ { self.too_fast + 1 } else { 0 };
+            if self.too_fast >= 3 && self.told_again.is_none_or(|at| at.elapsed() > Duration::from_secs(30)) {
+                self.told_again = Some(Instant::now());
+                keeper::send(Order::Clock(clock.chosen));
+            }
+        }
     }
 }
 
@@ -331,7 +377,7 @@ impl Follower {
 mod tests {
     use super::*;
     use crate::sources::charge::{Doing, Maker, Offer, Reach};
-    use crate::sources::fans;
+    use crate::sources::{clocks, fans};
 
     fn laptop() -> StaticInfo {
         let reach = Reach { lowest: 40, highest: 95, only: &[], start: true, watched: true };
@@ -351,7 +397,7 @@ mod tests {
     fn the_keeper_hears_only_what_differs() {
         let info = laptop();
         let mut set = UserSettings { charge_on: true, ..UserSettings::default() };
-        assert_eq!(wish(&set, &info), Wish { plan: Some(Plan { limit: 50, resume: 45 }), least: 0 });
+        assert_eq!(wish(&set, &info), Wish { plan: Some(Plan { limit: 50, resume: 45 }), least: 0, clock: 0 });
         assert!(orders(wish(&set, &info), &held(50, 45, 0)).is_empty());
         set.charge_limit = 80;
         set.charge_resume = 75;
@@ -376,6 +422,29 @@ mod tests {
         assert!(orders(wish(&set, &info), &State { fans: Some(fans), ..State::default() }).is_empty());
         set.profile_restore.clear();
         assert_eq!(orders(wish(&set, &info), &State { fans: Some(fans), ..State::default() }), [Order::Fans(0)]);
+    }
+
+    #[test]
+    fn a_profile_brings_the_clock_of_the_card() {
+        let info = StaticInfo { card_clocks: vec![2100, 1200, 300], ..laptop() };
+        let mut set = UserSettings { profile_training: "clock=1200".to_owned(), ..UserSettings::default() };
+        assert_eq!(wish(&set, &info).clock, 0, "only while the profile is in force");
+        set.profile_restore = "on=training;pc=HERE;".to_owned();
+        assert_eq!(wish(&set, &info), Wish { clock: 1200, ..Wish::default() });
+        assert_eq!(orders(wish(&set, &info), &State::default()), [Order::Clock(1200)]);
+        let held = State { clock: Some(clocks::State { chosen: 1200, error: 0 }), ..State::default() };
+        assert!(orders(wish(&set, &info), &held).is_empty());
+        assert_eq!(orders(Wish::default(), &held), [Order::Clock(0)]);
+        // a keeper of an earlier version does not know the order: the question comes once more
+        let old = State { old: true, ..State::default() };
+        assert!(orders(wish(&set, &info), &old).is_empty());
+        assert!(missing(&set, &info, Some(&old)) && missing(&set, &info, None) && !missing(&set, &info, Some(&State::default())));
+        // a card without clocks to choose from has no such wish
+        assert_eq!(wish(&set, &laptop()), Wish::default());
+        // what the driver refused is not offered again
+        let refused = State { clock: Some(clocks::State { chosen: 1200, error: NOT_SUPPORTED }), ..State::default() };
+        assert!(learn(&mut set, &info, Some(&refused)).is_some_and(|words| words.contains("clock")));
+        assert_eq!((has_clock(&set, &info), wish(&set, &info).clock), (false, 0));
     }
 
     #[test]

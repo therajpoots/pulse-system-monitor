@@ -459,6 +459,7 @@ fn run(shared: Arc<Mutex<Shared>>, interval_ms: Arc<AtomicU64>, ctx: egui::Conte
     let info = StaticInfo {
         charge,
         card_fans: nvml.as_ref().is_some_and(|n| n.has_fans()),
+        card_clocks: nvml.as_ref().filter(|_| crate::hold::KEEPER).map(|n| n.clock_steps()).unwrap_or_default(),
         own_fans: fans::readable(&smbios),
         pending_reboot: win::pending_reboot(),
         minidumps,
@@ -590,7 +591,7 @@ fn run(shared: Arc<Mutex<Shared>>, interval_ms: Arc<AtomicU64>, ctx: egui::Conte
         snapshot.power.plan_name = plan_cache.0.clone();
         snapshot.power.overlay_mode = powermode::in_force().to_owned();
         snapshot.power.mode_chosen = plan_cache.1;
-        if info.charge.is_some() || info.card_fans {
+        if info.charge.is_some() || info.card_fans || !info.card_clocks.is_empty() {
             snapshot.keeper = keeper::state();
         }
         if info.own_fans {

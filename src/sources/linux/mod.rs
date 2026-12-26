@@ -81,6 +81,15 @@ pub fn start(program: &str, arguments: &[&str]) -> bool {
     }
 }
 
+/// The clock of an NVIDIA card could only be held with the rights of root, asked for at every change.
+pub mod clocks {
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct State {
+        pub chosen: u16,
+        pub error: u32,
+    }
+}
+
 /// The text of a terminal belongs to the terminal here.
 pub mod console {
     pub fn screen_text(_pid: u32, _lines: i16) -> Option<String> {

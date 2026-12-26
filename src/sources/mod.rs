@@ -6,6 +6,8 @@ pub mod bound;
 #[cfg(windows)]
 pub mod cardpower;
 #[cfg(windows)]
+pub mod clocks;
+#[cfg(windows)]
 pub mod command;
 #[cfg(windows)]
 pub mod console;
@@ -79,7 +81,7 @@ pub mod win;
 #[cfg(not(windows))]
 pub mod linux;
 #[cfg(not(windows))]
-pub use linux::{bound, cardpower, command, console, devices, display, dxgi, etw, eventlog, fans, firewall, firmware, front, fullscreen, http, icmp, junk, keeper, kernel, lan, limit, net, osd, package, pdh, picture, powermode, proc, rawfile, sensors, signature, sleep, startup, stream, win};
+pub use linux::{bound, cardpower, clocks, command, console, devices, display, dxgi, etw, eventlog, fans, firewall, firmware, front, fullscreen, http, icmp, junk, keeper, kernel, lan, limit, net, osd, package, pdh, picture, powermode, proc, rawfile, sensors, signature, sleep, startup, stream, win};
 
 pub mod charge;
 pub mod flows;

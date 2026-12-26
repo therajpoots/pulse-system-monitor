@@ -101,6 +101,8 @@ pub fn for_title(title: &str) -> Icon {
         Icon::Database
     } else if t == "THIS LINE" {
         Icon::Target
+    } else if t == "WHAT IS KEPT OPEN" || t.starts_with("HANDLES IN") {
+        Icon::List
     } else if t == "HOW LONG IT TOOK" {
         Icon::Power
     } else if t == "ONE START" {

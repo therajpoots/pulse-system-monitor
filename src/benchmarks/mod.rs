@@ -30,6 +30,18 @@ pub mod gpu {
     pub fn run_all(_reporter: &Reporter, _o: &Options, _loads: &[(String, f32)], _old: &[GpuResult]) -> Vec<GpuResult> {
         Vec::new()
     }
+
+    pub struct Load;
+
+    impl Load {
+        pub fn new(_card: &str, _cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Result<Load, String> {
+            Err("This is not measured on Linux.".to_owned())
+        }
+
+        pub fn run(&self, _seconds: f64) -> Result<f64, String> {
+            Err(String::new())
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -770,13 +782,18 @@ pub fn new_hub() -> Hub {
 
 /// Progress channel for the running test.
 pub struct Reporter {
-    hub: Hub,
+    /// None when nobody watches.
+    hub: Option<Hub>,
     ctx: egui::Context,
     cancel: Arc<AtomicBool>,
     last_paint: Mutex<Instant>,
 }
 
 impl Reporter {
+    /// For a load that is measured somewhere else.
+    pub fn quiet(cancel: Arc<AtomicBool>) -> Reporter {
+        Reporter { hub: None, ctx: egui::Context::default(), cancel, last_paint: Mutex::new(Instant::now()) }
+    }
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
@@ -788,7 +805,8 @@ impl Reporter {
         }
     }
     pub fn update(&self, f: impl FnOnce(&mut Live)) {
-        if let Ok(mut s) = self.hub.lock() {
+        let Some(hub) = &self.hub else { return };
+        if let Ok(mut s) = hub.lock() {
             f(&mut s.live);
         }
         self.paint();
@@ -870,7 +888,7 @@ pub fn start(hub: &Hub, kinds: Vec<Kind>, ctx: egui::Context) {
     };
     let kinds: Vec<Kind> = { hub.lock().unwrap().queue.clone() };
     let hub2 = Arc::clone(hub);
-    let reporter = Reporter { hub: Arc::clone(hub), ctx: ctx.clone(), cancel, last_paint: Mutex::new(Instant::now()) };
+    let reporter = Reporter { hub: Some(Arc::clone(hub)), ctx: ctx.clone(), cancel, last_paint: Mutex::new(Instant::now()) };
     let _ = std::thread::Builder::new().name("pulse-bench".into()).spawn(move || {
         for kind in kinds {
             if reporter.cancelled() {

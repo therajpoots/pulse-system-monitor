@@ -230,6 +230,10 @@ pub struct TabState {
     pub alerts: crate::tabs_alerts::View,
     pub reliability: crate::tabs_reliability::View,
     pub privacy: crate::tabs_privacy::View,
+    /// The leak finder, above whatever is shown.
+    pub leaks: crate::tabs_leaks::View,
+    /// The best clock of the graphics card, above whatever is shown.
+    pub tune: crate::tabs_tune::View,
     pub history: crate::tabs_history::View,
     pub processes: crate::tabs_processes::View,
     pub control: crate::tabs_control::View,
@@ -296,6 +300,8 @@ impl Default for TabState {
             alerts: Default::default(),
             reliability: Default::default(),
             privacy: Default::default(),
+            leaks: Default::default(),
+            tune: Default::default(),
             history: Default::default(),
             processes: Default::default(),
             control: Default::default(),
@@ -1526,7 +1532,7 @@ fn gpu_card(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
     if ui.available_width() < 640.0 {
         gpu_engines(ui, gpu);
         gpu_memory(ui, gpu, i);
-        gpu_clocks(ui, gpu);
+        gpu_clocks(ui, cx, gpu);
         gpu_details(ui, gpu, i);
         gpu_processes(ui, gpu, i);
         return;
@@ -1538,7 +1544,7 @@ fn gpu_card(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
                 half.spacing_mut().item_spacing.x = gap;
             }
             gpu_engines(&mut halves[0], gpu);
-            gpu_clocks(&mut halves[0], gpu);
+            gpu_clocks(&mut halves[0], cx, gpu);
             gpu_memory(&mut halves[0], gpu, i);
             gpu_graphs(&mut halves[0], cx, gpu, i);
             gpu_details(&mut halves[1], gpu, i);
@@ -1596,9 +1602,15 @@ fn gpu_memory(ui: &mut Ui, gpu: &GpuSample, i: usize) {
     ui.add_space(4.0);
 }
 
-fn gpu_clocks(ui: &mut Ui, gpu: &GpuSample) {
+fn gpu_clocks(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample) {
     let Some(n) = &gpu.nvml else { return };
     section(ui, "CLOCKS", Some("MHz now / at most"));
+    // the driver counts its cards in this order, and the first one is measured
+    let first = cx.snap.gpus.iter().find(|other| other.nvml.is_some()).is_some_and(|other| std::ptr::eq(other, gpu));
+    let tip = "Looks for the clock at which a watt does the most work, and lets a profile hold it.";
+    if first && crate::hold::has_clock(cx.settings, cx.info) && title_button(ui, crate::icons::Icon::Gauge, "Best clock", tip) {
+        crate::tabs_tune::ask(ui.ctx());
+    }
     let bars = [
         ("Graphics", n.clk_graphics, n.max_clk_graphics, CYAN),
         ("SM", n.clk_sm, n.max_clk_sm, CYAN),
@@ -2095,6 +2107,9 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     });
     flow.card(|ui| {
         section(ui, "DETAILS", None);
+        if sources::kernel::AVAILABLE && title_button(ui, crate::icons::Icon::Search, "Leak finder", "What drivers and programs keep open, how much memory of Windows belongs to it, and who is behind it.") {
+            crate::tabs_leaks::ask(ui.ctx());
+        }
         let opt_b = |v: Option<f64>| v.map(|b| fmt_bytes(b as u64)).unwrap_or_else(dash);
         let items = vec![
             ("Commit peak".to_owned(), fmt_gib(mem.commit_peak)),

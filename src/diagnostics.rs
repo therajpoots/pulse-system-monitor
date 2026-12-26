@@ -33,6 +33,8 @@ pub struct Finding {
     pub detail: String,
     /// Seconds since it was last seen; 0 while it lasts.
     pub over_s: f32,
+    /// The leak finder has more about it.
+    pub leak: bool,
 }
 
 struct Rules {
@@ -47,6 +49,7 @@ impl Rules {
             title: title.into(),
             detail: detail.into(),
             over_s: 0.0,
+            leak: false,
         });
     }
 }
@@ -255,11 +258,14 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
             let number = group_thousands(p.handles as u64);
             // process 4 is the kernel with its drivers
             let (title, detail) = if p.pid == 4 {
-                ("A driver does not give its handles back".to_owned(), crate::words::here(format!("Windows itself holds {number} handles; a few thousand are normal. A restart of the PC frees them. If the number climbs again afterwards, update the drivers, those of the graphics card, the network and any antivirus or anti-cheat first.")))
+                ("A driver does not give its handles back".to_owned(), crate::words::here(format!("Windows itself holds {number} handles; a few thousand are normal. The leak finder shows which driver it is. A restart of the PC frees them. If the number climbs again afterwards, update the drivers, those of the graphics card, the network and any antivirus or anti-cheat first.")))
             } else {
                 (format!("{} holds very many handles", p.name), format!("{number} of them; a few thousand are normal. It opens files or other things and does not close them. Restarting the program frees them."))
             };
             r.push(Severity::Warn, "Memory", title, detail);
+            if let Some(finding) = r.out.last_mut() {
+                finding.leak = crate::sources::kernel::AVAILABLE;
+            }
         }
     }
 
