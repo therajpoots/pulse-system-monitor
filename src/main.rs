@@ -1295,6 +1295,10 @@ impl App {
             self.bring_back(ctx, chips);
             self.update.open(ctx);
         }
+        if actions.open_notes {
+            self.bring_back(ctx, chips);
+            self.update.open_notes(ctx);
+        }
         if actions.quit_now {
             self.quit(ctx);
         }

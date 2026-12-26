@@ -1,5 +1,20 @@
 # What is new
 
+## 0.9.0 - 2026-12-27
+
+What is broken in Windows itself, and buttons that repair it.
+
+### New
+
+- **Windows health** on the Reliability page: programs that crash and why, missing DLLs and the package that brings them, damaged system files, dead entries in the registry, and whether the PC is protected. Every finding says what it means and has a button that helps
+- **Repairs** with one question of Windows: its own system files, the file system, Windows Update and the network, with a restore point first where Windows allows one. Before a dead entry leaves the registry, a copy is saved that puts it back with a double click
+- **Release notes** of every version, at any time: Settings > General > Release notes
+
+### Better
+
+- The sentences of the interface are shorter, and none of them has a long dash any more
+- The installer and the update wait until the old Pulse has really ended
+
 ## 0.8.0 - 2026-12-27
 
 Your other PCs in the same window, an eye on camera and microphone, everybody who is in your network, the best clock for the graphics card, and one command for every Linux distribution.

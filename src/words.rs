@@ -124,6 +124,26 @@ mod tests {
         }
     }
 
+    /// A long dash glues two sentences together. The interface has none, and this keeps it so.
+    #[test]
+    fn no_long_dashes() {
+        fn look(folder: &std::path::Path, found: &mut Vec<String>) {
+            let long = [0x2013, 0x2014].map(|number| char::from_u32(number).unwrap());
+            for path in std::fs::read_dir(folder).unwrap().flatten().map(|entry| entry.path()) {
+                if path.is_dir() {
+                    look(&path, found);
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let is_bad = |line: &str| (line.contains(long) || long.iter().any(|c| line.contains(&format!("{}", c.escape_unicode())))) && !line.contains("Mozilla Firefox");
+                found.extend(text.lines().enumerate().filter(|(_, line)| is_bad(line)).map(|(n, _)| format!("{}:{}", path.display(), n + 1)));
+            }
+        }
+        let mut found = Vec::new();
+        look(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
     #[test]
     fn sentences_change_their_words() {
         assert_eq!(otherwise("The number Windows gave the process."), "The number Linux gave the process.");

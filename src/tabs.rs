@@ -262,6 +262,7 @@ pub struct Actions {
     pub open_settings: bool,
     pub open_network: bool,
     pub open_update: bool,
+    pub open_notes: bool,
     pub edit_layout: bool,
     pub open_tab: Option<Tab>,
     /// Save and quit without the "close or keep the widget" question.
