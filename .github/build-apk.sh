@@ -31,6 +31,6 @@ chown -R builder "$work"
 
 # a signature that nobody knows: the package is installed with --allow-untrusted
 echo 'permit nopass :abuild' > /etc/doas.d/abuild.conf
-su builder -c "abuild-keygen -a -n -i && cd $work && abuild -r"
+su builder -c "abuild-keygen -a -n -i && cd $work && abuild -r -P /home/builder/packages"
 find /home/builder/packages -name "$name-$version-r0.apk" -exec cp {} "$here/pulse-linux-x86_64.apk" \;
 ls -l "$here/pulse-linux-x86_64.apk"
