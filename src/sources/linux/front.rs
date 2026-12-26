@@ -31,6 +31,11 @@ impl Eyes {
     }
 }
 
+/// What a program is called: here its file already says it.
+pub fn title(stem: &str, _path: &str) -> String {
+    stem.to_owned()
+}
+
 /// Whether some program asks to keep the screen on (a film, a call), as far as it tells systemd. Asked
 /// anew after ten seconds.
 pub fn screen_is_held() -> bool {

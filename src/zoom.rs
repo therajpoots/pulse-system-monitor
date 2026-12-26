@@ -191,6 +191,8 @@ struct Stage {
     escaped_in: Option<u64>,
     /// A text field had the keys at the end of the last frame: Esc only leaves the field.
     typing: bool,
+    /// A page above the page (`Above`), whose cards can be opened too.
+    above: Option<LayerId>,
 }
 
 thread_local! {
@@ -246,11 +248,11 @@ pub fn pass(row: &Response) {
 pub fn begin_card(ui: &Ui) {
     let ctx = ui.ctx();
     let size = ctx.screen_rect().size();
+    let layer = ui.layer_id();
     let possible = !in_sheet()
-        && ui.layer_id().order == Order::Background
         && size.x >= LEAST_WINDOW.x
         && size.y >= LEAST_WINDOW.y
-        && STAGES.with_borrow(|stages| stages.get(&ctx.viewport_id()).is_some_and(|s| s.served));
+        && STAGES.with_borrow(|stages| stages.get(&ctx.viewport_id()).is_some_and(|s| s.served && (layer.order == Order::Background || s.above == Some(layer))));
     OFFERED.set(possible);
     ASKED.set(false);
     PASSED_ON.set(false);
@@ -631,6 +633,87 @@ fn cut_here(ui: &Ui, id: Id, area: Rect, corner: u8) {
         ASKED.set(true);
     }
     response.on_hover_text("There is more here. Click, or double-click the card, to see everything at once.");
+}
+
+/// A whole page above the one that is shown, such as the network details. The red dot, Esc and a click
+/// beside it close it; its cards open like the ones of the page below.
+#[derive(Default)]
+pub struct Above {
+    since: Option<f64>,
+}
+
+impl Above {
+    const RISING_S: f64 = 0.18;
+    /// The second click of a double click lands beside what the first one opened.
+    const SETTLE_S: f64 = 0.45;
+    const MOST: Vec2 = vec2(1480.0, 1040.0);
+
+    pub fn open(&mut self, ctx: &Context) {
+        if self.since.is_none() {
+            self.since = Some(ctx.input(|i| i.time));
+        }
+        // a card that lies open would cover it
+        let viewport = ctx.viewport_id();
+        STAGES.with_borrow_mut(|stages| {
+            let stage = stages.entry(viewport).or_default();
+            if stage.open.take().is_some() {
+                ctx.set_transform_layer(LayerId::new(Order::Foreground, Id::new("zoom_sheet").with(viewport)), TSTransform::IDENTITY);
+            }
+        });
+        ctx.request_repaint();
+    }
+
+    pub fn close(&mut self) {
+        self.since = None;
+    }
+
+    /// Draws it while it is open, over everything below the title bar.
+    pub fn show(&mut self, ctx: &Context, name: &str, add: impl FnOnce(&mut Ui)) {
+        let Some(since) = self.since else { return };
+        let (viewport, now) = (ctx.viewport_id(), ctx.input(|i| i.time));
+        let layer = LayerId::new(Order::Middle, Id::new(name).with(viewport));
+        let (free_above, typing) = STAGES.with_borrow_mut(|stages| {
+            let stage = stages.entry(viewport).or_default();
+            stage.above = Some(layer);
+            (stage.free_above, stage.typing)
+        });
+        ctx.memory_mut(|m| m.set_modal_layer(layer));
+
+        let rising = if animations() { smooth(((now - since) / Self::RISING_S) as f32) } else { 1.0 };
+        if rising < 1.0 {
+            ctx.request_repaint();
+        }
+        let screen = ctx.screen_rect();
+        let behind = Rect::from_min_max(pos2(screen.left(), screen.top().max(free_above)), screen.max);
+        // a small window has no room to spare around it
+        let around = if behind.width() < 760.0 || behind.height() < 520.0 { 6.0 } else { AROUND };
+        let room = behind.shrink(around);
+        let size = room.size().min(Self::MOST).round();
+        let sheet = Rect::from_min_size((room.center() - size / 2.0).round() + vec2(0.0, (14.0 * (1.0 - rising)).round()), size);
+        let inner = Rect::from_min_max(sheet.min + vec2(14.0, BAR), sheet.max - vec2(14.0, 12.0));
+        let area = egui::Area::new(layer.id).order(Order::Middle).fixed_pos(behind.min).constrain(false).fade_in(false).sense(Sense::click()).show(ctx, |ui| {
+            ui.painter().rect_filled(behind, 0.0, shade(rising));
+            ui.multiply_opacity(rising);
+            let shadow = egui::epaint::Shadow { offset: [0, 10], blur: 40, spread: 2, color: Color32::from_black_alpha(if dark() { 130 } else { 60 }) };
+            ui.painter().add(egui::Frame::new().fill(BG()).stroke(stroke(1.0, CARD_BORDER())).corner_radius(12.0).shadow(shadow).paint(sheet));
+            // clicks between its parts belong to it; only one beside it closes it
+            ui.interact(sheet, layer.id.with("paper"), Sense::click_and_drag());
+            let closed = title_bar(ui, sheet);
+            let mut content = ui.new_child(UiBuilder::new().id_salt("content").max_rect(inner).layout(Layout::top_down(Align::Min)));
+            content.set_clip_rect(Rect::from_min_max(inner.min - vec2(6.0, 2.0), inner.max + vec2(6.0, 4.0)).intersect(ui.clip_rect()));
+            add(&mut content);
+            ui.allocate_rect(behind, Sense::hover());
+            closed
+        });
+        // a question, a menu or an open card above it gets the key first
+        let alone = ctx.memory(|m| !m.any_popup_open() && m.top_modal_layer() == Some(layer)) && !ctx.is_context_menu_open() && !typing;
+        let escaped = alone && ctx.input(|i| i.key_pressed(Key::Escape));
+        let beside = area.response.clicked() && now - since > Self::SETTLE_S;
+        if area.inner || escaped || beside {
+            self.close();
+            ctx.request_repaint();
+        }
+    }
 }
 
 /// Esc: closes the open sheet. True when the key is used up, also by a text field, a menu or a

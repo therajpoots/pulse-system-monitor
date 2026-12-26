@@ -1,0 +1,53 @@
+# Maintainer: therajpoots <therajpoots@users.noreply.github.com>
+#
+# Builds Pulse from the source of a release, on Arch Linux and what comes from it:
+#
+#   curl -LO https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/PKGBUILD
+#   makepkg -si
+#
+# The PKGBUILD beside a release carries its version and the fingerprint of its source; both are put in by
+# .github/build-arch.sh.
+pkgname=pulse-system-monitor
+pkgver=0.8.0
+pkgrel=1
+pkgdesc='System monitor: graphics card, processor, network, drives and battery'
+arch=('x86_64')
+url='https://github.com/therajpoots/pulse-system-monitor'
+license=('MIT')
+# the libraries for X11 and Wayland are loaded when the window opens, so namcap does not see them
+depends=('curl' 'glibc' 'hicolor-icon-theme' 'libgcc' 'libglvnd' 'libx11' 'libxcursor' 'libxi'
+         'libxkbcommon' 'libxkbcommon-x11' 'libxrandr' 'wayland')
+makedepends=('cargo')
+optdepends=('nvidia-utils: load, memory, heat, power and clocks of NVIDIA cards'
+            'libnotify: messages on the desktop'
+            'iw: name and quality of the Wi-Fi'
+            'polkit: asks for the password where administrator rights are needed'
+            'xprintidle: screen time that stops when nobody is there')
+# the program is optimised as a whole and carries no debugging notes by itself
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/pulse "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 "assets/linux/$pkgname.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+  local size
+  for size in 48 128 256; do
+    install -Dm644 "assets/linux/$size.png" "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps/$pkgname.png"
+  done
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

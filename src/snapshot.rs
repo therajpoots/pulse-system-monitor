@@ -271,6 +271,8 @@ pub struct AdapterInfo {
     pub dhcp: bool,
     pub dns_suffix: String,
     pub addresses: Vec<std::net::IpAddr>,
+    /// The short addresses among them, each with the number of bits that name its network.
+    pub networks: Vec<(std::net::Ipv4Addr, u8)>,
     pub gateways: Vec<std::net::IpAddr>,
     pub dns_servers: Vec<std::net::IpAddr>,
     pub dhcp_server: Option<std::net::IpAddr>,
@@ -617,6 +619,8 @@ pub struct StaticInfo {
     /// There is a graphics card whose fans a program may set, and a BIOS that knows how fast the
     /// fans of the PC turn.
     pub card_fans: bool,
+    /// The clocks the first NVIDIA card can run at, in MHz, the fastest first.
+    pub card_clocks: Vec<u32>,
     pub own_fans: bool,
     pub boot_unix: Option<f64>,
     pub history_path: String,

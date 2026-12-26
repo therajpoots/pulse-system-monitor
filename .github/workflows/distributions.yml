@@ -1,0 +1,80 @@
+# The commands for Linux in the README, tried on fresh distributions: before a release with the files
+# that are about to be released, afterwards with the released ones.
+name: Linux distributions
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      unreleased:
+        description: Take the files of this run instead of the newest release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Ubuntu 22.04", image: "ubuntu:22.04", block: debian }
+          - { name: "Ubuntu 24.04", image: "ubuntu:24.04", block: debian }
+          - { name: "Ubuntu 26.04", image: "ubuntu:26.04", block: debian }
+          - { name: "Debian 12", image: "debian:12", block: debian }
+          - { name: "Debian 13", image: "debian:13", block: debian }
+          - { name: "Linux Mint 22", image: "linuxmintd/mint22-amd64", block: debian }
+          - { name: "Kali Linux", image: "kalilinux/kali-rolling", block: debian }
+          - { name: "Fedora", image: "fedora:latest", block: fedora }
+          - { name: "Rocky Linux 9", image: "rockylinux/rockylinux:9", block: fedora }
+          - { name: "Rocky Linux 10", image: "rockylinux/rockylinux:10", block: fedora }
+          - { name: "AlmaLinux 10", image: "almalinux:10", block: fedora }
+          - { name: "CentOS Stream 10", image: "quay.io/centos/centos:stream10", block: fedora }
+          - { name: "openSUSE Tumbleweed", image: "opensuse/tumbleweed", block: opensuse }
+          - { name: "openSUSE Leap 16", image: "opensuse/leap:16.0", block: opensuse }
+          - { name: "Arch Linux", image: "archlinux:latest", block: arch }
+          - { name: "Manjaro", image: "manjarolinux/base:latest", block: arch }
+          - { name: "CachyOS", image: "cachyos/cachyos:latest", block: arch }
+          - { name: "Alpine Linux", image: "alpine:latest", block: alpine }
+          # the line for all the others, also where libraries are missing
+          - { name: "Void Linux", image: "ghcr.io/void-linux/void-glibc-full:latest", block: any }
+          - { name: "One line, Ubuntu", image: "ubuntu:24.04", block: any }
+          - { name: "One line, Fedora", image: "fedora:latest", block: any }
+          - { name: "One line, openSUSE", image: "opensuse/tumbleweed", block: any }
+          - { name: "One line, Arch Linux", image: "archlinux:latest", block: any }
+          - { name: "One line, Alpine", image: "alpine:latest", block: any }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.unreleased }}
+        with:
+          pattern: program-*
+          path: files
+          merge-multiple: true
+
+      - name: Served like a release
+        if: ${{ inputs.unreleased }}
+        run: |
+          cd files
+          sha256sum pulse-* | tee SHA256SUMS.txt
+          nohup python3 -m http.server 8000 --bind 127.0.0.1 > /dev/null 2>&1 &
+          echo "PULSE_RELEASE=http://127.0.0.1:8000" >> "$GITHUB_ENV"
+
+      - name: Installed, started and removed
+        run: |
+          docker run --rm --network host -e PULSE_RELEASE -v "$PWD:/pulse" "${{ matrix.image }}" \
+            sh /pulse/.github/distro-check.sh /pulse "${{ matrix.block }}"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: picture-${{ strategy.job-index }}
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 3

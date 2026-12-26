@@ -1,5 +1,6 @@
-//! The network window: speeds over time, how fast the internet answers, the programs behind the
-//! traffic, every open connection, the adapters, and the programs that are kept off the internet.
+//! The network details, above the page or in a window of their own: speeds over time, how fast the
+//! internet answers, the world map, the programs behind the traffic, every open connection, the devices,
+//! the adapters, and the programs that are kept off the internet.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
@@ -25,7 +26,7 @@ use crate::tabs_history::stretches;
 use crate::tabs_processes::nothing_to_show;
 use crate::theme::*;
 use crate::widgets::*;
-use crate::worldmap;
+use crate::{tabs_devices, worldmap};
 
 const RANGES: [(&str, f64); 5] = [("5 min", 300.0), ("15 min", 900.0), ("1 h", 3600.0), ("6 h", 21_600.0), ("24 h", 86_400.0)];
 const GAP: f32 = 10.0;
@@ -42,15 +43,17 @@ enum Page {
     Map,
     Apps,
     Connections,
+    Devices,
     Adapters,
     Blocked,
 }
 
-const PAGES: [(Page, Icon, &str, &str); 6] = [
+const PAGES: [(Page, Icon, &str, &str); 7] = [
     (Page::Traffic, Icon::Chart, "Traffic", "Speeds over time, how fast the internet answers, and who uses it."),
     (Page::Map, Icon::Globe, "Map", "Where in the world the data goes and comes from."),
     (Page::Apps, Icon::List, "Apps", "Every program that uses the network: how much, how often and with whom."),
     (Page::Connections, Icon::Net, "Connections", "Every open connection with its program, the other computer and its state."),
+    (Page::Devices, Icon::Phone, "Devices", "Everybody else in this network, with name and maker, and a message when somebody new joins."),
     (Page::Adapters, Icon::Chip, "Adapters", "Wi-Fi, cable and virtual adapters with their addresses."),
     (Page::Blocked, Icon::Block, "Blocked", "Programs that may not use the internet."),
 ];
@@ -65,6 +68,7 @@ pub struct View {
     said: Option<(bool, String, f64)>,
     people: Lists,
     eye: worldmap::Eye,
+    devices: tabs_devices::View,
 }
 
 impl Default for View {
@@ -78,6 +82,7 @@ impl Default for View {
             said: None,
             people: Lists::default(),
             eye: Default::default(),
+            devices: Default::default(),
         }
     }
 }
@@ -128,6 +133,12 @@ pub fn show(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     if worldmap::take_wanted(ui.ctx(), &mut view.eye) {
         view.page = Page::Map;
     }
+    if let Some(page) = tabs::take_network_page(ui.ctx()) {
+        view.open_page(page);
+    }
+    if view.page == Page::Devices {
+        view.devices.follow(cx);
+    }
 
     let room = ui.available_height();
     egui::ScrollArea::vertical().id_salt("network_window").auto_shrink([false, false]).show(ui, |ui| {
@@ -139,7 +150,7 @@ pub fn show(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         ui.add_space(GAP);
         let room = room - (ui.cursor().top() - top) - 1.0;
         match view.page {
-            Page::Traffic => traffic(ui, cx, &mut view, room),
+            Page::Traffic => traffic(ui, cx, state, &mut view, room),
             Page::Map => {
                 let area = area(ui, room.max(420.0));
                 worldmap::page(ui, cx, state, &mut view.eye, area, |ui, state| measure_button(ui, cx, state, "map"));
@@ -149,6 +160,7 @@ pub fn show(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 let area = area(ui, room.max(320.0));
                 panel(ui, area, "OPEN CONNECTIONS", Some("read every 2 s"), |ui| view.people.connections(ui, cx));
             }
+            Page::Devices => tabs_devices::page(ui, cx, &mut view.devices, room),
             Page::Adapters => adapters(ui, cx, &view, room),
             Page::Blocked => {
                 let area = area(ui, room.max(320.0));
@@ -371,7 +383,11 @@ fn pages(ui: &mut Ui, view: &mut View, blocked: usize) {
             if page == Page::Blocked && !firewall::AVAILABLE {
                 continue;
             }
-            let name = if page == Page::Blocked && blocked > 0 { format!("{name}  {blocked}") } else { name.to_owned() };
+            let name = match page {
+                Page::Blocked if blocked > 0 => format!("{name}  {blocked}"),
+                Page::Devices => format!("{name}{}", tabs_devices::count()),
+                _ => name.to_owned(),
+            };
             if pill_button(ui, Some(icon), &name, view.page == page, accent()).on_hover_text(tip).clicked() {
                 view.page = page;
                 view.people.changed();
@@ -396,6 +412,10 @@ fn tools(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View) {
                 }
             }
             Page::Apps => view.people.picks(ui),
+            Page::Devices => {
+                tabs_devices::tools(ui, &mut view.devices);
+                return;
+            }
             _ => view.people.sides(ui),
         }
         if view.page != Page::Traffic {
@@ -592,7 +612,7 @@ fn lost(answers: &[f32], first: f64, name: &str) -> Vec<(f64, Color32, String)> 
     marks
 }
 
-fn traffic(ui: &mut Ui, cx: &TabCtx, view: &mut View, room: f32) {
+fn traffic(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, room: f32) {
     let width = ui.available_width();
     let (name, range) = RANGES[view.range.min(RANGES.len() - 1)];
     view.curves.follow(cx, range);
@@ -647,11 +667,11 @@ fn traffic(ui: &mut Ui, cx: &TabCtx, view: &mut View, room: f32) {
             }
             if all {
                 ui.add_space(4.0);
-                view.people.programs(ui, cx, false);
+                view.people.programs(ui, cx, state, false);
             }
         });
     } else {
-        panel(ui, programs, "PROGRAMS ONLINE", Some("by open connections"), |ui| view.people.programs(ui, cx, false));
+        panel(ui, programs, "PROGRAMS ONLINE", Some("by open connections"), |ui| view.people.programs(ui, cx, state, false));
     }
 }
 
@@ -663,7 +683,7 @@ fn apps(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, blocker
     let side = (area.width() * 0.34).clamp(320.0, 440.0);
     let left = if beside { Rect::from_min_max(area.min, pos2(area.right() - side - GAP, area.bottom())) } else { area };
     let note = if cx.snap.net_apps_available { "measured since Pulse started" } else { "by open connections" };
-    panel(ui, left, "PROGRAMS", Some(note), |ui| view.people.programs(ui, cx, beside));
+    panel(ui, left, "PROGRAMS", Some(note), |ui| view.people.programs(ui, cx, state, beside));
     if beside {
         view.people.choose_first(cx.snap);
         let right = Rect::from_min_max(pos2(area.right() - side, area.top()), area.max);

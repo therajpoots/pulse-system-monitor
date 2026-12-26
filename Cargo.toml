@@ -1,6 +1,6 @@
 [package]
 name = "pulse"
-version = "0.7.4"
+version = "0.8.0"
 edition = "2021"
 rust-version = "1.85"
 repository = "https://github.com/therajpoots/pulse-system-monitor"
@@ -12,6 +12,9 @@ description = "System monitor for Windows and Linux: real GPU load, FPS, tempera
 eframe = "=0.31.1"
 egui = "=0.31.1"
 nvml-wrapper = "0.10"
+# seals what two Pulses tell each other
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+getrandom = "0.2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 raw-window-handle = "0.6"
 log = "0.4"
@@ -51,6 +54,10 @@ windows-sys = { version = "0.52", features = [
     "Win32_Devices_Properties",
     "Win32_Networking_WinHttp",
     "Win32_Security",
+    "Win32_Security_WinTrust",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
     "Win32_System_EventLog",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Console",

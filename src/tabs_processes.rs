@@ -994,7 +994,8 @@ fn keys(ui: &mut Ui, view: &mut View, beside: bool) {
         0
     };
     let at = view.lines.iter().position(|e| view.is_chosen(e));
-    if step != 0 {
+    // a filter can leave nothing to choose
+    if step != 0 && !view.lines.is_empty() {
         let next = at.map(|at| at as i64 + step).unwrap_or(0).clamp(0, view.lines.len() as i64 - 1);
         let entry = view.lines[next as usize].clone();
         view.choose(&entry);
@@ -1062,7 +1063,7 @@ fn header(ui: &mut Ui, cx: &TabCtx, view: &View, columns: &[&(Column, &str, f32,
             Column::Disk => fmt_rate(view.singles.iter().map(|e| e.disk).sum()),
             Column::Net => fmt_net_rate(view.singles.iter().map(|e| e.net).sum()),
             Column::Threads => group_thousands(snap.mem.threads as u64),
-            Column::Handles => group_thousands(snap.mem.handles as u64),
+            Column::Handles => group_thousands(tabs::all_handles(snap)),
             Column::Pid | Column::Engine | Column::Growth | Column::Age => String::new(),
         };
         let response = named(ui.interact(cell, ui.id().with(("process_column", *title)), Sense::click()), title);

@@ -179,14 +179,75 @@ pub fn look(ctx: &egui::Context, by_hand: bool) {
 /// Whether Pulse can put a new file in its own place. A package of the system belongs to root, and its
 /// new version comes as a package, too.
 pub fn by_itself() -> bool {
+    #[cfg(feature = "samples")]
+    if std::env::var_os("PULSE_SAMPLE_PACKAGE").is_some() {
+        return false;
+    }
     static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    !package::packaged() && *CAN.get_or_init(|| {
+    // the file of a release needs glibc, so Alpine gets its new version as a package
+    !package::packaged() && !cfg!(target_env = "musl") && *CAN.get_or_init(|| {
         let Ok(exe) = own_file() else { return false };
         let trial = beside(&exe, "trial");
         let can = std::fs::write(&trial, b"").is_ok();
         let _ = std::fs::remove_file(trial);
         can
     })
+}
+
+/// Who installed a package of the system.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Manager {
+    Apt,
+    Dnf,
+    Zypper,
+    Pacman,
+    Apk,
+}
+
+impl Manager {
+    /// The one that has put this program in its place.
+    fn of_this() -> Option<Manager> {
+        if !cfg!(target_os = "linux") || !own_file().is_ok_and(|exe| exe.starts_with("/usr/bin")) {
+            return None;
+        }
+        // what they have written down about it
+        let knows = |folder: &str, package: &str| {
+            let is_it = |entry: std::io::Result<std::fs::DirEntry>| entry.is_ok_and(|entry| entry.file_name().to_string_lossy().starts_with(package));
+            std::fs::read_dir(folder).is_ok_and(|mut entries| entries.any(is_it))
+        };
+        let lists = |file: &str| std::fs::read_to_string(file).is_ok_and(|text| text.lines().any(|line| line == "P:pulse-system-monitor"));
+        let there = |program: &str| Path::new("/usr/bin").join(program).exists();
+        match () {
+            _ if knows("/var/lib/pacman/local", "pulse-system-monitor-") => Some(Manager::Pacman),
+            _ if knows("/var/lib/dpkg/info", "pulse-system-monitor.") => Some(Manager::Apt),
+            _ if lists("/lib/apk/db/installed") || lists("/usr/lib/apk/db/installed") => Some(Manager::Apk),
+            _ if there("dnf") => Some(Manager::Dnf),
+            _ if there("zypper") => Some(Manager::Zypper),
+            _ => None,
+        }
+    }
+
+    /// The line for a terminal that brings the newest version, as it stands in the README.
+    fn line(self) -> String {
+        let base = format!("https://github.com/{REPOSITORY}/releases/latest/download");
+        match self {
+            Manager::Apt => format!("wget -O pulse.deb {base}/pulse-linux-amd64.deb && sudo apt install -y ./pulse.deb"),
+            Manager::Dnf => format!("sudo dnf install -y --nogpgcheck {base}/pulse-linux-x86_64.rpm"),
+            Manager::Zypper => format!("sudo zypper install -y --allow-unsigned-rpm {base}/pulse-linux-x86_64.rpm"),
+            Manager::Pacman => format!("curl -LO {base}/pulse-linux-x86_64.pkg.tar.zst && sudo pacman -U --noconfirm pulse-linux-x86_64.pkg.tar.zst"),
+            Manager::Apk => format!("wget -O pulse.apk {base}/pulse-linux-x86_64.apk && doas apk add --allow-untrusted ./pulse.apk"),
+        }
+    }
+}
+
+/// The line that brings the newest version, where Pulse came as a package of the system.
+pub fn package_line() -> Option<String> {
+    #[cfg(feature = "samples")]
+    if std::env::var_os("PULSE_SAMPLE_PACKAGE").is_some() {
+        return Some(Manager::Pacman.line());
+    }
+    static LINE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    LINE.get_or_init(|| Manager::of_this().map(Manager::line)).clone()
 }
 
 /// Loads the newer release and puts it in the place of this program.
@@ -339,6 +400,17 @@ mod tests {
             r#"{{"tag_name":"{version}","html_url":"https://github.com/x/y/releases/tag/{version}","published_at":"2026-12-25T10:00:00Z","body":"What is new\n- one",
             "assets":[{{"name":"notes.txt","size":3,"browser_download_url":"x"}},{{"name":"{FILE}","size":5,"digest":"sha256:{fingerprint}","browser_download_url":"{address}"}}]}}"#
         )
+    }
+
+    #[test]
+    fn a_package_comes_with_the_line_of_the_readme() {
+        let readme = include_str!("../README.md");
+        for manager in [Manager::Apt, Manager::Dnf, Manager::Zypper, Manager::Pacman, Manager::Apk] {
+            let line = manager.line();
+            assert!(readme.lines().any(|other| other == line), "{line}");
+        }
+        // this copy was not installed by a package manager
+        assert_eq!(package_line(), None);
     }
 
     #[test]

@@ -12,14 +12,14 @@
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-4c9a2a)](LICENSE)
 
-| | Installer | Portable: one file, nothing to install | Package |
+| | Installer | One file, nothing to install | Package |
 |---|---|---|---|
 | **Windows 10 and 11** | [Pulse-Setup.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse-Setup.exe) | [Pulse.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe) | [Pulse.msix](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.msix) ([how](#the-msix-package)) |
-| **Linux, x86-64** | [one line in a terminal](#linux) | [pulse-linux-x86_64](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64) | [pulse-linux-amd64.deb](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb) for Debian, Ubuntu, Mint |
+| **Linux, x86-64** | [one command for every distribution](#install-on-linux) | [pulse-linux-x86_64](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64) | [.deb](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb) · [.rpm](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.rpm) · [Arch](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.pkg.tar.zst) · [Alpine](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.apk) |
 
 free and open source, no account, no advertisements
 
-[Quick start](#quick-start) · [Linux](#linux) · [Features](#features) · [Guide](#guide) · [Questions](#questions) · [All capabilities](CAPABILITIES.md) · [What is new](CHANGELOG.md)
+[Quick start](#quick-start) · [Install on Linux](#install-on-linux) · [Features](#features) · [Guide](#guide) · [Questions](#questions) · [All capabilities](CAPABILITIES.md) · [What is new](CHANGELOG.md)
 
 ![Pulse shows GPU, processor, memory, network and processes live](docs/dashboard.gif)
 
@@ -38,6 +38,65 @@ Pulse is a performance monitor for Windows and Linux in the place of five separa
 | Stop charging at 50 % (or any level) and run from the charger | no | yes, where the laptop's firmware allows it |
 | Shut down when a download, a render or the night is over | no | yes |
 | Time spent in every program and on every website | no | yes, and it stays on your PC |
+| Which program used the camera or the microphone, and when | no | yes, with a message the moment one starts |
+| Your other PCs and servers in the same window | no | yes, directly in your own network, without a cloud |
+
+## Install on Linux
+
+One command for your distribution. The package manager fetches everything Pulse needs, puts it into the menu, and the same command brings the next version.
+
+**Ubuntu · Debian · Linux Mint · Pop!_OS · Zorin OS · Kali Linux · elementary OS · MX Linux**
+
+<!-- debian -->
+```sh
+wget -O pulse.deb https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb && sudo apt install -y ./pulse.deb
+```
+
+**Fedora · Red Hat Enterprise Linux · Rocky Linux · AlmaLinux · CentOS Stream**
+
+<!-- fedora -->
+```sh
+sudo dnf install -y --nogpgcheck https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.rpm
+```
+
+**openSUSE Tumbleweed and Leap**
+
+<!-- opensuse -->
+```sh
+sudo zypper install -y --allow-unsigned-rpm https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.rpm
+```
+
+**Arch Linux · Manjaro · EndeavourOS · CachyOS · Garuda**
+
+<!-- arch -->
+```sh
+curl -LO https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.pkg.tar.zst && sudo pacman -U --noconfirm pulse-linux-x86_64.pkg.tar.zst
+```
+
+**Alpine Linux**
+
+<!-- alpine -->
+```sh
+wget -O pulse.apk https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.apk && doas apk add --allow-untrusted ./pulse.apk
+```
+
+**NixOS, and Nix on any other system**
+
+<!-- nix -->
+```sh
+nix --extra-experimental-features "nix-command flakes" run github:therajpoots/pulse-system-monitor
+```
+
+**Every other one** (Void, Gentoo, Solus, Slackware ...), and wherever you like a Pulse that updates itself with one click:
+
+<!-- any -->
+```sh
+curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh
+```
+
+[The script](install.sh) checks the fingerprint of the file, puts it into `~/.local/bin`, and asks for your password only when a library is missing that the package manager has to install.
+
+After that Pulse is in the menu of your desktop, or starts with `pulse-system-monitor`. Before every release each of these commands runs on a fresh system: [Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Linux Mint, Kali, Fedora, Rocky Linux 9 and 10, AlmaLinux, CentOS Stream, openSUSE Tumbleweed and Leap, Arch, Manjaro, CachyOS, Alpine and Void](.github/workflows/distributions.yml). [More about Linux](#linux): how to remove it, servers without a screen, building it yourself, and what is still missing there.
 
 ## Quick start
 
@@ -62,38 +121,40 @@ The same lines bring a newer version. *Settings > Apps* takes it away, or `Get-A
 
 ## Linux
 
-One line in a terminal installs Pulse on any x86-64 distribution, with an entry in the menu and without root:
+[The commands for every distribution](#install-on-linux) stand further up.
+
+### Remove it
+
+| Installed with | Take it away with |
+|---|---|
+| `apt` | `sudo apt remove pulse-system-monitor` |
+| `dnf` | `sudo dnf remove pulse-system-monitor` |
+| `zypper` | `sudo zypper remove pulse-system-monitor` |
+| `pacman` | `sudo pacman -R pulse-system-monitor` |
+| `apk` | `doas apk del pulse-system-monitor` |
+| the script | `curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh \| sh -s -- --remove` |
+
+Your settings and the history stay in `~/.local/share/pulse` until you delete that folder.
+
+### A server without a screen
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh
+pulse-system-monitor --share
 ```
 
-The same with wget, where curl is missing:
+prints an address and a code of twelve characters. Type both into the Pulse on your own PC (click the name of the PC at the top left, *Add a PC*), and the server stands beside it with load, temperatures, memory, drives and GPU jobs. For this it needs no desktop and none of its libraries: the single file does the same with `./pulse-linux-x86_64 --share`.
 
-```sh
-wget -qO- https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh
-```
-
-[The script](install.sh) loads the newest release, checks its fingerprint (SHA-256) and puts it into `~/.local/bin`. If a library is missing, it says which one and how to get it. From then on Pulse updates itself, and the same line does it, too. This takes Pulse away again:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh -s -- --remove
-```
-
-As a package for Debian, Ubuntu and Mint:
-
-```sh
-wget https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb
-sudo apt install ./pulse-linux-amd64.deb
-```
-
-Without installing anything:
+### Without installing anything
 
 ```sh
 wget https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64
 chmod +x pulse-linux-x86_64
 ./pulse-linux-x86_64
 ```
+
+### Packages from the source
+
+The [PKGBUILD](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/PKGBUILD) of a release builds it on Arch with `makepkg -si`, the [APKBUILD](installer/alpine/APKBUILD) on Alpine with `abuild -r`, and the [flake](flake.nix) with Nix.
 
 ### Build it on Linux
 
@@ -128,7 +189,7 @@ sudo apt install ./pulse-linux-amd64.deb
 
 It runs on x86-64 distributions since about 2018 (glibc 2.28 or later) under X11 and Wayland, and needs no root. The pages are the same as on Windows: graphics card, processor, memory, drives, network, history, load monitoring, alerts, processes, screen time, disk map, cleaner, profiles and benchmarks. NVIDIA cards need NVIDIA's own driver; load and temperature of AMD cards come from the kernel.
 
-What Linux does not have yet: FPS and the overlay, the benchmark of the graphics card, the reliability page, blocking a program from the internet and the traffic of each program. Limits work for processor and memory, through systemd. Screen time needs X11, Hyprland or Sway, because other Wayland desktops do not tell which window is in front.
+What Linux does not have yet: FPS and the overlay, the benchmark and the best clock of the graphics card, the reliability page, the leak finder, signatures of programs, blocking a program from the internet and the traffic of each program. Limits work for processor and memory, through systemd. Screen time needs X11, Hyprland or Sway, because other Wayland desktops do not tell which window is in front.
 
 Settings and history lie in `~/.local/share/pulse`, or in a folder `Pulse-data` next to the program if you make one there.
 
@@ -198,6 +259,40 @@ A line from your PC to every place in the world it talks to. Green light is data
 
 ![Lines from the PC to servers all over the world](docs/world-map.gif)
 
+### My PCs: all of them in one window
+
+The PC that trains, the one in the living room, the server in the cellar: click the name of your PC at the top left and add them. Load, temperatures, memory, a running GPU job with its loss and the time left, the busiest programs, and whatever Pulse finds wrong there. The PCs talk directly to each other in your own network or tunnel (Tailscale, WireGuard), sealed with a code. No account, no cloud, and another PC can only look, never change anything. Linux servers join with `pulse --share`.
+
+![Four PCs side by side, and the details of one of them](docs/my-pcs.gif)
+
+### Camera, microphone and suspicious programs
+
+A message appears the moment a program switches the camera or the microphone on. Who it was, when and for how long stays on a time line of the last day, week or month. The same page lists programs that deserve a look: without a valid signature, started from a temporary folder, or sending without a pause.
+
+![Who used camera and microphone during the week](docs/privacy.gif)
+
+### Who is in my Wi-Fi?
+
+Every device in your network with name, maker and address, drawn around the router, and a message when somebody new joins. Give them names, and wake a sleeping one up.
+
+![The devices of a home network around their router](docs/devices.gif)
+
+### The best clock for the graphics card
+
+What does the last bit of clock bring, and what does it cost? Pulse lets the card work with nine clocks for about a minute, draws speed, power and work per watt, and says how many minutes longer a job takes with a cooler clock. One click lets a profile hold the one you like. For NVIDIA cards on Windows.
+
+![Speed, power and work per watt of an NVIDIA T1200, measured by Pulse](docs/best-clock.gif)
+
+### Why does the PC start so slowly, and where did the memory go?
+
+*Reliability > Starts* shows how long every start of Windows took and which programs, drivers and services held it up.
+
+![How long the starts took, and one of them in detail](docs/starts.png)
+
+The leak finder on the *Memory* page names the driver or the program that opens things and never gives them back.
+
+![A driver that keeps two million files open](docs/leak-finder.png)
+
 ### Disk map: where the space went
 
 Every folder is as large as what lies in it. Double-click to go inside, and find the biggest files, the kinds of files and what came in the last days.
@@ -234,7 +329,7 @@ Every value, second by second at first and minute by minute for a whole day, and
 
 ![The benchmark scenes](docs/benchmarks.gif)
 
-Run all of them or only the ones you tick: what the last run measured carries a **NEW** badge, everything else says how old it is. Every test keeps its history, so you see whether the PC gets slower, and all results fit into one picture to keep or to share.
+Run all of them or only the ones you tick: then the new numbers carry a **NEW** badge, and everything else says how old it is. Every test keeps its history, so you see whether the PC gets slower, and all results fit into one picture to keep or to share.
 
 ![All results as one picture](docs/benchmark-results.png)
 
@@ -289,7 +384,11 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 
 **Slow a program down.** *Processes*, right-click the program, *Limits...*, switch a limit on and pull the slider. Limits hold while Pulse runs, also when it is hidden next to the clock.
 
-**Find out what sends data.** *Network > Open the network window > Apps*. Point at a pattern to read what it means. Without administrator rights only the connections are known, not the amounts.
+**Find out what sends data.** *Network > Open the network details > Apps*, or type the name of a program into *Look up a program* on the Network page. Point at a pattern to read what it means. Without administrator rights only the connections are known, not the amounts.
+
+**See another PC.** On that PC: click its name at the top left and switch *Show this PC to my other PCs* on. Windows' firewall asks once. On this PC: click the name at the top left, *Add a PC*, pick the one that was found and type its code.
+
+**Let long jobs run cooler.** *GPU > Best clock > Measure*, then choose which profile holds the clock. Windows asks once for administrator rights. Without the profile, and when Pulse closes, the card is free again.
 
 **Free some space.** *Clean > Scan the drive*, look through the list, *Clean selected*. *Disk map* shows the rest. *Clean by itself* on the same page does it on a schedule; the list below it shows what was removed and when.
 
@@ -312,8 +411,9 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 | Option | What it does |
 |---|---|
 | `--widget`, `--board`, `--bar`, `--dashboard` | how Pulse starts |
-| `--tab gpu` | opens a page: overview, diagnosis, gpu, cpu, memory, storage, network, power, fps, training, history, screen, reliability, alerts, processes, clean, control, bench, system, settings |
-| `--overlay`, `--settings`, `--network` | opens that window as well |
+| `--tab gpu` | opens a page: overview, diagnosis, gpu, cpu, memory, storage, network, power, fps, training, history, screen, reliability, privacy, alerts, processes, clean, control, bench, system, settings |
+| `--overlay`, `--settings`, `--network`, `--pcs` | opens that as well |
+| `--share` | shows this PC to your other PCs; on Linux without any window, for servers |
 | `--bench cpu,gpu` or `--bench all` | starts benchmarks: cpu, ram, storage, gpu, lan, web |
 | `--interval 500` | reads every 500 ms |
 | `--theme dark`, `light` or `system` | the theme |
@@ -336,7 +436,7 @@ You can check it yourself: every release is built by GitHub from this source, in
 
 ### Does Pulse send anything about me?
 
-No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page (and of the servers on the world map while it is open), the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Screen time, history and settings stay on your PC. [Every case in detail](PRIVACY.md).
+No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page (and of the servers on the world map while it is open), the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Your own PCs see each other only when you switch that on, directly and sealed. Screen time, history and settings stay on your PC. [Every case in detail](PRIVACY.md).
 
 ### Does cleaning log me out of websites or programs?
 
@@ -354,7 +454,7 @@ Pulse also opens where there is no graphics driver: on a fresh Windows, in a vir
 
 ### Is there a version for Linux?
 
-Yes, since 0.6.0. [What it can do and what is missing](#linux). It is tried on GitHub's Ubuntu machines only, so [reports from real desktops](https://github.com/therajpoots/pulse-system-monitor/issues) are very welcome.
+Yes, since 0.6.0. [What it can do and what is missing](#linux). It is tried on GitHub's machines with Ubuntu and Arch only, so [reports from real desktops](https://github.com/therajpoots/pulse-system-monitor/issues) are very welcome.
 
 ## What Pulse cannot do
 

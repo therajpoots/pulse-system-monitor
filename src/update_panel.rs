@@ -95,7 +95,8 @@ fn page(ui: &mut Ui, set: &mut UserSettings, release: &Release, stage: &Stage) -
     ui.add_space(4.0);
     section_icon(ui, Icon::Doc, "WHAT IS NEW", None);
     // buttons and the lines around them
-    let foot_h = if matches!(stage, Stage::Failed(_)) { 74.0 } else { 58.0 };
+    let line = if update::by_itself() { None } else { update::package_line() };
+    let foot_h = if matches!(stage, Stage::Failed(_)) { 74.0 } else { 58.0 } + if line.is_some() { 31.0 } else { 0.0 };
     let height = (ui.available_height() - foot_h - 6.0).max(60.0);
     egui::ScrollArea::vertical().id_salt("release_notes").auto_shrink([false, false]).max_height(height).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 5.0;
@@ -129,9 +130,23 @@ fn page(ui: &mut Ui, set: &mut UserSettings, release: &Release, stage: &Stage) -
                 let (text, font) = fit_text(ui.painter(), why, 11.0, 8.5, ui.available_width(), AMBER);
                 ui.label(RichText::new(text).font(font).color(AMBER)).on_hover_text(why);
             }
+            if let Some(line) = &line {
+                let (place, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+                ui.painter().rect_filled(place, 5.0, faint(6));
+                let (shown, font) = fit_text_in(ui.painter(), line, egui::FontFamily::Monospace, 10.0, 8.5, place.width() - 16.0, TEXT());
+                ui.painter().text(place.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, shown, font, TEXT());
+                response.on_hover_text(line);
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
-                if !update::by_itself() {
+                if let Some(line) = &line {
+                    if action_button(ui, Some(Icon::Doc), "Copy the command", accent(), true).clicked() {
+                        ui.ctx().copy_text(line.clone());
+                    }
+                    if ghost_button(ui, Some(Icon::Globe), "On GitHub", accent()).on_hover_text(&release.page).clicked() {
+                        win::shell_open(&release.page);
+                    }
+                } else if !update::by_itself() {
                     if action_button(ui, Some(Icon::Globe), "Get it from GitHub", accent(), true).clicked() {
                         win::shell_open(&release.page);
                         over = true;
@@ -153,6 +168,8 @@ fn page(ui: &mut Ui, set: &mut UserSettings, release: &Release, stage: &Stage) -
             if failed.is_none() {
                 small(ui, if update::by_itself() {
                     "Your settings and your history stay as they are. The file comes from GitHub and is checked before it is used."
+                } else if line.is_some() {
+                    "Pulse was installed as a package of the system. This command in a terminal brings the new version; then start Pulse again."
                 } else {
                     "Pulse may not change its own file here: it was installed as a package, or the folder is protected. Install the new version the same way."
                 });

@@ -8,6 +8,8 @@
 //! compute and memory loads.
 
 use std::ffi::c_void;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use windows::core::{s, PCSTR};
@@ -86,6 +88,38 @@ pub fn run_all(reporter: &Reporter, o: &Options, loads: &[(String, f32)], old: &
         out.push(result);
     }
     out
+}
+
+/// The matrix products of the AI test for as long as they are wanted: `tune` looks for the best clock
+/// with them.
+pub struct Load {
+    bench: Bench,
+    reporter: Reporter,
+    _products: Products,
+}
+
+impl Load {
+    /// `card` is its name as the driver says it, which is not always the one of Windows to the letter.
+    pub fn new(card: &str, cancel: Arc<AtomicBool>) -> Result<Load, String> {
+        let same = |name: &str| name.eq_ignore_ascii_case(card) || name.contains(card) || card.contains(name);
+        let (adapter, _) = adapters().into_iter().find(|(_, name)| same(name)).ok_or("Windows does not offer this graphics card at the moment.")?;
+        let bench = Bench::new(&adapter)?;
+        let products = bench.products(false)?;
+        Ok(Load { bench, reporter: Reporter::quiet(cancel), _products: products })
+    }
+
+    /// Works for so many seconds; how many 10¹² calculations per second that were.
+    pub fn run(&self, seconds: f64) -> Result<f64, String> {
+        self.bench.multiply(&self.reporter, seconds, (0.0, 0.0))
+    }
+}
+
+/// What the card needs at hand for the matrix products: the shader, two matrices, a place for the third.
+struct Products {
+    _shader: ID3D11ComputeShader,
+    _factors: [ID3D11ShaderResourceView; 2],
+    _result: ID3D11UnorderedAccessView,
+    _size: ID3D11Buffer,
 }
 
 struct Bench {
@@ -600,6 +634,24 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
 
     fn gemm(&self, reporter: &Reporter, secs: f64, fraction: (f32, f32), half: bool) -> Result<f64, String> {
+        let _products = self.products(half)?;
+        let speed = self.multiply(reporter, secs, fraction);
+        unsafe {
+            self.ctx.CSSetShaderResources(0, Some(&[None, None]));
+            self.ctx.CSSetUnorderedAccessViews(0, 1, Some(&None), None);
+            self.ctx.CSSetShader(None::<&ID3D11ComputeShader>, None);
+        }
+        speed
+    }
+
+    /// Multiplies the matrices that lie ready over and over; 10¹² calculations per second.
+    fn multiply(&self, reporter: &Reporter, secs: f64, fraction: (f32, f32)) -> Result<f64, String> {
+        let flops = 2.0 * (N as f64).powi(3);
+        let (iters, gpu_secs) = self.measure(reporter, secs, fraction, "TFLOPS", flops / 1e12, |c| unsafe { c.Dispatch(N / 64, N / 64, 1) }, || {})?;
+        Ok(flops * iters as f64 / gpu_secs.max(1e-9) / 1e12)
+    }
+
+    fn products(&self, half: bool) -> Result<Products, String> {
         let ty = if half { "min16float" } else { "float" };
         let src = format!(
             r#"
@@ -650,14 +702,7 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {{
             self.ctx.CSSetShaderResources(0, Some(&[Some(srv_a.clone()), Some(srv_b.clone())]));
             self.ctx.CSSetUnorderedAccessViews(0, 1, Some(&Some(uav_c.clone())), None);
         }
-        let flops = 2.0 * (N as f64).powi(3);
-        let (iters, gpu_secs) = self.measure(reporter, secs, fraction, "TFLOPS", flops / 1e12, |c| unsafe { c.Dispatch(N / 64, N / 64, 1) }, || {})?;
-        unsafe {
-            self.ctx.CSSetShaderResources(0, Some(&[None, None]));
-            self.ctx.CSSetUnorderedAccessViews(0, 1, Some(&None), None);
-            self.ctx.CSSetShader(None::<&ID3D11ComputeShader>, None);
-        }
-        Ok(flops * iters as f64 / gpu_secs.max(1e-9) / 1e12)
+        Ok(Products { _shader: cs, _factors: [srv_a, srv_b], _result: uav_c, _size: cb })
     }
 
     /// Dependent FMA chains with no memory traffic: the shader-core peak.

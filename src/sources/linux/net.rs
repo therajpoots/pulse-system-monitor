@@ -174,9 +174,9 @@ pub fn reverse_lookup(ip: IpAddr) -> Option<String> {
 
 // ---- adapters -----------------------------------------------------------------------------------
 
-/// Addresses by interface.
-fn addresses() -> HashMap<String, Vec<IpAddr>> {
-    let mut out: HashMap<String, Vec<IpAddr>> = HashMap::new();
+/// Addresses by interface, the short ones with the number of bits that name their network.
+fn addresses() -> HashMap<String, Vec<(IpAddr, u8)>> {
+    let mut out: HashMap<String, Vec<(IpAddr, u8)>> = HashMap::new();
     unsafe {
         let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut list) != 0 {
@@ -194,21 +194,22 @@ fn addresses() -> HashMap<String, Vec<IpAddr>> {
                 libc::AF_INET6 => IpAddr::V6(Ipv6Addr::from((*entry.ifa_addr.cast::<libc::sockaddr_in6>()).sin6_addr.s6_addr)),
                 _ => continue,
             };
+            let bits = if ip.is_ipv4() && !entry.ifa_netmask.is_null() { (*entry.ifa_netmask.cast::<libc::sockaddr_in>()).sin_addr.s_addr.count_ones() as u8 } else { 0 };
             let name = std::ffi::CStr::from_ptr(entry.ifa_name).to_string_lossy().into_owned();
-            out.entry(name).or_default().push(ip);
+            out.entry(name).or_default().push((ip, bits));
         }
         libc::freeifaddrs(list);
     }
     // the address people know first
     for list in out.values_mut() {
-        list.sort_by_key(|ip| !ip.is_ipv4());
+        list.sort_by_key(|(ip, _)| !ip.is_ipv4());
     }
     out
 }
 
 /// The interface that has this address, as the kernel wants to hear its name.
 pub fn adapter_with(ip: Ipv4Addr) -> Option<std::ffi::CString> {
-    let (name, _) = addresses().into_iter().find(|(_, list)| list.contains(&IpAddr::V4(ip)))?;
+    let (name, _) = addresses().into_iter().find(|(_, list)| list.iter().any(|(own, _)| *own == IpAddr::V4(ip)))?;
     std::ffi::CString::new(name).ok()
 }
 
@@ -258,6 +259,7 @@ pub fn adapters() -> Vec<AdapterInfo> {
             };
             let speed = (speed_mbits(&name) * 1e6) as u64;
             let driver = std::fs::read_link(format!("{CLASS}/{name}/device/driver")).ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
+            let own = addresses.get(&name).cloned().unwrap_or_default();
             let ways: Vec<IpAddr> = gateways.iter().filter(|(on, ..)| *on == name).map(|(_, ip, _)| IpAddr::V4(*ip)).collect();
             AdapterInfo {
                 description: match (&driver, made) {
@@ -272,7 +274,8 @@ pub fn adapters() -> Vec<AdapterInfo> {
                 rx_speed_bps: speed,
                 dhcp: false,
                 dns_suffix: String::new(),
-                addresses: addresses.get(&name).cloned().unwrap_or_default(),
+                addresses: own.iter().map(|(ip, _)| *ip).collect(),
+                networks: own.iter().filter_map(|(ip, bits)| if let IpAddr::V4(ip) = ip { Some((*ip, *bits)) } else { None }).collect(),
                 dns_servers: if ways.is_empty() { Vec::new() } else { dns.clone() },
                 gateways: ways,
                 dhcp_server: None,

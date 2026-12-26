@@ -14,6 +14,8 @@ pub mod http;
 pub mod icmp;
 pub mod junk;
 pub mod keeper;
+pub mod kernel;
+pub mod lan;
 pub mod limit;
 pub mod net;
 pub mod pdh;
@@ -21,6 +23,8 @@ pub mod picture;
 pub mod powermode;
 pub mod proc;
 pub mod rawfile;
+pub mod sensors;
+pub mod signature;
 pub mod sleep;
 pub mod startup;
 pub mod stream;
@@ -74,6 +78,15 @@ pub fn start(program: &str, arguments: &[&str]) -> bool {
             true
         }
         Err(_) => false,
+    }
+}
+
+/// The clock of an NVIDIA card could only be held with the rights of root, asked for at every change.
+pub mod clocks {
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct State {
+        pub chosen: u16,
+        pub error: u32,
     }
 }
 
@@ -265,6 +278,15 @@ pub mod firewall {
 
     pub fn shared_by(_path: &str) -> Option<&'static str> {
         None
+    }
+
+    /// Which firewall there is, if any, is up to the distribution.
+    pub fn lets_in(_path: &str, _port: u16) -> bool {
+        true
+    }
+
+    pub fn open(_path: &str, _port: u16) -> Result<(), u32> {
+        Err(super::firmware::NOT_SUPPORTED)
     }
 
     pub fn block(_path: &str) -> Result<(), u32> {

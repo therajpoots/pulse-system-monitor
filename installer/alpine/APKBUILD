@@ -1,0 +1,41 @@
+# Maintainer: therajpoots <therajpoots@users.noreply.github.com>
+# Builds Pulse for Alpine Linux from the source of a release. The version and the fingerprint are put in
+# by .github/build-apk.sh.
+pkgname=pulse-system-monitor
+pkgver=0.8.0
+pkgrel=0
+pkgdesc="System monitor for graphics card, processor, network, drives and battery"
+url="https://github.com/therajpoots/pulse-system-monitor"
+arch="x86_64"
+license="MIT"
+# loaded when the window opens, so abuild does not see them
+depends="curl hicolor-icon-theme mesa-dri-gallium
+	so:libEGL.so.1 so:libGL.so.1 so:libX11.so.6 so:libXcursor.so.1 so:libXi.so.6 so:libXrandr.so.2
+	so:libwayland-client.so.0 so:libxkbcommon.so.0 so:libxkbcommon-x11.so.0"
+makedepends="cargo"
+source="$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+# every change is tested on GitHub
+options="!check net"
+
+prepare() {
+	default_prepare
+	cargo fetch --locked --target="$CTARGET"
+}
+
+build() {
+	cargo build --frozen --release
+}
+
+package() {
+	install -Dm755 target/release/pulse "$pkgdir"/usr/bin/$pkgname
+	install -Dm644 assets/linux/$pkgname.desktop -t "$pkgdir"/usr/share/applications/
+	local size
+	for size in 48 128 256; do
+		install -Dm644 assets/linux/$size.png "$pkgdir"/usr/share/icons/hicolor/${size}x$size/apps/$pkgname.png
+	done
+	install -Dm644 LICENSE "$pkgdir"/usr/share/licenses/$pkgname/LICENSE
+}
+
+sha512sums="
+SKIP  $pkgname-$pkgver.tar.gz
+"

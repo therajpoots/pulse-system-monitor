@@ -29,21 +29,25 @@ struct Look {
 }
 
 /// From roomy to tight.
-const LOOKS: [Look; 5] = [
+const LOOKS: [Look; 7] = [
     Look { font: 11.5, icon: 14.0, pad: 9.0, gap: 4.0, height: 25.0 },
     Look { font: 11.0, icon: 12.5, pad: 6.5, gap: 3.0, height: 24.0 },
     Look { font: 10.5, icon: 12.0, pad: 5.0, gap: 3.0, height: 24.0 },
+    Look { font: 10.5, icon: 11.5, pad: 4.0, gap: 2.5, height: 24.0 },
+    Look { font: 10.0, icon: 11.0, pad: 3.5, gap: 2.0, height: 24.0 },
     Look { font: 11.0, icon: 0.0, pad: 7.0, gap: 3.0, height: 22.0 },
     Look { font: 10.0, icon: 0.0, pad: 4.5, gap: 2.0, height: 20.0 },
 ];
 const DIVIDER: f32 = 9.0;
+/// Between an icon and its word.
+const ICON_GAP: f32 = 4.5;
 
 fn widths(ui: &Ui, items: &[Item], look: &Look) -> Vec<f32> {
     let measure = |text: String, size: f32| ui.painter().layout_no_wrap(text, FontId::proportional(size), Color32::WHITE).size().x;
     items
         .iter()
         .map(|item| {
-            let icon = if look.icon > 0.0 { look.icon + 5.0 } else { 0.0 };
+            let icon = if look.icon > 0.0 { look.icon + ICON_GAP } else { 0.0 };
             let count = if item.count > 0 { count_width(ui, item.count) + 5.0 } else { 0.0 };
             measure(item.label.to_owned(), look.font) + icon + count + look.pad * 2.0
         })
@@ -96,7 +100,7 @@ pub fn show(ui: &mut Ui, items: &[Item]) -> Option<usize> {
     let room = ui.available_width();
     let groups: Vec<bool> = items.iter().map(|i| i.group).collect();
     // words only as soon as one row with icons is not possible: a second row costs height
-    let plans: [(usize, usize); 9] = [(1, 0), (1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (2, 4), (3, 4)];
+    let plans: [(usize, usize); 11] = [(1, 0), (1, 1), (1, 2), (1, 3), (1, 4), (1, 5), (2, 1), (2, 2), (2, 5), (2, 6), (3, 6)];
     let mut chosen = None;
     for (rows, look) in plans {
         let sizes = widths(ui, items, &LOOKS[look]);
@@ -160,7 +164,7 @@ fn pill(ui: &Ui, rect: Rect, item: &Item, look: &Look) -> bool {
     painter.rect_filled(rect, 7.0, fill);
     let ink = if item.selected { Color32::WHITE } else if response.hovered() { TEXT() } else { MUTED() };
     let galley = painter.layout_no_wrap(item.label.to_owned(), FontId::proportional(look.font), ink);
-    let icon_w = if look.icon > 0.0 { look.icon + 5.0 } else { 0.0 };
+    let icon_w = if look.icon > 0.0 { look.icon + ICON_GAP } else { 0.0 };
     let count_w = if item.count > 0 { count_width(ui, item.count) + 5.0 } else { 0.0 };
     let mut x = rect.center().x - (galley.size().x + icon_w + count_w) / 2.0;
     if look.icon > 0.0 {

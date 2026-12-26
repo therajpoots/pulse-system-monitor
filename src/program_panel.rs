@@ -19,7 +19,7 @@ use crate::tabs::{self, Tab, TabCtx, TabState};
 use crate::tabs_processes::{Condition, Entry, POINTS};
 use crate::theme::*;
 use crate::widgets::*;
-use crate::{appicon, blocklist, engine, limit_panel, limits, program_notes, training, when, zoom};
+use crate::{appicon, blocklist, engine, limit_panel, limits, program_notes, training, trust, when, zoom};
 
 /// The details are read again this often while they are shown.
 const READ_EVERY_S: f64 = 10.0;
@@ -1071,6 +1071,7 @@ fn facts(cx: &TabCtx, subject: &Subject, d: &Details) -> Vec<(&'static str, Stri
     }
     add("Services", d.services.join(", "));
     add("Publisher", d.company.clone());
+    add("Signature", trust::seal_of(&d.path).map(|seal| seal.words()).unwrap_or_default());
     add("File", d.path.clone());
     add("Command", d.command_line.trim().to_owned());
     add("Folder", d.folder.clone());

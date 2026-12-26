@@ -282,6 +282,13 @@ pub struct UserSettings {
     pub charge_known: String,
     pub charge_refused: String,
     pub fans_refused: String,
+    pub clocks_refused: String,
+    /// This PC shows itself to the other PCs of the user, with this code, at this port.
+    pub share_on: bool,
+    pub share_code: String,
+    pub share_port: u16,
+    /// The other PCs that are shown here (`peers`).
+    pub peers: String,
     /// The small battery next to the clock, the keys that switch the limit, and the program file for
     /// which Windows was asked once to keep that icon in sight.
     pub charge_icon: bool,
@@ -298,6 +305,12 @@ pub struct UserSettings {
     pub screen_not: Vec<String>,
     pub screen_goal_min: u32,
     pub screen_break_min: u32,
+
+    /// Write down which program uses camera and microphone; check the signatures of the
+    /// programs that run; and the programs the user knows and does not want to hear about.
+    pub privacy_on: bool,
+    pub signatures_on: bool,
+    pub known_programs: Vec<String>,
 
     /// Keep a record of every game session, and the programs that are left out.
     pub fps_log: bool,
@@ -454,6 +467,11 @@ impl Default for UserSettings {
             charge_known: String::new(),
             charge_refused: String::new(),
             fans_refused: String::new(),
+            clocks_refused: String::new(),
+            share_on: false,
+            share_code: String::new(),
+            share_port: crate::share::PORT,
+            peers: String::new(),
             charge_icon: true,
             charge_keys: true,
             charge_icon_placed: String::new(),
@@ -464,6 +482,9 @@ impl Default for UserSettings {
             screen_not: Vec::new(),
             screen_goal_min: 0,
             screen_break_min: 0,
+            privacy_on: true,
+            signatures_on: true,
+            known_programs: Vec::new(),
             fps_log: true,
             fps_not: Vec::new(),
             map_home: String::new(),
@@ -822,6 +843,11 @@ impl UserSettings {
             charge_known: text("charge_known", &d.charge_known),
             charge_refused: text("charge_refused", &d.charge_refused),
             fans_refused: text("fans_refused", &d.fans_refused),
+            clocks_refused: text("clocks_refused", &d.clocks_refused),
+            share_on: b("share_on", d.share_on),
+            share_code: text("share_code", &d.share_code),
+            share_port: store.get("share_port").and_then(|v| v.parse().ok()).filter(|port| *port >= 1024).unwrap_or(d.share_port),
+            peers: text("peers", &d.peers),
             charge_icon: b("charge_icon", d.charge_icon),
             charge_keys: b("charge_keys", d.charge_keys),
             charge_icon_placed: text("charge_icon_placed", &d.charge_icon_placed),
@@ -832,6 +858,9 @@ impl UserSettings {
             screen_not: store.get("screen_not").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             screen_goal_min: f("screen_goal_min", 0.0).clamp(0.0, 1440.0) as u32,
             screen_break_min: f("screen_break_min", 0.0).clamp(0.0, 600.0) as u32,
+            privacy_on: b("privacy_on", d.privacy_on),
+            signatures_on: b("signatures_on", d.signatures_on),
+            known_programs: store.get("known_programs").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             fps_log: b("fps_log", d.fps_log),
             fps_not: store.get("fps_not").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             map_home: text("map_home", &d.map_home),
@@ -994,6 +1023,11 @@ impl UserSettings {
         store.set("charge_known", self.charge_known.clone());
         store.set("charge_refused", self.charge_refused.clone());
         store.set("fans_refused", self.fans_refused.clone());
+        store.set("clocks_refused", self.clocks_refused.clone());
+        store.set("share_on", flag(self.share_on));
+        store.set("share_code", one_line(&self.share_code));
+        store.set("share_port", self.share_port.to_string());
+        store.set("peers", one_line(&self.peers));
         store.set("charge_icon", flag(self.charge_icon));
         store.set("charge_keys", flag(self.charge_keys));
         store.set("charge_icon_placed", self.charge_icon_placed.clone());
@@ -1004,6 +1038,9 @@ impl UserSettings {
         store.set("screen_not", self.screen_not.join("|"));
         store.set("screen_goal_min", self.screen_goal_min.to_string());
         store.set("screen_break_min", self.screen_break_min.to_string());
+        store.set("privacy_on", flag(self.privacy_on));
+        store.set("signatures_on", flag(self.signatures_on));
+        store.set("known_programs", one_line(&self.known_programs.join("|")));
         store.set("fps_log", flag(self.fps_log));
         store.set("fps_not", one_line(&self.fps_not.join("|")));
         store.set("map_home", one_line(&self.map_home));

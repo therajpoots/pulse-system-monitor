@@ -1,5 +1,6 @@
 //! A small second run of the program file. It holds what only an administrator may hold: the charge
-//! limit of the battery and the speed of the fans. Windows asks the user when it starts. It outlives
+//! limit of the battery, the speed of the fans and the clock of the graphics card. Windows asks the user
+//! when it starts. It outlives
 //! Pulse, so that the limit goes on while Pulse is closed; then the small battery next to the clock is
 //! its icon, and the keys of the limit are heard here. It ends when Pulse is closed and nothing is left
 //! to hold; until then it waits, so that switching the limit on again needs no second question.
@@ -19,7 +20,7 @@ use windows_sys::Win32::System::Power::RegisterPowerSettingNotification;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::charge::{self, Plan};
-use super::fans;
+use super::{clocks, fans};
 use super::firmware::{ACCESS_DENIED, NOT_SUPPORTED};
 use super::win::wide;
 use crate::charge_sign::Sign;
@@ -39,11 +40,15 @@ pub struct State {
     pub fans: Option<fans::State>,
     /// Turns per minute of the laptop's own fans, as asked for last.
     pub turns: Option<[u16; 2]>,
+    /// The highest clock of the graphics card.
+    pub clock: Option<clocks::State>,
+    /// One of a version before 0.8, which does not know the order for the clock.
+    pub old: bool,
 }
 
 impl State {
     fn title(&self) -> String {
-        let mut title = format!("Pulse keeper {VERSION}");
+        let mut title = format!("Pulse keeper {VERSION}{}", if self.old { "" } else { "|can clock" });
         if let Some(charge) = &self.charge {
             title += &format!("|charge {}", charge.text());
         }
@@ -53,6 +58,9 @@ impl State {
         if let Some([first, second]) = self.turns {
             title += &format!("|turns {first} {second}");
         }
+        if let Some(clock) = &self.clock {
+            title += &format!("|clock {}", clock.text());
+        }
         title
     }
 
@@ -61,11 +69,13 @@ impl State {
         if parts.next()? != format!("Pulse keeper {VERSION}") {
             return None;
         }
-        let mut state = State::default();
+        let mut state = State { old: true, ..State::default() };
         for (name, text) in parts.filter_map(|part| part.split_once(' ')) {
             match name {
                 "charge" => state.charge = charge::State::parse(text),
                 "fans" => state.fans = fans::State::parse(text),
+                "clock" => state.clock = clocks::State::parse(text),
+                "can" => state.old = !text.split(' ').any(|word| word == "clock"),
                 "turns" => state.turns = text.split_once(' ').and_then(|(first, second)| Some([first.parse().ok()?, second.parse().ok()?])),
                 _ => {}
             }
@@ -88,6 +98,8 @@ pub enum Order {
     Pulse { there: bool, keys: bool },
     /// Read how fast the laptop's own fans turn.
     Turns,
+    /// The highest clock of the graphics card in MHz; 0 = left to the driver.
+    Clock(u16),
 }
 
 impl Order {
@@ -100,6 +112,7 @@ impl Order {
             Order::Fans(least) => (5, least, 0),
             Order::Pulse { there, keys } => (6, there as u8, !keys as u8),
             Order::Turns => (7, 0, 0),
+            Order::Clock(mhz) => (8, mhz as u8, (mhz >> 8) as u8),
         };
         kind | (first as usize) << 8 | (second as usize) << 16
     }
@@ -114,6 +127,7 @@ impl Order {
             5 => Some(Order::Fans(byte(1))),
             6 => Some(Order::Pulse { there: byte(1) != 0, keys: byte(2) == 0 }),
             7 => Some(Order::Turns),
+            8 => Some(Order::Clock(u16::from_le_bytes([byte(1), byte(2)]))),
             _ => None,
         }
     }
@@ -145,7 +159,7 @@ pub fn send(order: Order) -> bool {
 }
 
 /// Starts the keeper, or tells the running one what is wanted. It gets the rights of this program.
-pub fn start(plan: Option<Plan>, least: u8) -> Result<(), u32> {
+pub fn start(plan: Option<Plan>, least: u8, clock: u16) -> Result<(), u32> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let wait = |limit: Duration, over: &mut dyn FnMut() -> bool| {
@@ -158,10 +172,11 @@ pub fn start(plan: Option<Plan>, least: u8) -> Result<(), u32> {
         }
         true
     };
-    if state().is_some() {
+    if state().is_some_and(|state| !state.old || clock == 0) {
         let limit = plan.map(|plan| send(Order::Limit(plan)));
         let fans = (least > 0).then(|| send(Order::Fans(least)));
-        return if [limit, fans].contains(&Some(false)) { Err(TIMED_OUT) } else { Ok(()) };
+        let clock = (clock > 0).then(|| send(Order::Clock(clock)));
+        return if [limit, fans, clock].contains(&Some(false)) { Err(TIMED_OUT) } else { Ok(()) };
     }
     // one of another version makes room
     if send(Order::Leave) && !wait(Duration::from_secs(8), &mut || window().is_none()) {
@@ -170,7 +185,7 @@ pub fn start(plan: Option<Plan>, least: u8) -> Result<(), u32> {
     let (limit, resume) = plan.map_or((0, 0), |plan| (plan.limit, plan.resume));
     let exe = std::env::current_exe().map_err(|_| INVALID)?;
     let mut command = std::process::Command::new(exe);
-    command.arg("--keeper").args([limit, resume, least].map(|number| number.to_string())).creation_flags(CREATE_NO_WINDOW);
+    command.arg("--keeper").args([limit, resume, least].map(|number| number.to_string())).arg(clock.to_string()).creation_flags(CREATE_NO_WINDOW);
     command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     if let Some(folder) = std::env::var_os("SystemRoot") {
         // it must not keep the folder of Pulse in use
@@ -192,11 +207,12 @@ pub fn start(plan: Option<Plan>, least: u8) -> Result<(), u32> {
 
 // ---- the keeper itself --------------------------------------------------------------------
 
-/// `--keeper <limit> <resume> <least fan speed>`; 0 = not wanted. Returns the exit code.
+/// `--keeper <limit> <resume> <least fan speed> <highest clock>`; 0 = not wanted. Returns the exit code.
 pub fn run(args: &[String]) -> i32 {
-    let numbers: Vec<u8> = args.iter().filter_map(|arg| arg.parse().ok()).collect();
-    let [limit, resume, least] = numbers[..] else { return INVALID as i32 };
-    if limit == 0 && least == 0 {
+    let small = |arg: &String| arg.parse::<u8>().ok();
+    let [limit, resume, least, clock] = args else { return INVALID as i32 };
+    let (Some(limit), Some(resume), Some(least), Ok(clock)) = (small(limit), small(resume), small(least), clock.parse::<u16>()) else { return INVALID as i32 };
+    if limit == 0 && least == 0 && clock == 0 {
         return INVALID as i32;
     }
     if window().is_some() {
@@ -205,6 +221,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut keeper = Keeper {
         charge: (limit > 0).then(|| charge::Watch::new(Plan { limit, resume })),
         fans: (least > 0).then(|| fans::Watch::new(least)),
+        clock: (clock > 0).then(|| clocks::Watch::new(clock)),
         pulse: true,
         ..Keeper::default()
     };
@@ -231,6 +248,7 @@ pub fn run(args: &[String]) -> i32 {
 struct Keeper {
     charge: Option<charge::Watch>,
     fans: Option<fans::Watch>,
+    clock: Option<clocks::Watch>,
     /// Pulse runs and shows everything itself.
     pulse: bool,
     alone_since: Option<Instant>,
@@ -246,14 +264,14 @@ impl Keeper {
     const ALONE: Duration = Duration::from_secs(30);
 
     fn idle(&self) -> bool {
-        self.over || (self.charge.is_none() && self.fans.is_none() && !self.pulse)
+        self.over || (self.charge.is_none() && self.fans.is_none() && self.clock.is_none() && !self.pulse)
     }
 
     /// The code of what does not work. The limit is worth keeping without the fans.
     fn first_look(&mut self) -> u32 {
         self.look(true);
         let state = self.state();
-        state.charge.map(|charge| charge.error).or(state.fans.map(|fans| fans.error)).unwrap_or(INVALID)
+        state.charge.map(|charge| charge.error).or(state.fans.map(|fans| fans.error)).or(state.clock.map(|clock| clock.error)).unwrap_or(INVALID)
     }
 
     /// `anew`: after a sleep, when the firmware may have forgotten.
@@ -261,12 +279,16 @@ impl Keeper {
         if let Some(charge) = &mut self.charge {
             charge.look(anew);
         }
+        if let Some(clock) = self.clock.as_mut().filter(|_| anew) {
+            clock.look();
+        }
         self.look_at_fans();
     }
 
     fn look_at_fans(&mut self) {
         if self.alone_since.is_some_and(|since| since.elapsed() > Self::ALONE) {
             self.no_fans();
+            self.clock = None;
         }
         if let Some(fans) = &mut self.fans {
             fans.look();
@@ -286,6 +308,7 @@ impl Keeper {
 
     fn leave(&mut self) {
         self.no_fans();
+        self.clock = None;
         self.no_limit();
         self.over = true;
     }
@@ -325,12 +348,17 @@ impl Keeper {
                 self.no_keys = !keys;
                 self.pulse_is(there);
             }
+            Order::Clock(0) => self.clock = None,
+            Order::Clock(mhz) => match &mut self.clock {
+                Some(clock) => clock.set(mhz),
+                None => self.clock = Some(clocks::Watch::new(mhz)),
+            },
             Order::Turns => self.turns = fans::Own::open().and_then(|mut own| own.speeds()).ok(),
         }
     }
 
     fn state(&self) -> State {
-        State { charge: self.charge.as_ref().map(|charge| charge.state()), fans: self.fans.as_ref().map(|fans| fans.state()), turns: self.turns }
+        State { charge: self.charge.as_ref().map(|charge| charge.state()), fans: self.fans.as_ref().map(|fans| fans.state()), turns: self.turns, clock: self.clock.as_ref().map(|clock| clock.state()), old: false }
     }
 }
 
@@ -415,7 +443,9 @@ unsafe fn settle(hwnd: HWND) {
     }
     // with nothing to hold it looks now and then whether Pulse is still there
     let waits = state.charge.is_none() && state.fans.is_none();
-    let wanted = [if waits { 60_000 } else { charge_rhythm.unwrap_or(0) }, if state.fans.is_some_and(|fans| fans.error != NOT_SUPPORTED) { FANS_RHYTHM } else { 0 }];
+    // a clock must not stay when Pulse has gone without a word
+    let calm = if state.clock.is_some() { 15_000 } else { 60_000 };
+    let wanted = [if waits || state.clock.is_some() { calm } else { charge_rhythm.unwrap_or(0) }, if state.fans.is_some_and(|fans| fans.error != NOT_SUPPORTED) { FANS_RHYTHM } else { 0 }];
     let old = RHYTHM.replace(wanted);
     for (timer, (new, old)) in [CHARGE_TIMER, FANS_TIMER].into_iter().zip(wanted.into_iter().zip(old)) {
         match new {
@@ -519,6 +549,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 KEEPER.with(|keeper| {
                     if let Ok(mut keeper) = keeper.try_borrow_mut() {
                         keeper.no_fans();
+                        keeper.clock = None;
                         if let Some(charge) = &mut keeper.charge {
                             charge.at_shutdown();
                         }
@@ -587,6 +618,8 @@ mod tests {
             Order::Pulse { there: true, keys: true },
             Order::Pulse { there: false, keys: false },
             Order::Turns,
+            Order::Clock(1965),
+            Order::Clock(0),
         ];
         for order in orders {
             assert_eq!(Order::read(order.number()), Some(order));
@@ -597,13 +630,17 @@ mod tests {
         let charge = charge::State { doing: charge::Doing::Resting, plan: Plan { limit: 50, resume: 45 }, percent: 52, full: false, error: 0 };
         let fans = fans::State { chosen: 60, level: 70, celsius: 81, error: 0 };
         let turns = Some([3100, 2980]);
-        for state in [State::default(), State { charge: Some(charge), ..State::default() }, State { fans: Some(fans), ..State::default() }, State { charge: Some(charge), fans: Some(fans), turns }] {
+        let clock = Some(clocks::State { chosen: 1200, error: 0 });
+        let all = State { charge: Some(charge), fans: Some(fans), turns, clock, old: false };
+        for state in [State::default(), State { charge: Some(charge), ..State::default() }, State { fans: Some(fans), ..State::default() }, State { clock, ..State::default() }, all] {
             let title = state.title();
             assert!(title.len() < 200, "{title}");
             assert_eq!(State::parse(&title), Some(state));
         }
         assert_eq!(State::parse("Pulse keeper 0|charge resting 50 45 52 0 0"), None);
         assert_eq!(State::parse("Something else"), None);
+        // the keeper of an earlier version is one that does not know about the clock
+        assert_eq!(State::parse("Pulse keeper 1|charge resting 50 45 52 0 0").map(|state| (state.old, state.charge)), Some((true, Some(charge::State { full: false, ..charge }))));
     }
 
     #[test]
@@ -611,8 +648,10 @@ mod tests {
         let run = |args: &[&str]| run(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
         assert_eq!(run(&[]), INVALID as i32);
         assert_eq!(run(&["50", "45"]), INVALID as i32);
-        assert_eq!(run(&["fifty", "45", "0"]), INVALID as i32);
-        assert_eq!(run(&["50", "45", "300"]), INVALID as i32);
-        assert_eq!(run(&["0", "0", "0"]), INVALID as i32);
+        assert_eq!(run(&["50", "45", "0"]), INVALID as i32);
+        assert_eq!(run(&["fifty", "45", "0", "0"]), INVALID as i32);
+        assert_eq!(run(&["50", "45", "300", "0"]), INVALID as i32);
+        assert_eq!(run(&["50", "45", "0", "70000"]), INVALID as i32);
+        assert_eq!(run(&["0", "0", "0", "0"]), INVALID as i32);
     }
 }

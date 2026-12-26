@@ -8,7 +8,10 @@ Everything Pulse reads stays on your PC, in one folder: `Pulse-data` next to the
 
 - your settings, and a history of readings such as load, temperatures, network speed and frames per second
 - alerts, records of GPU jobs and of game sessions, and results of benchmarks
-- the time you spend with programs and websites, only if you switch the screen time on. Of a website only its name is kept, such as `youtube.com`, never the page or what you search for. Programs and websites can be left out, and private windows are not counted
+- the time you spend with programs and websites, only if you switch the screen time on. Of a website only its name is kept, such as `youtube.com`, never the page or what you search for. Programs and websites can be left out. Private windows (InPrivate, Incognito) are not counted, and as long as it is not certain that a window is a normal one, nothing is written down
+- which program used the camera or the microphone, and when; where Windows tells it, also the location. Pulse asks the system who is using them, and writes it down so that you can look it up. It never opens a camera or a microphone itself, and what they pick up is never touched
+- the names and addresses of the devices in your own network, so that a new one is noticed
+- the signatures of the programs that ran, so that an unsigned one is noticed. The files themselves are only read, never sent
 - the picture or report you save yourself, where you save it
 
 You can read, copy and delete this folder at any time. Uninstalling the version from the Microsoft Store deletes it too.
@@ -22,19 +25,28 @@ You can read, copy and delete this folder at any time. Uninstalling the version 
 | While you look at the network pages | your PC's own DNS server is asked for the names of the addresses your programs are connected to |
 | When you start the internet benchmark | made-up data to and from `speed.cloudflare.com`, and lookups of five well-known names |
 | Once a day, if it is not switched off | the question for the newest version, to GitHub. The version from the Microsoft Store does not ask, the Store updates it |
-| When you set up messages to your phone | the text of your alerts, to the service you chose: ntfy, Telegram, Discord or an address of your own |
+| When the ping stays without an answer | one question for a connection to the same address, to `1.1.1.1` (Cloudflare) and to `8.8.8.8` (Google), before "Internet lost" is said |
+| When you set up messages to your phone | the text of your alerts, to the service you chose: ntfy, Telegram, Discord or an address of your own. When the answer of ntfy gets lost, Pulse asks the same service whether the message has arrived, instead of sending it again |
 | When you click a button that says it opens a web page | your browser opens it; a search takes the name of the program or the error along, to Google |
 
 Where a server stands on the world map, and which company it belongs to, is looked up in lists inside of Pulse. No service is asked about it.
 
 As with every connection, the other side sees the address of your internet line.
 
+## In your own network
+
+| When | What is sent, and to whom |
+|---|---|
+| While you look at the devices of your network, or want to hear about new ones | small questions such as "who has this address?" to the devices of this network, and questions for their names. Nothing leaves the network. In every network Pulse asks you once before it looks around |
+| When you switch *Show this PC to my other PCs* on | load, temperatures, memory, drives, traffic in numbers, the busiest programs by name, GPU jobs and what Pulse found, only to a PC in your own network or tunnel that knows the code, and sealed with it. It is off until you switch it on, and nothing can be changed from there |
+| When you search for another PC of yours | one question into your own network who shows itself |
+
 ## Administrator rights
 
-Pulse runs without them. Windows asks you before it gives them to Pulse for the functions that need them, for example measuring frames, the data use of each program or the charge limit.
+Pulse runs without them. Windows asks you before it gives them to Pulse for the functions that need them, for example measuring frames, the data use of each program, the charge limit, the clock of the graphics card or a rule of the firewall for your other PCs.
 
 ## Questions
 
 Open an [issue](https://github.com/therajpoots/pulse-system-monitor/issues). The source code is open, so every sentence here can be checked.
 
-As of December 25, 2026.
+As of December 27, 2026.

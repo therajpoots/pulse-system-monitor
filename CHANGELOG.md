@@ -1,5 +1,38 @@
 # What is new
 
+## 0.8.0 - 2026-12-27
+
+Your other PCs in the same window, an eye on camera and microphone, everybody who is in your network, the best clock for the graphics card, and one command for every Linux distribution.
+
+### New
+
+- **My PCs:** the PC that trains, the one in the living room or a server beside this one, with load, temperatures, memory, GPU jobs and everything Pulse found there. Click the name of the PC at the top left. They talk directly to each other in your own network, sealed with a code of twelve characters, without an account or a cloud, and can only look. A Linux server without a screen shows itself with `pulse --share`
+- **Privacy:** which program uses the camera or the microphone, since when and for how long, with a message the moment one starts and a time line of the last weeks. The same page lists programs worth a look: without a valid signature, started from a folder where programs do not belong, or sending all the time
+- **Devices in your network:** everybody else in your Wi-Fi or LAN with name, maker and address, drawn around the router, and a message when somebody new joins
+- **Best clock** for NVIDIA cards on Windows: Pulse measures in about a minute how much speed the last bit of clock is worth and what it costs in power and heat. Any profile can hold the clock you like, for long jobs that stay cool and quiet
+- **Starts of Windows:** how long every start took, which programs held it up, and which drivers and services were slower than usual
+- **Leak finder:** what keeps the memory of Windows itself and never gives it back, and which driver is behind it
+- **Look up a program** on the Network page: type a name and go straight to what it sends, where to, and its limits
+- **Packages for every Linux:** next to the one for Debian, Ubuntu and Mint there is one for Fedora, Red Hat, Rocky, AlmaLinux and openSUSE, one for Arch, Manjaro and EndeavourOS, one for Alpine, and a flake for NixOS. One command installs each with everything it needs, and before every release each command runs on 18 fresh distributions
+
+### Better
+
+- The network details and the world map open above the page, like every other card, and no longer in a window of their own
+- The **NEW** marks in the benchmarks appear only when you ran some of the tests, so they show where to look. After a complete run everything is new, and nothing is marked
+- The network page names programs without a valid signature
+- When Pulse ends by a fault of its own, the next start tells what happened, with a report that is ready to send and that you read first
+- The general install command for Linux lets the package manager bring missing libraries instead of only naming them
+- A Pulse that was installed as a package on Linux shows the command that brings the new version
+
+### Fixed
+
+- **Alerts on the phone arrived again and again**, above all on mobile networks: when the answer of the service got lost on the way, Pulse sent the same message once more every minute. Now it asks first whether the message has arrived
+- "Internet lost" needs a second opinion before it is sent, and a line that comes and goes makes one message instead of many
+- **The widget shrank by itself** and jumped back to its size
+- **Private windows** of browsers could be counted in the screen time when the browser was too busy to answer. As long as it is not certain that a window is a normal one, nothing is written down
+- An arrow key on an empty list of programs ended Pulse, and so could a chart in a very narrow card
+- The number of handles on the Memory page counted those of Windows itself twice
+
 ## 0.7.4 - 2026-12-25
 
 Pulse on small screens, like that of a 14-inch laptop at 150 % or one with 1366 × 768 pixels.

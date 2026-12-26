@@ -13,6 +13,21 @@ pub struct Reply {
     pub body: String,
 }
 
+/// Why there is no answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoAnswer {
+    pub text: String,
+    /// The whole request was on its way, so the other side may have it all the same: on a slow line only
+    /// the answer comes too late.
+    pub sent: bool,
+}
+
+impl From<NoAnswer> for String {
+    fn from(why: NoAnswer) -> String {
+        why.text
+    }
+}
+
 struct Handle(*mut c_void);
 
 impl Drop for Handle {
@@ -99,31 +114,33 @@ impl Answer {
 
 /// Sends a request and waits for the beginning of the answer. Windows follows redirections, but
 /// never from a secure address to an open one.
-fn ask(verb: &str, url: &str, headers: &str, body: &[u8]) -> Result<Answer, String> {
-    let target = parse(url).ok_or_else(|| "the address has to start with https:// or http://".to_owned())?;
+fn ask(verb: &str, url: &str, headers: &str, body: &[u8]) -> Result<Answer, NoAnswer> {
+    let fail = |sent: bool| NoAnswer { text: reason(), sent };
+    let target = parse(url).ok_or_else(|| NoAnswer { text: "the address has to start with https:// or http://".to_owned(), sent: false })?;
     let agent = wide(concat!("Pulse/", env!("CARGO_PKG_VERSION")));
     unsafe {
         // 4 = automatic proxy
         let session = Handle(WinHttpOpen(agent.as_ptr(), 4, std::ptr::null(), std::ptr::null(), 0));
         if session.0.is_null() {
-            return Err(reason());
+            return Err(fail(false));
         }
-        WinHttpSetTimeouts(session.0, 8_000, 8_000, 10_000, 15_000);
+        // a mobile line may take half a minute for an answer
+        WinHttpSetTimeouts(session.0, 8_000, 8_000, 10_000, if verb == "POST" { 30_000 } else { 15_000 });
         let connection = Handle(WinHttpConnect(session.0, wide(target.host).as_ptr(), target.port, 0));
         if connection.0.is_null() {
-            return Err(reason());
+            return Err(fail(false));
         }
         let flags = if target.secure { WINHTTP_FLAG_SECURE } else { 0 };
         let request = Handle(WinHttpOpenRequest(connection.0, wide(verb).as_ptr(), wide(target.path).as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), flags));
         if request.0.is_null() {
-            return Err(reason());
+            return Err(fail(false));
         }
         let headers: Vec<u16> = headers.encode_utf16().collect();
         if WinHttpSendRequest(request.0, headers.as_ptr(), headers.len() as u32, body.as_ptr().cast(), body.len() as u32, body.len() as u32, 0) == 0 {
-            return Err(reason());
+            return Err(fail(false));
         }
         if WinHttpReceiveResponse(request.0, std::ptr::null_mut()) == 0 {
-            return Err(reason());
+            return Err(fail(true));
         }
         let mut status = 0u32;
         let mut length = 4u32;
@@ -132,7 +149,7 @@ fn ask(verb: &str, url: &str, headers: &str, body: &[u8]) -> Result<Answer, Stri
     }
 }
 
-pub fn post_json(url: &str, json: &str) -> Result<Reply, String> {
+pub fn post_json(url: &str, json: &str) -> Result<Reply, NoAnswer> {
     let mut answer = ask("POST", url, "Content-Type: application/json; charset=utf-8\r\n", json.as_bytes())?;
     // the status counts, whatever becomes of the words behind it
     let body = answer.text(16_384).unwrap_or_default();
@@ -178,6 +195,25 @@ mod tests {
         assert_eq!(json_string("a \"b\"\\c\n°C"), "\"a \\\"b\\\"\\\\c\\n°C\"");
         assert_eq!(json_field(r#"{"ok":false,"error_code":401,"description":"Unauthorized"}"#, "description").as_deref(), Some("Unauthorized"));
         assert_eq!(json_field("{}", "description"), None);
+    }
+
+    /// The other side hangs up: with the whole message in hand, or before there was a line at all.
+    #[test]
+    fn a_lost_answer_is_not_a_lost_message() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/hook", listener.local_addr().unwrap().port());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut seen = Vec::new();
+            let mut buffer = [0u8; 2048];
+            while !String::from_utf8_lossy(&seen).contains("\"end\"}") {
+                let n = stream.read(&mut buffer).unwrap();
+                seen.extend_from_slice(&buffer[..n]);
+            }
+        });
+        assert!(post_json(&url, "{\"text\":\"end\"}").is_err_and(|why| why.sent));
+        server.join().unwrap();
+        assert!(post_json(&url, "{\"text\":\"end\"}").is_err_and(|why| !why.sent));
     }
 
     /// Against a listener on this PC: request line, headers, UTF-8 body and the answer.

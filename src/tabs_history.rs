@@ -826,7 +826,7 @@ fn time_label(ui: &Ui, chart_at: Rect, share: f64, t: f64, span: f64, offset: i6
     };
     let galley = ui.painter().layout_no_wrap(text, FontId::proportional(10.0), Color32::WHITE);
     let half = galley.size().x / 2.0 + 6.0;
-    let x = (left + share as f32 * (right - left)).clamp(chart_at.left() + half, chart_at.right() - half);
+    let x = between(left + share as f32 * (right - left), chart_at.left() + half, chart_at.right() - half);
     let pill = Rect::from_center_size(pos2(x, chart_at.bottom() - 9.0), vec2(half * 2.0, 15.0));
     ui.painter().rect_filled(pill, 7.5, accent());
     ui.painter().galley(pos2(pill.left() + 6.0, pill.center().y - galley.size().y / 2.0), galley, Color32::WHITE);

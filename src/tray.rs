@@ -331,8 +331,17 @@ pub fn raise_running() -> bool {
 /// Called by the installer (`--quit`): asks the running Pulse to save and quit. False when it is still
 /// there after ten seconds.
 pub fn quit_running() -> bool {
-    let Some((hwnd, _)) = running() else { return true };
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    let Some((hwnd, pid)) = running() else { return true };
+    // its file is free only when the process has ended, a moment after its window
+    let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
     unsafe { PostMessageW(hwnd, hand_over_message(), 0, 0) };
+    if process != 0 {
+        let ended = unsafe { WaitForSingleObject(process, 10_000) } == WAIT_OBJECT_0;
+        unsafe { CloseHandle(process) };
+        return ended;
+    }
     (0..100).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(100));
         running().is_none()

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Ui};
 
-use crate::alerts::{self, Channel, Delivery, Entry, Level, Rule, RULES};
+use crate::alerts::{self, Channel, Delivery, Entry, Level, Rule, Went, RULES};
 use crate::engine::{self, Services};
 use crate::icons::{self, Icon};
 use crate::settings::UserSettings;
@@ -21,7 +21,7 @@ const ROW_H: f32 = 40.0;
 /// Rows of the list where the page scrolls, before "Show all".
 const FIRST_ROWS: usize = 8;
 const WEEK_S: f64 = 7.0 * 86_400.0;
-const GROUPS: [&str; 3] = ["Load monitoring", "Hardware", "System"];
+const GROUPS: [&str; 4] = ["Load monitoring", "Hardware", "Privacy", "System"];
 
 /// What is open in the tab.
 pub struct View {
@@ -119,7 +119,8 @@ fn tab_of(rule: &str) -> Option<(Tab, &'static str)> {
         "drive_health" => (Tab::Storage, "Storage"),
         "disk_low" | "clean_done" => (Tab::Clean, "Clean"),
         "plan" => (Tab::Control, "Control"),
-        "net_down" => (Tab::Network, "Network"),
+        "net_down" | "lan_new" => (Tab::Network, "Network"),
+        "camera" | "microphone" | "suspect" => (Tab::Privacy, "Privacy"),
         "gpu_reset" | "hw_error" | "crash" | "health_report" => (Tab::Reliability, "Reliability"),
         _ => return None,
     })
@@ -474,12 +475,13 @@ fn delivery_line(ui: &mut Ui, services: &Services, channel: Channel, cx: &TabCtx
     let delivery = services.alerts.lock().ok().and_then(|st| st.channels.get(&channel).cloned());
     let (text, color) = match &delivery {
         Some(Delivery { sending: true, .. }) => ("Sending…".to_owned(), BLUE),
-        Some(Delivery { at, result: Some(result), waiting, .. }) => {
+        Some(Delivery { at, went: Some(went), waiting, .. }) => {
             let when = when::friendly(*at, cx.snap.t_unix, cx.utc_offset);
-            match result {
-                Ok(()) => (format!("Sent {when}"), GREEN),
-                Err(why) if *waiting > 0 => (format!("{waiting} waiting, tried {when}: {why}"), AMBER),
-                Err(why) => (format!("Did not work {when}: {why}"), RED),
+            match went {
+                Went::Sent => (format!("Sent {when}"), GREEN),
+                Went::Unsure => (format!("Sent {when}, but no answer came. It is not sent twice."), AMBER),
+                Went::Failed(why) if *waiting > 0 => (format!("{waiting} waiting, tried {when}: {why}"), AMBER),
+                Went::Failed(why) => (format!("Did not work {when}: {why}"), RED),
             }
         }
         _ => (none_yet.to_owned(), DIM()),

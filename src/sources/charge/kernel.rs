@@ -39,7 +39,7 @@ impl Maker {
     pub fn apply(self, wish: Wish) -> Result<(), u32> {
         match wish {
             Wish::Normal => keeper::release(),
-            Wish::Hold { plan, .. } => keeper::start(Some(plan), 0),
+            Wish::Hold { plan, .. } => keeper::start(Some(plan), 0, 0),
         }
     }
 

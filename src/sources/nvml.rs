@@ -136,6 +136,19 @@ impl NvmlSource {
         self.devices.iter().any(|device| device.fans > 0)
     }
 
+    /// The clocks the first card can run at with its fastest memory, in MHz, the fastest first.
+    pub fn clock_steps(&self) -> Vec<u32> {
+        let steps = || {
+            let device = self.nvml.device_by_index(0).ok()?;
+            let memory = device.supported_memory_clocks().ok()?.into_iter().max()?;
+            device.supported_graphics_clocks(memory).ok()
+        };
+        let mut steps = steps().unwrap_or_default();
+        steps.sort_unstable_by(|a, b| b.cmp(a));
+        steps.dedup();
+        steps
+    }
+
     pub fn device_name(&self, index: usize) -> &str {
         &self.devices[index].name
     }

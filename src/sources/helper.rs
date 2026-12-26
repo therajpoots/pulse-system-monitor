@@ -25,6 +25,7 @@ fn task(args: &[String]) -> Result<(), u32> {
     match args[..] {
         ["firewall", "block", ref paths @ ..] if !paths.is_empty() => each(paths, firewall::block),
         ["firewall", "allow", ref paths @ ..] if !paths.is_empty() => each(paths, firewall::allow),
+        ["firewall", "open", path, port] => firewall::open(path, port.parse().map_err(|_| INVALID)?),
         ["startup", place, key, state @ ("on" | "off")] => {
             let place = startup::Place::from_key(place).ok_or(INVALID)?;
             // only entries that are really in the list
@@ -33,13 +34,14 @@ fn task(args: &[String]) -> Result<(), u32> {
             }
             startup::set(place, key, state == "on").map_err(|_| 5)
         }
-        // the charge limit and the fans; 0 = not wanted
-        ["keeper", limit, resume, least] => {
+        // the charge limit, the fans and the clock of the graphics card; 0 = not wanted
+        ["keeper", limit, resume, least, clock] => {
             let number = |text: &str| text.parse::<u8>().map_err(|_| INVALID);
             let plan = charge::Plan { limit: number(limit)?, resume: number(resume)? };
-            keeper::start((plan.limit > 0).then_some(plan), number(least)?)
+            keeper::start((plan.limit > 0).then_some(plan), number(least)?, clock.parse().map_err(|_| INVALID)?)
         }
         ["charge", "release"] => charge::release(),
+        ["starts"] => crate::starts::write_slow(),
         // needs no rights, but a process of its own: it sits down in the terminal of the program
         #[cfg(windows)]
         ["signal", pid, which] => command::signal_from_here(pid.parse().map_err(|_| INVALID)?, command::Signal::from_key(which).ok_or(INVALID)?),
@@ -50,7 +52,7 @@ fn task(args: &[String]) -> Result<(), u32> {
 /// Whether this program may make the change itself: Windows needs no question then.
 fn may(args: &[String]) -> bool {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    super::etw::is_elevated() || (matches!(args[..], ["keeper", _, _, "0"] | ["charge", ..]) && charge::open_to_us())
+    super::etw::is_elevated() || (matches!(args[..], ["keeper", _, _, "0", "0"] | ["charge", ..]) && charge::open_to_us())
 }
 
 /// The same change for several program files, even when it does not work for one of them.
@@ -321,7 +323,9 @@ mod tests {
         }
         assert_eq!(run(&["firewall", "open", "C:\\Windows\\notepad.exe"]), INVALID as i32);
         assert_eq!(run(&["keeper", "50", "45"]), INVALID as i32);
-        assert_eq!(run(&["keeper", "50", "45", "fast"]), INVALID as i32);
+        assert_eq!(run(&["keeper", "50", "45", "0"]), INVALID as i32);
+        assert_eq!(run(&["keeper", "50", "45", "fast", "0"]), INVALID as i32);
+        assert_eq!(run(&["keeper", "50", "45", "0", "fast"]), INVALID as i32);
         assert_eq!(run(&["charge", "more"]), INVALID as i32);
         assert_eq!(run(&["signal", "x", "interrupt"]), INVALID as i32);
         assert_eq!(run(&["signal", "12", "kill"]), INVALID as i32);

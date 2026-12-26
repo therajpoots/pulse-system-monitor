@@ -9,6 +9,7 @@ use std::ops::Range;
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, Id, Pos2, Rect, Response, Sense, Shape, Stroke, Ui};
 
 use crate::appicon;
+use crate::icons::{self, Icon};
 use crate::theme::*;
 use crate::widgets::{fit_host, fit_mono, fit_text, named};
 use crate::zoom;
@@ -245,6 +246,14 @@ impl Pen<'_> {
         let ink = self.ink();
         let Some((cell, _)) = self.next() else { return };
         self.pictures.push(picture(Rect::from_center_size(pos2(cell.left() + PAD + 7.0, cell.center().y), vec2(15.0, 15.0))));
+        self.named(cell.with_min_x(cell.left() + 21.0), name, note, ink);
+    }
+
+    /// A sign that is drawn, and a name.
+    pub fn signed(&mut self, icon: Icon, color: Color32, name: &str, note: &str) {
+        let ink = self.ink();
+        let Some((cell, _)) = self.next() else { return };
+        icons::draw(self.ui.painter(), Rect::from_center_size(pos2(cell.left() + PAD + 7.0, cell.center().y), vec2(14.0, 14.0)), icon, color);
         self.named(cell.with_min_x(cell.left() + 21.0), name, note, ink);
     }
 

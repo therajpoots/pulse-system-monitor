@@ -160,7 +160,7 @@ pub fn connections() -> Vec<ConnSample> {
 }
 
 /// The name of an address, from the name servers. Waits for the answer.
-pub(super) fn reverse_lookup(ip: IpAddr) -> Option<String> {
+pub fn reverse_lookup(ip: IpAddr) -> Option<String> {
     static BEGUN: Once = Once::new();
     BEGUN.call_once(|| unsafe {
         let mut data: WSADATA = std::mem::zeroed();
@@ -272,6 +272,7 @@ pub fn adapters() -> Vec<AdapterInfo> {
                 dhcp: a.Anonymous2.Flags & 0x4 != 0,
                 dns_suffix: pwstr(a.DnsSuffix),
                 addresses: Vec::new(),
+                networks: Vec::new(),
                 gateways: Vec::new(),
                 dns_servers: Vec::new(),
                 dhcp_server: None,
@@ -280,6 +281,9 @@ pub fn adapters() -> Vec<AdapterInfo> {
             while !u.is_null() {
                 if let Some(ip) = sockaddr_ip((*u).Address.lpSockaddr, (*u).Address.iSockaddrLength) {
                     info.addresses.push(ip);
+                    if let IpAddr::V4(ip) = ip {
+                        info.networks.push((ip, (*u).OnLinkPrefixLength));
+                    }
                 }
                 u = (*u).Next;
             }

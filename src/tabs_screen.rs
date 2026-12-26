@@ -187,7 +187,7 @@ impl View {
 }
 
 /// "4 h 12 min"
-fn spoken(seconds: f32) -> String {
+pub(crate) fn spoken(seconds: f32) -> String {
     let minutes = (seconds / 60.0).round() as u32;
     match (minutes / 60, minutes % 60) {
         _ if seconds < 1.0 => "0 min".to_owned(),

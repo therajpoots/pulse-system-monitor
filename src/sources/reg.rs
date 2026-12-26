@@ -1,6 +1,6 @@
 //! Small safe wrapper around the Windows registry.
 
-use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, HANDLE};
 use windows_sys::Win32::System::Registry::*;
 
 use super::win::wide;
@@ -163,6 +163,12 @@ impl Key {
         } else {
             Err(explain(code))
         }
+    }
+
+    /// Sets `event` once, as soon as something in or below this key changes. The caller keeps both open.
+    pub fn tell_of_changes(&self, event: HANDLE) -> bool {
+        const WHAT: u32 = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET;
+        unsafe { RegNotifyChangeKeyValue(self.0, 1, WHAT, event, 1) == ERROR_SUCCESS }
     }
 
     /// Removes a value; one that is not there counts as removed.

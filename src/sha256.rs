@@ -9,6 +9,7 @@ const K: [u32; 64] = [
 ];
 
 /// Takes the data piece by piece.
+#[derive(Clone)]
 pub struct Sha256 {
     state: [u32; 8],
     /// What does not fill a block yet.
@@ -66,14 +67,22 @@ impl Sha256 {
     }
 
     /// The fingerprint as 64 small hex digits.
-    pub fn finish(mut self) -> String {
+    pub fn finish(self) -> String {
+        self.digest().iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    pub fn digest(mut self) -> [u8; 32] {
         let bits = self.length * 8;
         let filler = if self.open.len() < 56 { 56 - self.open.len() } else { 120 - self.open.len() };
-        let mut end = vec![0u8; filler];
+        let mut end = [0u8; 128];
         end[0] = 0x80;
-        end.extend(bits.to_be_bytes());
-        self.add(&end);
-        self.state.iter().map(|word| format!("{word:08x}")).collect()
+        end[filler..filler + 8].copy_from_slice(&bits.to_be_bytes());
+        self.add(&end[..filler + 8]);
+        let mut out = [0u8; 32];
+        for (bytes, word) in out.chunks_exact_mut(4).zip(self.state) {
+            bytes.copy_from_slice(&word.to_be_bytes());
+        }
+        out
     }
 }
 

@@ -48,6 +48,7 @@ pub enum Tab {
     History,
     Screen,
     Reliability,
+    Privacy,
     Alerts,
     Processes,
     Clean,
@@ -75,6 +76,7 @@ impl Tab {
         Tab::History,
         Tab::Screen,
         Tab::Reliability,
+        Tab::Privacy,
         Tab::Alerts,
         Tab::Processes,
         Tab::Clean,
@@ -98,6 +100,7 @@ impl Tab {
             Tab::History => "History",
             Tab::Screen => "Screen time",
             Tab::Reliability => "Reliability",
+            Tab::Privacy => "Privacy",
             Tab::Alerts => "Alerts",
             Tab::Processes => "Processes",
             Tab::Clean => "Clean",
@@ -123,6 +126,7 @@ impl Tab {
             Tab::History => "history",
             Tab::Screen => "screen",
             Tab::Reliability => "reliability",
+            Tab::Privacy => "privacy",
             Tab::Alerts => "alerts",
             Tab::Processes => "processes",
             Tab::Clean => "clean",
@@ -149,6 +153,7 @@ impl Tab {
             Tab::History => "Graphs of every reading, for minutes or for months.",
             Tab::Screen => "How long you used every program and every website.",
             Tab::Reliability => "Crashes, driver resets and hardware errors on a time line, and the weekly health report.",
+            Tab::Privacy => "Who uses the camera and the microphone, and which programs are worth a look.",
             Tab::Alerts => "What Pulse told you, what it watches for, and how it reaches you.",
             Tab::Processes => "Every program with its CPU, GPU, memory and disk use.",
             Tab::Clean => "Junk files, the biggest folders, and cleaning on a schedule.",
@@ -215,6 +220,8 @@ pub struct TabState {
     /// Selected section of the settings UI.
     pub settings_view: crate::tabs_settings::View,
     pub network: crate::netwindow::View,
+    /// What is typed into "Look up a program" on the Network tab.
+    pub look_up: String,
     /// What goes where in the world, and the map of it on the Network tab.
     pub world: crate::worldmap::Model,
     pub world_eyes: std::collections::HashMap<Id, crate::worldmap::Eye>,
@@ -224,6 +231,13 @@ pub struct TabState {
     pub training: crate::tabs_training::View,
     pub alerts: crate::tabs_alerts::View,
     pub reliability: crate::tabs_reliability::View,
+    pub privacy: crate::tabs_privacy::View,
+    /// The leak finder, above whatever is shown.
+    pub leaks: crate::tabs_leaks::View,
+    /// The best clock of the graphics card, above whatever is shown.
+    pub tune: crate::tabs_tune::View,
+    /// This PC and the others of the user.
+    pub pcs: crate::tabs_pcs::View,
     pub history: crate::tabs_history::View,
     pub processes: crate::tabs_processes::View,
     pub control: crate::tabs_control::View,
@@ -282,6 +296,7 @@ impl Default for TabState {
             board_drag: None,
             settings_view: crate::tabs_settings::View::default(),
             network: Default::default(),
+            look_up: String::new(),
             world: Default::default(),
             world_eyes: Default::default(),
             blocker: Default::default(),
@@ -289,6 +304,10 @@ impl Default for TabState {
             training: Default::default(),
             alerts: Default::default(),
             reliability: Default::default(),
+            privacy: Default::default(),
+            leaks: Default::default(),
+            tune: Default::default(),
+            pcs: Default::default(),
             history: Default::default(),
             processes: Default::default(),
             control: Default::default(),
@@ -958,6 +977,7 @@ pub fn show_tab(ui: &mut Ui, tab: Tab, cx: &TabCtx, state: &mut TabState) {
         Tab::Training => crate::tabs_training::training_tab(ui, cx, state),
         Tab::Alerts => crate::tabs_alerts::alerts_tab(ui, cx, state),
         Tab::Reliability => crate::tabs_reliability::reliability_tab(ui, cx, state),
+        Tab::Privacy => crate::tabs_privacy::privacy_tab(ui, cx, state),
         Tab::Control => crate::tabs_control::control_tab(ui, cx, state),
         Tab::System => system_tab(ui, cx),
         Tab::Raw => raw_tab(ui, cx, state),
@@ -1518,7 +1538,7 @@ fn gpu_card(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
     if ui.available_width() < 640.0 {
         gpu_engines(ui, gpu);
         gpu_memory(ui, gpu, i);
-        gpu_clocks(ui, gpu);
+        gpu_clocks(ui, cx, gpu);
         gpu_details(ui, gpu, i);
         gpu_processes(ui, gpu, i);
         return;
@@ -1530,7 +1550,7 @@ fn gpu_card(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
                 half.spacing_mut().item_spacing.x = gap;
             }
             gpu_engines(&mut halves[0], gpu);
-            gpu_clocks(&mut halves[0], gpu);
+            gpu_clocks(&mut halves[0], cx, gpu);
             gpu_memory(&mut halves[0], gpu, i);
             gpu_graphs(&mut halves[0], cx, gpu, i);
             gpu_details(&mut halves[1], gpu, i);
@@ -1588,9 +1608,15 @@ fn gpu_memory(ui: &mut Ui, gpu: &GpuSample, i: usize) {
     ui.add_space(4.0);
 }
 
-fn gpu_clocks(ui: &mut Ui, gpu: &GpuSample) {
+fn gpu_clocks(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample) {
     let Some(n) = &gpu.nvml else { return };
     section(ui, "CLOCKS", Some("MHz now / at most"));
+    // the driver counts its cards in this order, and the first one is measured
+    let first = cx.snap.gpus.iter().find(|other| other.nvml.is_some()).is_some_and(|other| std::ptr::eq(other, gpu));
+    let tip = "Looks for the clock at which a watt does the most work, and lets a profile hold it.";
+    if first && crate::hold::has_clock(cx.settings, cx.info) && title_button(ui, crate::icons::Icon::Gauge, "Best clock", tip) {
+        crate::tabs_tune::ask(ui.ctx());
+    }
     let bars = [
         ("Graphics", n.clk_graphics, n.max_clk_graphics, CYAN),
         ("SM", n.clk_sm, n.max_clk_sm, CYAN),
@@ -2087,6 +2113,9 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     });
     flow.card(|ui| {
         section(ui, "DETAILS", None);
+        if sources::kernel::AVAILABLE && title_button(ui, crate::icons::Icon::Search, "Leak finder", "What drivers and programs keep open, how much memory of Windows belongs to it, and who is behind it.") {
+            crate::tabs_leaks::ask(ui.ctx());
+        }
         let opt_b = |v: Option<f64>| v.map(|b| fmt_bytes(b as u64)).unwrap_or_else(dash);
         let items = vec![
             ("Commit peak".to_owned(), fmt_gib(mem.commit_peak)),
@@ -2105,7 +2134,7 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ("Hard faults (pages in)".to_owned(), mem.hard_faults_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
             ("Pages".to_owned(), mem.pages_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
             ("Page reads / writes".to_owned(), format!("{} / {}", mem.page_reads_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash), mem.page_writes_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash))),
-            ("Handles / processes / threads".to_owned(), format!("{} / {} / {}", group_thousands(mem.handles as u64), mem.processes, mem.threads)),
+            ("Handles / processes / threads".to_owned(), format!("{} / {} / {}", group_thousands(all_handles(cx.snap)), mem.processes, mem.threads)),
         ];
         stat_grid(ui, "mem_details", 3, &items);
     });
@@ -2457,15 +2486,31 @@ struct HeldNetApp {
     last_active: f64,
 }
 
-/// The network tab has no TabState; the request is parked in egui memory and picked up by the main window.
+/// Opens the network details. A page only has the drawing surface, so the request is parked in egui
+/// memory with the window it came from, and picked up by the main window.
 pub(crate) fn state_open_network(ui: &Ui) {
-    ui.ctx().memory_mut(|m| m.data.insert_temp(Id::new("open_network_window"), true));
+    ask_for_network(ui.ctx(), ui.ctx().viewport_id());
 }
 
-/// Opens the network window at the details of one program.
+pub(crate) fn ask_for_network(ctx: &egui::Context, from: egui::ViewportId) {
+    ctx.memory_mut(|m| m.data.insert_temp(Id::new("open_network"), from));
+}
+
+/// Opens the network details at one program.
 pub(crate) fn open_network_at(ui: &Ui, pid: u32, name: String) {
     state_open_network(ui);
     ui.ctx().data_mut(|d| d.insert_temp(Id::new("open_network_program"), (pid, name)));
+}
+
+/// Opens the network details at one of their pages.
+pub(crate) fn open_network_page(ui: &Ui, page: &'static str) {
+    state_open_network(ui);
+    ui.ctx().data_mut(|d| d.insert_temp(Id::new("open_network_page"), page));
+}
+
+/// The page `open_network_page` asked for, once.
+pub(crate) fn take_network_page(ctx: &egui::Context) -> Option<&'static str> {
+    ctx.data_mut(|d| d.remove_temp(Id::new("open_network_page")))
 }
 
 /// The program `open_network_at` asked for, once.
@@ -2480,12 +2525,9 @@ pub(crate) fn take_network_program(ctx: &egui::Context) -> Option<(u32, String)>
     })
 }
 
-pub(crate) fn take_open_network(ctx: &egui::Context) -> bool {
-    ctx.memory_mut(|m| {
-        let v = m.data.get_temp::<bool>(Id::new("open_network_window")).unwrap_or(false);
-        m.data.remove::<bool>(Id::new("open_network_window"));
-        v
-    })
+/// The window in which somebody asked for the network details, once.
+pub(crate) fn take_open_network(ctx: &egui::Context) -> Option<egui::ViewportId> {
+    ctx.data_mut(|d| d.remove_temp(Id::new("open_network")))
 }
 
 fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
@@ -2500,7 +2542,7 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         speed_card(&mut flow, cx);
         flow.card(|ui| crate::worldmap::card(ui, cx, state));
         quality_card(&mut flow, cx);
-        bandwidth_card(&mut flow, cx);
+        bandwidth_card(&mut flow, cx, state);
         adapters_card(&mut flow, cx);
         interface_cards(&mut flow, cx);
         tcp_card(&mut flow, cx);
@@ -2515,7 +2557,7 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     flow_in(ui, "world", world, 1, |flow| flow.card(|ui| crate::worldmap::card(ui, cx, state)));
     flow_in(ui, "below", below, 2, |flow| {
         quality_card(flow, cx);
-        bandwidth_card(flow, cx);
+        bandwidth_card(flow, cx, state);
     });
     flow_in(ui, "beside", beside, 1, |flow| {
         speed_card(flow, cx);
@@ -2580,6 +2622,12 @@ pub(crate) fn memory_graphs(ui: &mut Ui, cx: &TabCtx) {
     ]);
 }
 
+/// The open handles of all processes together. Windows' own sum counts its core twice, which matters as
+/// soon as a driver leaks them.
+pub(crate) fn all_handles(snap: &Snapshot) -> u64 {
+    snap.system.handles.map_or(u64::from(snap.mem.handles), |handles| handles as u64)
+}
+
 /// The last 90 seconds of a value of the history.
 fn recent(cx: &TabCtx, key: &str) -> Vec<f32> {
     let known = history::metric_index(key).and_then(|at| cx.shared.lock().ok().map(|shared| shared.history.recent(at, 90)));
@@ -2617,17 +2665,42 @@ fn quality_card(flow: &mut Flow, cx: &TabCtx) {
     });
 }
 
-fn bandwidth_card(flow: &mut Flow, cx: &TabCtx) {
+fn bandwidth_card(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
     flow.card(|ui| {
-        section(ui, "APPS USING BANDWIDTH", cfg!(windows).then_some("measured by Windows · per program"));
-        if let Some((pid, name)) = top_net_apps(ui, cx, 5, false) {
+        /// The field for a program stands in the row of the title where that leaves it enough room.
+        const FIELD: std::ops::Range<f32> = 170.0..250.0;
+        section(ui, "APPS USING BANDWIDTH", None);
+        let found = match title_gap(ui).filter(|gap| gap.width() >= FIELD.start) {
+            Some(gap) => {
+                let width = gap.width().min(FIELD.end);
+                let place = Rect::from_center_size(pos2(gap.right() - width / 2.0, gap.center().y + 2.0), vec2(width, 24.0));
+                let mut row = ui.new_child(egui::UiBuilder::new().id_salt("look up").max_rect(place));
+                crate::netapps::look_up(&mut row, cx, &mut state.look_up, width)
+            }
+            None => {
+                let width = ui.available_width();
+                crate::netapps::look_up(ui, cx, &mut state.look_up, width)
+            }
+        };
+        if let Some((pid, name)) = top_net_apps(ui, cx, 5, false).or(found) {
             open_network_at(ui, pid, name);
         }
         ui.add_space(6.0);
-        let tip = "Download and upload over time, who talks and how often, where the data goes, and every open connection";
-        if action_button(ui, Some(crate::icons::Icon::Globe), "Open the network window", accent(), true).on_hover_text(tip).clicked() {
-            state_open_network(ui);
-        }
+        let tip = "The world map, download and upload over time, who talks and how often, every open connection and every device";
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            if action_button(ui, Some(crate::icons::Icon::Globe), "Open the network details", accent(), true).on_hover_text(tip).clicked() {
+                state_open_network(ui);
+            }
+            let devices = match crate::neighbours::count() {
+                Some((_, new @ 1..)) => format!("Devices: {new} new"),
+                Some((here, _)) if here > 0 => format!("{here} devices here"),
+                _ => "Who is in my network?".to_owned(),
+            };
+            if ghost_button(ui, Some(crate::icons::Icon::Phone), &devices, accent()).on_hover_text("Every device in this network with its name and its maker.").clicked() {
+                open_network_page(ui, "Devices");
+            }
+        });
     });
 }
 
@@ -2644,12 +2717,13 @@ fn adapters_card(flow: &mut Flow, cx: &TabCtx) {
         for a in snap.adapters.iter().filter(|a| crate::sources::net::worth_listing(a)) {
             ui.horizontal_wrapped(|ui| {
                 tag(ui, if a.up { "UP" } else { "DOWN" }, if a.up { GREEN } else { DIM() });
-                ui.label(RichText::new(format!("{} ({})", a.name, a.kind)).size(11.0).color(if a.up { TEXT() } else { DIM() })).on_hover_text(&a.description);
+                let name = if a.name.contains(a.kind.as_str()) { a.name.clone() } else { format!("{} ({})", a.name, a.kind) };
+                ui.label(RichText::new(name).size(11.0).color(if a.up { TEXT() } else { DIM() })).on_hover_text(&a.description);
                 let list = |name: &str, ips: &[std::net::IpAddr]| if ips.is_empty() { String::new() } else { format!("{name}{}", ips.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" ")) };
                 // Linux does not say where an address came from
                 let way = if !cfg!(windows) || a.addresses.is_empty() { "" } else if a.dhcp { "DHCP" } else { "static" };
                 let words = together([list("", &a.addresses), a.mac.clone(), list("gw ", &a.gateways), list("dns ", &a.dns_servers), way.to_owned()]);
-                ui.label(RichText::new(words).size(10.0).color(MUTED()));
+                ui.label(RichText::new(dots_stay(&words)).size(10.0).color(MUTED()));
             });
         }
     });
