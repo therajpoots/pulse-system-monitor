@@ -224,7 +224,9 @@ fn cards(ui: &mut Ui, cx: &TabCtx, view: &mut View, others: &[Peer], seen: &[See
             view.chosen = Chosen::Other(peer.address.clone());
         }
     }
-    if new_card(ui, place(all - 1), view.chosen == Chosen::New) {
+    // the last one takes what is left of its row
+    let last = place(all - 1);
+    if new_card(ui, last.with_max_x(area.right().max(last.right())), view.chosen == Chosen::New) {
         view.chosen = Chosen::New;
         peers::search(&view.search, &cx.snap.adapters, ui.ctx());
     }

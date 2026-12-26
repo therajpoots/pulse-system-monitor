@@ -744,8 +744,11 @@ impl App {
             });
         }
         let hotkey = Arc::new(AtomicBool::new(false));
-        if services.persist {
+        // the keeper ends when it does not find this window: a picture of a measurement needs it, too
+        if services.persist || cfg!(feature = "samples") && std::env::var_os("PULSE_TEST_COMPANY").is_some() {
             tray::start(Arc::clone(&hotkey));
+        }
+        if services.persist {
             profiles::begin(&mut user);
         }
         // a film shows limits at work

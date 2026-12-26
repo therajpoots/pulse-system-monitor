@@ -278,6 +278,14 @@ mod tests {
         println!("{} blocked, firewall off: {}, read in {:?}", rules.blocked.len(), rules.off, started.elapsed());
     }
 
+    /// After the rule was made: `PULSE_RULE_EXE=<program> cargo test -- --ignored live_rule`.
+    #[test]
+    #[ignore]
+    fn live_rule_is_found() {
+        let path = std::env::var("PULSE_RULE_EXE").expect("the program of the rule");
+        assert!(lets_in(&path, 47_617), "nobody can reach {path}");
+    }
+
     #[test]
     fn windows_keeps_its_network() {
         assert!(refused(r"C:\Windows\System32\svchost.exe").is_some());
