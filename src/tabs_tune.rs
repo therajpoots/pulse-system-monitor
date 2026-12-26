@@ -11,7 +11,7 @@ use crate::shell::{notice, Popup};
 use crate::tabs::{TabCtx, TabState};
 use crate::tabs_leaks::step as numbered;
 use crate::theme::*;
-use crate::tune::{self, Outcome, Progress, State, Step};
+use crate::tune::{self, Advice, Outcome, Progress, State, Step};
 use crate::when;
 use crate::widgets::*;
 
@@ -99,7 +99,8 @@ fn head(ui: &mut Ui, cx: &TabCtx, state: &TabState, tune: &State) {
                 status_pill(ui, &verdict, color, tune.run.is_some());
             });
             let card = tune.outcome.as_ref().map(|outcome| outcome.card.clone()).or_else(|| cx.snap.gpus.iter().find(|gpu| gpu.nvml.is_some()).map(|gpu| gpu.name.clone())).unwrap_or_default();
-            let text = format!("{card}: the last bit of clock costs the most power. A little less makes long jobs cooler and quieter, and hardly longer.");
+            let known = tune.outcome.as_ref().and_then(|outcome| outcome.sentence());
+            let text = format!("{card}: {}", known.as_deref().unwrap_or("the last bit of clock costs the most power. Pulse measures how much on this card, and what a lower one brings."));
             ui.add(egui::Label::new(RichText::new(text).size(11.5).color(MUTED())).wrap());
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -173,15 +174,21 @@ fn curves(ui: &mut Ui, steps: &[Step], outcome: Option<&Outcome>, height: f32) {
     let lines = [line("speed", CYAN, |step| step.speed), line("power", ORANGE, |step| step.watts), line("work per watt", GREEN, Step::per_watt)];
     let highest = lines.iter().flat_map(|line| line.points.iter().map(|point| point.1)).fold(100.0, f64::max);
     let mut marks = Vec::new();
-    for (step, color, words) in [(outcome.and_then(Outcome::nearly), CYAN, "nearly full speed"), (outcome.and_then(Outcome::best), GREEN, "most work per watt")] {
-        marks.extend(step.map(|step| (f64::from(step.clock), color, words.to_owned())));
+    for (advice, step) in outcome.map_or(Vec::new(), Outcome::offers) {
+        let words = match advice {
+            Advice::MostWork => "most work per watt",
+            Advice::NearlyFull => "nearly full speed",
+            Advice::Cool => "cool and quiet",
+        };
+        marks.push((f64::from(step.clock), color_of(advice), words.to_owned()));
     }
     let plot = Plot { across: Across::Count("MHz"), height, range: Some((0.0, highest * 1.08)), marks, legend: false, ..Plot::default() };
     plot.show(ui, Id::new("best clock curves"), &lines);
 }
 
 fn found(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, outcome: &Outcome, height: f32) {
-    let (Some(free), Some(best), Some(nearly)) = (outcome.free(), outcome.best(), outcome.nearly()) else { return };
+    let Some(free) = outcome.free() else { return };
+    let offers = outcome.offers();
     let width = ui.available_width();
     let beside = width >= 2.0 * CARD_W + GAP;
     let holder = [TRAINING, GAMING, QUIET].into_iter().find(|key| holds(state, key).is_some());
@@ -191,16 +198,23 @@ fn found(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, outcome: &Outcome, heig
     curves(ui, &outcome.steps, Some(outcome), (height - below - between).max(170.0));
     ui.add_space(GAP);
 
-    let nothing = "This card is at its best when nobody holds it down.";
-    let gain = (best.per_watt() / free.per_watt().max(1e-9) - 1.0) * 100.0;
-    let best_words = if best.most == 0 { nothing.to_owned() } else { format!("{gain:.0} % more work out of every watt. For long jobs, on warm days, and on a lap.") };
-    let nearly_words = if nearly.most == 0 { nothing.to_owned() } else { format!("{:.1} W less for a difference you hardly notice.", free.watts - nearly.watts) };
-    let cards = [("MOST WORK PER WATT", GREEN, best, best_words), ("NEARLY FULL SPEED", CYAN, nearly, nearly_words)];
-    let each = if beside { (width - GAP) / 2.0 } else { width };
+    let best = outcome.best().map_or(0, |best| best.most);
+    let each = if beside && offers.len() > 1 { (width - GAP) / 2.0 } else { width };
     let (area, _) = ui.allocate_exact_size(vec2(width, if beside { CARD_H } else { 2.0 * CARD_H + GAP }), Sense::hover());
-    for (n, (title, color, step, words)) in cards.into_iter().enumerate() {
+    for (n, (advice, step)) in offers.into_iter().enumerate() {
         let place = if beside { vec2(n as f32 * (each + GAP), 0.0) } else { vec2(0.0, n as f32 * (CARD_H + GAP)) };
-        offer(ui, cx, state, Rect::from_min_size(area.min + place, vec2(each, CARD_H)), title, color, step, free, &words);
+        let title = match advice {
+            _ if step.most == 0 => "FULL SPEED",
+            Advice::MostWork => "MOST WORK PER WATT",
+            Advice::Cool => "COOL AND QUIET",
+            Advice::NearlyFull if step.most == best => "NEARLY FULL SPEED AND MOST WORK PER WATT",
+            Advice::NearlyFull => "NEARLY FULL SPEED",
+        };
+        let words = match step.most {
+            0 => "Without a limit this card does the most with its power.".to_owned(),
+            _ => format!("{:.0} W instead of {:.0} W. A job of an hour takes {:.0} minutes longer.", step.watts, free.watts, outcome.longer(step)),
+        };
+        offer(ui, cx, state, Rect::from_min_size(area.min + place, vec2(each, CARD_H)), title, color_of(advice), step, free, &words);
     }
     let Some(holder) = holder else { return };
     ui.add_space(6.0);
@@ -216,6 +230,14 @@ fn found(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, outcome: &Outcome, heig
             hold::ask(ui.ctx(), &state.settings, cx.info);
         }
     });
+}
+
+fn color_of(advice: Advice) -> Color32 {
+    match advice {
+        Advice::MostWork => GREEN,
+        Advice::NearlyFull => CYAN,
+        Advice::Cool => BLUE,
+    }
 }
 
 fn holds(state: &TabState, key: &str) -> Option<u16> {

@@ -30,6 +30,8 @@ const MEASURE_S: f64 = 4.0;
 const ALL_S: f64 = WARM_UP_S + MEASURE_S + SHARES.len() as f64 * (SETTLE_S + MEASURE_S + 0.3);
 /// "Nearly full speed" is at least this much of it.
 const NEARLY: f32 = 0.92;
+/// "Cool" needs at most this much of the power.
+const COOL: f32 = 0.8;
 /// A card that is busier than this with something else would give wrong numbers.
 const BUSY_PCT: u32 = 20;
 
@@ -88,6 +90,42 @@ impl Outcome {
     pub fn nearly(&self) -> Option<&Step> {
         let full = self.free()?.speed;
         self.steps.iter().filter(|step| step.speed >= NEARLY * full).min_by(|a, b| a.watts.total_cmp(&b.watts))
+    }
+
+    /// Much less power and heat: the highest clock that gets by with it.
+    fn cool(&self) -> Option<&Step> {
+        let free = self.free()?.watts;
+        self.steps.iter().filter(|step| step.most > 0 && step.watts <= COOL * free).max_by_key(|step| step.most)
+    }
+
+    /// The clocks worth holding, the lowest first. Where the one with the most work per watt is also the
+    /// nearly full one, or no limit at all, a clearly cooler one stands beside it.
+    pub fn offers(&self) -> Vec<(Advice, &Step)> {
+        let (Some(best), Some(nearly)) = (self.best(), self.nearly()) else { return Vec::new() };
+        let mut offers = vec![(Advice::NearlyFull, nearly)];
+        if best.most != 0 && best.most != nearly.most {
+            offers.push((Advice::MostWork, best));
+        } else if let Some(cool) = self.cool().filter(|cool| cool.most != nearly.most) {
+            offers.push((Advice::Cool, cool));
+        }
+        offers.sort_by_key(|(_, step)| if step.most == 0 { u16::MAX } else { step.most });
+        offers
+    }
+
+    /// What came out, in a sentence.
+    pub fn sentence(&self) -> Option<String> {
+        let (free, best) = (self.free()?, self.best()?);
+        let gain = best.per_watt() / free.per_watt().max(1e-9) - 1.0;
+        Some(match best.most {
+            0 => "it is at its best when nobody holds it down. A lower clock only makes it cooler.".to_owned(),
+            _ if gain < 0.05 => "it already works close to its best. A lower clock keeps it cooler, but a job needs nearly the same energy.".to_owned(),
+            most => format!("at {most} MHz every watt does {:.0} % more work than without a limit.", gain * 100.0),
+        })
+    }
+
+    /// By how many minutes a job of an hour gets longer with this clock.
+    pub fn longer(&self, step: &Step) -> f32 {
+        self.free().map_or(0.0, |free| 60.0 * (free.speed / step.speed.max(1e-9) - 1.0)).max(0.0)
     }
 
     fn text(&self) -> String {
@@ -160,6 +198,7 @@ pub fn state() -> State {
 pub enum Advice {
     MostWork,
     NearlyFull,
+    Cool,
 }
 
 /// A few clocks to choose from, the highest first: spread over what the card can do, and the ones the
@@ -171,8 +210,8 @@ pub fn choices(clocks: &[u32]) -> Vec<(u16, Option<Advice>)> {
 
 fn chosen_from(clocks: &[u32], outcome: Option<&Outcome>) -> Vec<(u16, Option<Advice>)> {
     const OF_THE_TOP: [f32; 6] = [0.86, 0.72, 0.6, 0.5, 0.42, 0.34];
-    let advised = outcome.map_or([None; 2], |outcome| [(outcome.nearly(), Advice::NearlyFull), (outcome.best(), Advice::MostWork)].map(|(step, advice)| step.map(|step| (step.most, Some(advice)))));
-    let mut out: Vec<(u16, Option<Advice>)> = advised.into_iter().flatten().filter(|(most, _)| *most > 0).collect();
+    let advised = outcome.map_or(Vec::new(), Outcome::offers);
+    let mut out: Vec<(u16, Option<Advice>)> = advised.into_iter().filter(|(_, step)| step.most > 0).map(|(advice, step)| (step.most, Some(advice))).collect();
     let top = clocks.iter().copied().max().unwrap_or(0) as f32;
     for share in OF_THE_TOP {
         let Some(clock) = clocks.iter().copied().min_by_key(|clock| (*clock as f32 - share * top).abs() as u32) else { continue };
@@ -407,17 +446,18 @@ pub mod samples {
         let step = |most: u16, clock: f32, speed: f32, watts: f32, celsius: f32| Step { most, clock, speed, watts, celsius };
         Outcome {
             at: when::now() - 5_400.0,
-            card: "NVIDIA RTX A2000 Laptop GPU".to_owned(),
+            card: "NVIDIA T1200 Laptop GPU".to_owned(),
+            // measured on one, December 2026
             steps: vec![
-                step(0, 1_418.0, 1.782, 34.8, 74.0),
-                step(1_320, 1_320.0, 1.664, 30.1, 73.0),
-                step(1_215, 1_215.0, 1.531, 25.4, 71.0),
-                step(1_125, 1_125.0, 1.418, 21.9, 69.0),
-                step(1_020, 1_020.0, 1.286, 18.8, 67.0),
-                step(915, 915.0, 1.153, 16.4, 65.0),
-                step(825, 825.0, 1.040, 15.0, 63.0),
-                step(720, 720.0, 0.907, 13.7, 61.0),
-                step(630, 630.0, 0.794, 12.7, 60.0),
+                step(0, 1_416.5, 1.0367, 34.78, 58.6),
+                step(1_320, 1_320.0, 0.9749, 32.17, 59.5),
+                step(1_215, 1_215.0, 0.8981, 29.93, 60.0),
+                step(1_125, 1_125.0, 0.8324, 28.13, 60.0),
+                step(1_020, 1_020.0, 0.7531, 26.17, 60.0),
+                step(915, 915.0, 0.6723, 24.61, 59.9),
+                step(825, 825.0, 0.6063, 23.80, 59.0),
+                step(720, 720.0, 0.5292, 22.83, 58.5),
+                step(630, 630.0, 0.4631, 21.98, 58.0),
             ],
         }
     }
@@ -453,16 +493,33 @@ mod tests {
         assert!(ladder(&[], 1_000.0).is_empty());
     }
 
+    /// A card that gains much from a lower clock.
+    fn thirsty() -> Outcome {
+        let step = |most: u16, speed: f32, watts: f32| Step { most, clock: f32::from(most), speed, watts, celsius: 70.0 };
+        let steps = vec![step(0, 1.782, 34.8), step(1_320, 1.664, 30.1), step(1_215, 1.531, 25.4), step(1_020, 1.286, 18.8), step(915, 1.153, 16.4), step(720, 0.907, 13.7)];
+        Outcome { at: 0.0, card: "x".to_owned(), steps }
+    }
+
+    fn offered(outcome: &Outcome) -> Vec<(Advice, u16)> {
+        outcome.offers().into_iter().map(|(advice, step)| (advice, step.most)).collect()
+    }
+
     #[test]
-    fn the_best_and_the_nearly_full_one() {
-        let outcome = samples::outcome();
-        let best = outcome.best().unwrap();
-        assert_eq!(best.most, 915, "{:?}", outcome.steps.iter().map(Step::per_watt).collect::<Vec<_>>());
-        assert_eq!(outcome.nearly().unwrap().most, 1_320);
+    fn the_clocks_worth_holding() {
+        let outcome = thirsty();
+        assert_eq!(offered(&outcome), [(Advice::MostWork, 915), (Advice::NearlyFull, 1_320)]);
+        assert!(outcome.sentence().unwrap().starts_with("at 915 MHz every watt does 37 % more"), "{:?}", outcome.sentence());
+        assert!((outcome.longer(outcome.best().unwrap()) - 32.7).abs() < 0.1);
+        // as a T1200 has it: the best one is nearly the full speed, so a cooler one stands beside it
+        let real = samples::outcome();
+        assert_eq!(offered(&real), [(Advice::Cool, 1_020), (Advice::NearlyFull, 1_320)]);
+        assert!(real.sentence().unwrap().starts_with("it already works close to its best"));
         // a card that is at its best without a limit
-        let flat = Outcome { steps: vec![Step { speed: 2.0, watts: 20.0, ..Step::default() }, Step { most: 900, speed: 1.0, watts: 15.0, ..Step::default() }], ..Outcome::default() };
-        assert_eq!((flat.best().unwrap().most, flat.nearly().unwrap().most), (0, 0));
-        assert!(Outcome::default().best().is_none() && Outcome::default().nearly().is_none());
+        let step = |most: u16, speed: f32, watts: f32| Step { most, speed, watts, ..Step::default() };
+        let flat = Outcome { steps: vec![step(0, 2.0, 20.0), step(900, 1.0, 15.0)], ..Outcome::default() };
+        assert_eq!(offered(&flat), [(Advice::Cool, 900), (Advice::NearlyFull, 0)]);
+        assert!(flat.sentence().unwrap().starts_with("it is at its best when nobody"));
+        assert!(Outcome::default().offers().is_empty() && Outcome::default().sentence().is_none());
     }
 
     #[test]
@@ -470,7 +527,7 @@ mod tests {
         let clocks: Vec<u32> = (20..=140).map(|step| step * 15).collect();
         let plain = chosen_from(&clocks, None);
         assert_eq!(plain.iter().map(|(clock, _)| *clock).collect::<Vec<_>>(), [1_800, 1_515, 1_260, 1_050, 885, 720]);
-        let advised = chosen_from(&clocks, Some(&samples::outcome()));
+        let advised = chosen_from(&clocks, Some(&thirsty()));
         assert!(advised.contains(&(915, Some(Advice::MostWork))) && advised.contains(&(1_320, Some(Advice::NearlyFull))), "{advised:?}");
         assert!(advised.windows(2).all(|pair| pair[0].0 > pair[1].0) && !advised.iter().any(|(clock, _)| *clock == 885), "{advised:?}");
         assert!(chosen_from(&[], None).is_empty());

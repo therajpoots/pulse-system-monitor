@@ -761,6 +761,7 @@ fn offers(item: Item, current: &str, rates: &[u32], clocks: &[u32]) -> Vec<(Stri
                 (Item::Clock, key) => match advice(key) {
                     Some(Advice::MostWork) => "The most work per watt, as you measured it",
                     Some(Advice::NearlyFull) => "Nearly the full speed for less power, as you measured it",
+                    Some(Advice::Cool) => "Much less power and heat, and slower, as you measured it",
                     None => "The card never runs faster than this; below it, it goes up and down as ever",
                 },
                 _ => "",
@@ -768,6 +769,7 @@ fn offers(item: Item, current: &str, rates: &[u32], clocks: &[u32]) -> Vec<(Stri
             let words = match advice(&key).filter(|_| item == Item::Clock) {
                 Some(Advice::MostWork) => format!("{}, most work per watt", in_words(item, &key)),
                 Some(Advice::NearlyFull) => format!("{}, nearly full speed", in_words(item, &key)),
+                Some(Advice::Cool) => format!("{}, cool and quiet", in_words(item, &key)),
                 None => in_words(item, &key),
             };
             (key, words, hint.to_owned())
