@@ -722,7 +722,7 @@ pub(crate) fn network_panel(ui: &mut Ui, rect: Rect, cx: &TabCtx) {
         .map(|n| format!("{} · {}", n.name, link_words(n.bandwidth_bps)))
         .unwrap_or_default();
     panel(ui, rect, "NETWORK", Some(&note), |ui| {
-        if !zoom::in_sheet() && title_button(ui, crate::icons::Icon::Globe, "Network window", "Graphs, programs, connections and adapters in a window of their own") {
+        if !zoom::in_sheet() && title_button(ui, crate::icons::Icon::Globe, "Details", "Graphs, the world map, programs, connections, devices and adapters, large") {
             crate::tabs::state_open_network(ui);
         }
         let recent = |key: &str| -> Vec<f32> {

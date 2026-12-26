@@ -220,6 +220,8 @@ pub struct TabState {
     /// Selected section of the settings UI.
     pub settings_view: crate::tabs_settings::View,
     pub network: crate::netwindow::View,
+    /// What is typed into "Look up a program" on the Network tab.
+    pub look_up: String,
     /// What goes where in the world, and the map of it on the Network tab.
     pub world: crate::worldmap::Model,
     pub world_eyes: std::collections::HashMap<Id, crate::worldmap::Eye>,
@@ -292,6 +294,7 @@ impl Default for TabState {
             board_drag: None,
             settings_view: crate::tabs_settings::View::default(),
             network: Default::default(),
+            look_up: String::new(),
             world: Default::default(),
             world_eyes: Default::default(),
             blocker: Default::default(),
@@ -2480,18 +2483,23 @@ struct HeldNetApp {
     last_active: f64,
 }
 
-/// The network tab has no TabState; the request is parked in egui memory and picked up by the main window.
+/// Opens the network details. A page only has the drawing surface, so the request is parked in egui
+/// memory with the window it came from, and picked up by the main window.
 pub(crate) fn state_open_network(ui: &Ui) {
-    ui.ctx().memory_mut(|m| m.data.insert_temp(Id::new("open_network_window"), true));
+    ask_for_network(ui.ctx(), ui.ctx().viewport_id());
 }
 
-/// Opens the network window at the details of one program.
+pub(crate) fn ask_for_network(ctx: &egui::Context, from: egui::ViewportId) {
+    ctx.memory_mut(|m| m.data.insert_temp(Id::new("open_network"), from));
+}
+
+/// Opens the network details at one program.
 pub(crate) fn open_network_at(ui: &Ui, pid: u32, name: String) {
     state_open_network(ui);
     ui.ctx().data_mut(|d| d.insert_temp(Id::new("open_network_program"), (pid, name)));
 }
 
-/// Opens the network window at one of its pages.
+/// Opens the network details at one of their pages.
 pub(crate) fn open_network_page(ui: &Ui, page: &'static str) {
     state_open_network(ui);
     ui.ctx().data_mut(|d| d.insert_temp(Id::new("open_network_page"), page));
@@ -2514,12 +2522,9 @@ pub(crate) fn take_network_program(ctx: &egui::Context) -> Option<(u32, String)>
     })
 }
 
-pub(crate) fn take_open_network(ctx: &egui::Context) -> bool {
-    ctx.memory_mut(|m| {
-        let v = m.data.get_temp::<bool>(Id::new("open_network_window")).unwrap_or(false);
-        m.data.remove::<bool>(Id::new("open_network_window"));
-        v
-    })
+/// The window in which somebody asked for the network details, once.
+pub(crate) fn take_open_network(ctx: &egui::Context) -> Option<egui::ViewportId> {
+    ctx.data_mut(|d| d.remove_temp(Id::new("open_network")))
 }
 
 fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
@@ -2534,7 +2539,7 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         speed_card(&mut flow, cx);
         flow.card(|ui| crate::worldmap::card(ui, cx, state));
         quality_card(&mut flow, cx);
-        bandwidth_card(&mut flow, cx);
+        bandwidth_card(&mut flow, cx, state);
         adapters_card(&mut flow, cx);
         interface_cards(&mut flow, cx);
         tcp_card(&mut flow, cx);
@@ -2549,7 +2554,7 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     flow_in(ui, "world", world, 1, |flow| flow.card(|ui| crate::worldmap::card(ui, cx, state)));
     flow_in(ui, "below", below, 2, |flow| {
         quality_card(flow, cx);
-        bandwidth_card(flow, cx);
+        bandwidth_card(flow, cx, state);
     });
     flow_in(ui, "beside", beside, 1, |flow| {
         speed_card(flow, cx);
@@ -2651,17 +2656,31 @@ fn quality_card(flow: &mut Flow, cx: &TabCtx) {
     });
 }
 
-fn bandwidth_card(flow: &mut Flow, cx: &TabCtx) {
+fn bandwidth_card(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
     flow.card(|ui| {
-        section(ui, "APPS USING BANDWIDTH", cfg!(windows).then_some("measured by Windows · per program"));
-        if let Some((pid, name)) = top_net_apps(ui, cx, 5, false) {
+        /// The field for a program stands in the row of the title where that leaves it enough room.
+        const FIELD: std::ops::Range<f32> = 170.0..250.0;
+        section(ui, "APPS USING BANDWIDTH", None);
+        let found = match title_gap(ui).filter(|gap| gap.width() >= FIELD.start) {
+            Some(gap) => {
+                let width = gap.width().min(FIELD.end);
+                let place = Rect::from_center_size(pos2(gap.right() - width / 2.0, gap.center().y + 2.0), vec2(width, 24.0));
+                let mut row = ui.new_child(egui::UiBuilder::new().id_salt("look up").max_rect(place));
+                crate::netapps::look_up(&mut row, cx, &mut state.look_up, width)
+            }
+            None => {
+                let width = ui.available_width();
+                crate::netapps::look_up(ui, cx, &mut state.look_up, width)
+            }
+        };
+        if let Some((pid, name)) = top_net_apps(ui, cx, 5, false).or(found) {
             open_network_at(ui, pid, name);
         }
         ui.add_space(6.0);
-        let tip = "Download and upload over time, who talks and how often, where the data goes, and every open connection";
+        let tip = "The world map, download and upload over time, who talks and how often, every open connection and every device";
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            if action_button(ui, Some(crate::icons::Icon::Globe), "Open the network window", accent(), true).on_hover_text(tip).clicked() {
+            if action_button(ui, Some(crate::icons::Icon::Globe), "Open the network details", accent(), true).on_hover_text(tip).clicked() {
                 state_open_network(ui);
             }
             let devices = match crate::neighbours::count() {

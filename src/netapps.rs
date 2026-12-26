@@ -1,6 +1,6 @@
-//! The programs behind the traffic and every open connection: two pages of the network window, and
+//! The programs behind the traffic and every open connection: two pages of the network details, and
 //! what one program does on the network. The lists are put together once per second, and only
-//! while the window is open.
+//! while they are open. Here is also the field of the Network tab that looks a program up.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, VecDeque};
@@ -14,6 +14,7 @@ use crate::engine::{self, UiCmd};
 use crate::icons::Icon;
 use crate::limit_panel::Aim;
 use crate::program_notes::Notes;
+use crate::program_panel::menu_row;
 use crate::shell::Popup;
 use crate::snapshot::{ConnSample, ProcSample, Snapshot};
 use crate::sources::flows::{self, NetBytes, Talker};
@@ -822,7 +823,7 @@ impl Lists {
     }
 
     /// The table of programs. `beside`: their details stand next to it.
-    pub fn programs(&mut self, ui: &mut Ui, cx: &TabCtx, beside: bool) {
+    pub fn programs(&mut self, ui: &mut Ui, cx: &TabCtx, state: &mut TabState, beside: bool) {
         let measured = cx.snap.net_apps_available;
         if self.rows.is_empty() {
             let words = if self.apps.is_empty() { "Programs appear here as soon as they use the network." } else { "No program fits the search and the filter." };
@@ -854,6 +855,24 @@ impl Lists {
             }
         });
         self.hold(ui, place);
+        for (line, response) in &answer.rows {
+            let app = &self.apps[self.rows[*line]];
+            response.context_menu(|ui| {
+                ui.set_min_width(200.0);
+                if app.pid > 4 && !app.ended() && menu_row(ui, Icon::List, TEXT(), true, "Open in Processes") {
+                    open_in_processes(state, &app.name);
+                    ui.close_menu();
+                }
+                if !app.path.is_empty() && menu_row(ui, Icon::Folder, TEXT(), true, "Show the file") {
+                    win::show_in_folder(std::path::Path::new(&app.path));
+                    ui.close_menu();
+                }
+                if menu_row(ui, Icon::Search, accent(), true, "Look it up online") {
+                    look_up_online(&app.name, &app.path);
+                    ui.close_menu();
+                }
+            });
+        }
         let by = if measured { &mut self.by } else { &mut self.by_plain };
         if by.click(answer.heading) {
             self.changed();
@@ -941,8 +960,15 @@ impl Lists {
         };
         let Some(app) = self.apps.iter().find(|a| a.pid == chosen.pid) else {
             let title = format!("{} is silent", chosen.name);
-            nothing_to_show(ui, Icon::Globe, &title, "It has ended, or it has no open connection any more.");
-            return false;
+            nothing_to_show(ui, Icon::Globe, &title, "It has no open connection at the moment, or it has ended.");
+            let mut left = false;
+            ui.vertical_centered(|ui| {
+                if cx.snap.processes.iter().any(|p| p.pid == chosen.pid) && ghost_button(ui, Some(Icon::List), "Open in Processes", TEXT()).clicked() {
+                    open_in_processes(state, &chosen.name);
+                    left = true;
+                }
+            });
+            return left;
         };
         let (track, ends, ports, notes) = (&self.track, &self.ends, &self.ports, &self.notes);
         let mut content = |ui: &mut Ui| about(ui, cx, state, blocker, app, track, ends, ports, notes);
@@ -953,6 +979,151 @@ impl Lists {
             content(ui)
         }
     }
+}
+
+fn open_in_processes(state: &mut TabState, name: &str) {
+    state.processes.find(name);
+    if let Some(services) = engine::get() {
+        services.send(UiCmd::OpenTab("processes"));
+    }
+}
+
+/// Asks the web what a program is, by the name of its file.
+fn look_up_online(name: &str, path: &str) {
+    let file = path.rsplit(['\\', '/']).next().filter(|file| !file.is_empty()).unwrap_or(name);
+    win::search_web(&crate::words::here(format!("what is {file} in Windows")));
+}
+
+// ---- looking a program up ----------------------------------------------------------------------
+
+/// A program that fits what somebody typed.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Hit {
+    pid: u32,
+    name: String,
+    /// Open connections, the ones to the internet among them, and ports that wait for somebody.
+    links: usize,
+    internet: usize,
+    listening: usize,
+    bytes: u64,
+}
+
+impl Hit {
+    fn words(&self) -> String {
+        let one_or = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+        let links = match (self.internet, self.links, self.listening) {
+            (0, 0, 0) if self.bytes == 0 => return "not on the network now".to_owned(),
+            (0, 0, 0) => String::new(),
+            (0, 0, waiting) => format!("waits on {}", one_or(waiting, "port", "ports")),
+            (0, links, _) => one_or(links, "connection", "connections"),
+            (internet, ..) => format!("{internet} to the internet"),
+        };
+        together([links, if self.bytes > 0 { fmt_bytes(self.bytes) } else { String::new() }])
+    }
+}
+
+/// The programs that fit: by name or process id, by a port, or by the address of another computer. What
+/// is on the network comes first.
+fn hits(snap: &Snapshot, words: &str, talkers: &[Talker]) -> Vec<Hit> {
+    let words = words.trim().to_lowercase();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let number: Option<u32> = words.parse().ok();
+    let is_address = words.len() >= 3 && words.contains(['.', ':']);
+    let mut found: HashMap<u32, Hit> = HashMap::new();
+    for p in snap.processes.iter().filter(|p| p.pid != 0) {
+        let name = flows::shown_name(p.pid, &p.name);
+        if name.to_lowercase().contains(&words) || number == Some(p.pid) {
+            found.insert(p.pid, Hit { pid: p.pid, name, ..Hit::default() });
+        }
+    }
+    for c in snap.connections.iter().filter(|c| c.pid != 0) {
+        let port = number.is_some_and(|n| n == u32::from(c.local_port) || n == u32::from(c.remote_port));
+        if port || (is_address && c.remote.is_some_and(|ip| ip.to_string().contains(&words))) {
+            let name = || snap.processes.iter().find(|p| p.pid == c.pid).map_or("", |p| &p.name);
+            found.entry(c.pid).or_insert_with(|| Hit { pid: c.pid, name: flows::shown_name(c.pid, name()), ..Hit::default() });
+        }
+    }
+    for c in &snap.connections {
+        let Some(hit) = found.get_mut(&c.pid) else { continue };
+        match c.remote {
+            Some(ip) => {
+                hit.links += 1;
+                hit.internet += usize::from(!is_local(&ip));
+            }
+            None => hit.listening += usize::from(c.tcp),
+        }
+    }
+    for t in talkers {
+        if let Some(hit) = found.get_mut(&t.pid) {
+            hit.bytes = t.bytes.total();
+        }
+    }
+    let mut hits: Vec<Hit> = found.into_values().collect();
+    hits.sort_by_key(|hit| (Reverse(hit.internet), Reverse(hit.links), Reverse(hit.bytes), Reverse(hit.listening), hit.name.to_lowercase(), hit.pid));
+    hits
+}
+
+/// The field "Look up a program" of the Network tab. What fits comes below it; a click, or Enter for the
+/// first one, returns the program.
+pub fn look_up(ui: &mut Ui, cx: &TabCtx, text: &mut String, width: f32) -> Option<(u32, String)> {
+    const MOST: usize = 8;
+    const LINE: f32 = 26.0;
+    let list = Id::new("programs that fit");
+    let field = search_field(ui, text, "Look up a program", width);
+    let field = field.on_hover_text("A name, an address, a port or a process id: Pulse shows where that program sends to and what it receives.");
+    if text.trim().is_empty() {
+        if ui.memory(|m| m.is_popup_open(list)) {
+            ui.memory_mut(|m| m.close_popup());
+        }
+        return None;
+    }
+    if field.changed() || field.gained_focus() || field.clicked() {
+        ui.memory_mut(|m| m.open_popup(list));
+    }
+    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if !entered && !ui.memory(|m| m.is_popup_open(list)) {
+        return None;
+    }
+    let talkers = if cx.snap.net_apps_available { flows::talkers() } else { Vec::new() };
+    let hits = hits(cx.snap, text, &talkers);
+    let mut chosen = hits.first().filter(|_| entered).map(|hit| (hit.pid, hit.name.clone()));
+
+    let shown = hits.len().min(MOST);
+    let high = (shown.max(1) + usize::from(hits.len() > MOST)) as f32 * LINE + 20.0;
+    let below = ui.ctx().screen_rect().bottom() - field.rect.bottom() > high;
+    let side = if below { egui::AboveOrBelow::Below } else { egui::AboveOrBelow::Above };
+    egui::popup_above_or_below_widget(ui, list, &field, side, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
+        ui.set_min_width(300.0);
+        for hit in hits.iter().take(MOST) {
+            let (line, answer) = ui.allocate_exact_size(vec2(ui.available_width(), LINE), Sense::click());
+            if answer.hovered() || answer.has_focus() {
+                ui.painter().rect_filled(line, 5.0, HOVER());
+            }
+            let sign = Rect::from_center_size(pos2(line.left() + 14.0, line.center().y), vec2(16.0, 16.0));
+            appicon::draw_process(ui, sign, hit.pid, &hit.name, MUTED());
+            let words = ui.painter().text(line.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, hit.words(), FontId::proportional(10.0), MUTED());
+            let (name, font) = fit_text(ui.painter(), &hit.name, 11.5, 9.5, words.left() - sign.right() - 16.0, TEXT());
+            ui.painter().text(pos2(sign.right() + 8.0, line.center().y), Align2::LEFT_CENTER, name, font, TEXT());
+            let answer = named(answer, &hit.name).on_hover_text(format!("{} (ID {})", hit.name, hit.pid));
+            if answer.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                chosen = Some((hit.pid, hit.name.clone()));
+            }
+        }
+        let rest = hits.len() - shown;
+        if hits.is_empty() || rest > 0 {
+            let words = if hits.is_empty() { "No program fits.".to_owned() } else { format!("and {rest} more; type more of the name") };
+            let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), LINE), Sense::hover());
+            ui.painter().text(line.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, words, FontId::proportional(10.5), DIM());
+        }
+    });
+    if chosen.is_some() {
+        ui.memory_mut(|m| m.close_popup());
+        text.clear();
+    }
+    chosen
 }
 
 /// The other ends of a program's traffic together with its open connections, the busiest first.
@@ -1072,16 +1243,16 @@ fn about(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, blocker: &mut Blocker, 
         if !app.ended() && app.pid > 4 {
             let tip = "What else it uses, and how to pause or end it.";
             if ghost_button(ui, Some(Icon::List), "Open in Processes", TEXT()).on_hover_text(tip).clicked() {
-                state.processes.find(&app.name);
-                if let Some(services) = engine::get() {
-                    services.send(UiCmd::OpenTab("processes"));
-                }
+                open_in_processes(state, &app.name);
                 left = true;
             }
             let tip = "How fast it may download and upload, and how much else it may use.";
             if !app.path.is_empty() && ghost_button(ui, Some(Icon::Sliders), "Limit its speed…", accent()).on_hover_text(tip).clicked() {
                 state.limits.open(ui.ctx(), app.pid, &app.name, &app.path, Aim::File);
             }
+        }
+        if app.pid > 4 && ghost_button(ui, Some(Icon::Search), "Look it up", TEXT()).on_hover_text("Searches the web for the name of the file.").clicked() {
+            look_up_online(&app.name, &app.path);
         }
     });
 
@@ -1285,6 +1456,37 @@ mod tests {
         assert_eq!(compare(true, Sort::by(0), &small, &large), Ordering::Less);
         // the same value: by name
         assert_eq!(compare(true, Sort::by(6), &small, &large), Ordering::Less);
+    }
+
+    #[test]
+    fn a_program_is_found_by_whatever_is_known_of_it() {
+        let link = |pid: u32, local_port: u16, remote: Option<&str>, remote_port: u16| ConnSample {
+            pid,
+            tcp: true,
+            local: "192.168.0.9".parse().unwrap(),
+            local_port,
+            remote: remote.map(|ip| ip.parse().unwrap()),
+            remote_port,
+            state: "established".to_owned(),
+            established: remote.is_some(),
+        };
+        let process = |pid: u32, name: &str| ProcSample { pid, name: name.to_owned(), ..ProcSample::default() };
+        let snap = Snapshot {
+            processes: vec![process(40, "msedge"), process(41, "msedge"), process(50, "python"), process(60, "sshd")],
+            connections: vec![link(41, 51000, Some("142.250.1.1"), 443), link(41, 51001, Some("192.168.0.1"), 53), link(50, 51002, Some("10.0.0.7"), 8080), link(60, 22, None, 0)],
+            ..Snapshot::default()
+        };
+        let found = |words: &str| hits(&snap, words, &[]).into_iter().map(|hit| (hit.pid, hit.words())).collect::<Vec<_>>();
+        // the process of the browser that talks comes before the others
+        assert_eq!(found("Edge"), [(41, "1 to the internet".to_owned()), (40, "not on the network now".to_owned())]);
+        assert_eq!(found("8080"), [(50, "1 connection".to_owned())]);
+        assert_eq!(found("142.250"), [(41, "1 to the internet".to_owned())]);
+        assert_eq!(found("22"), [(60, "waits on 1 port".to_owned())]);
+        assert_eq!(found("50")[0].0, 50);
+        assert!(found("").is_empty() && found("  ").is_empty() && found("nothing like it").is_empty());
+        let moved = Talker { pid: 50, bytes: NetBytes { sent: 1 << 20, received: 1 << 20 }, ..talker() };
+        let words = hits(&snap, "python", &[moved])[0].words();
+        assert!(words.starts_with("1 connection") && words.contains(&fmt_bytes(2 << 20)), "{words}");
     }
 
     #[test]

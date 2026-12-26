@@ -273,6 +273,7 @@ impl App {
         if self.mode == Mode::Dashboard || maximized {
             self.dash_tab = Some(tab);
         }
+        self.network_page.close();
     }
 
     // ---- closing ------------------------------------------------------------------------
@@ -318,6 +319,7 @@ impl App {
         self.remember_window();
         self.show_settings_window = false;
         self.show_network_window = false;
+        self.network_page.close();
         self.close_dialog = false;
         self.tab_state.board_edit = false;
         self.tab_state.board_drag = None;
@@ -619,13 +621,37 @@ impl App {
         closed
     }
 
+    /// The network details with the world map: above the page, or in a window of their own when the bar or
+    /// the widget asks for them, which are too small for a page.
+    fn open_network(&mut self, ctx: &egui::Context, from: ViewportId) {
+        let room = ctx.screen_rect().size();
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let has_room = matches!(self.mode, Mode::Full | Mode::Dashboard) && room.x >= 520.0 && room.y >= 360.0;
+        let here = from == ViewportId::ROOT && has_room && !minimized && !self.hidden;
+        self.show_network_window = !here;
+        if here {
+            self.network_page.open(ctx);
+        } else {
+            self.network_page.close();
+        }
+    }
+
+    /// Draws them above the page.
+    pub(super) fn network_above(&mut self, ctx: &egui::Context, tab_ctx: &tabs::TabCtx) {
+        if !matches!(self.mode, Mode::Full | Mode::Dashboard) {
+            self.network_page.close();
+        }
+        let state = &mut self.tab_state;
+        self.network_page.show(ctx, "network_page", |ui| netwindow::show(ui, tab_ctx, state));
+    }
+
     /// The settings and the network window; both also work while the main window is minimised.
     pub(super) fn side_windows(&mut self, ctx: &egui::Context, tab_ctx: &tabs::TabCtx) {
+        if let Some(from) = tabs::take_open_network(ctx) {
+            self.open_network(ctx, from);
+        }
         if self.screenshot.is_some() {
             return;
-        }
-        if tabs::take_open_network(ctx) {
-            self.show_network_window = true;
         }
         let level = if self.settings().always_on_top || self.mode == Mode::Dashboard { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
         let mut windows = [

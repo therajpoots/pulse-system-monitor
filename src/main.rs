@@ -583,6 +583,8 @@ struct App {
     hotkey: Arc<AtomicBool>,
     show_settings_window: bool,
     show_network_window: bool,
+    /// The network details above the page.
+    network_page: zoom::Above,
     /// Detail tab shown instead of the grid while full screen / maximised (None = the grid).
     dash_tab: Option<Tab>,
     /// Whether the last frame was drawn like that.
@@ -710,6 +712,9 @@ impl App {
             }
             benchmarks::start(&tab_state.bench_hub, kinds, cc.egui_ctx.clone());
         }
+        if opts.network_window {
+            tabs::ask_for_network(&cc.egui_ctx, ViewportId::ROOT);
+        }
         let applied_theme = Some((user.theme.clone(), user.accent, user.accent_rgb));
         // the viewport builder creates the window always-on-top; apply_settings corrects it on the first frame
         let on_top = true;
@@ -749,7 +754,8 @@ impl App {
             utc_offset: 0,
             hotkey,
             show_settings_window: opts.settings_window,
-            show_network_window: opts.network_window,
+            show_network_window: false,
+            network_page: Default::default(),
             dash_tab,
             was_large: false,
             close_dialog: false,
@@ -1193,7 +1199,7 @@ impl App {
             self.open_tab(ctx, tab, chips);
         }
         if actions.open_network {
-            self.show_network_window = true;
+            tabs::ask_for_network(ctx, ViewportId::ROOT);
         }
         if actions.open_update {
             self.bring_back(ctx, chips);
@@ -1880,10 +1886,9 @@ impl eframe::App for App {
                 });
                 return;
             }
-            // only this window can be photographed, so a picture of the settings or the network
-            // window is drawn into it
-            if self.screenshot.is_some() && (self.show_settings_window || self.show_network_window) {
-                shell::side_body(ui, &tab_ctx, &mut self.tab_state, self.show_settings_window);
+            // only this window can be photographed, so a picture of the settings is drawn into it
+            if self.screenshot.is_some() && self.show_settings_window {
+                shell::side_body(ui, &tab_ctx, &mut self.tab_state, true);
                 return;
             }
             let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -1972,6 +1977,7 @@ impl eframe::App for App {
             }
         });
 
+        self.network_above(ctx, &tab_ctx);
         let mut page = std::mem::take(&mut self.tab_state.limits);
         if matches!(self.mode, Mode::Board | Mode::Bar) {
             page.leave(ctx.viewport_id());

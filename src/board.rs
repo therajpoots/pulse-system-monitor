@@ -768,14 +768,14 @@ fn edit_layer(ui: &mut Ui, grid: &Grid, kind: BoardKind, tiles: &mut [Tile], sta
 
 fn draw_tile(ui: &mut Ui, rect: Rect, kind: &str, cx: &TabCtx, state: &mut TabState, findings: &[Finding], chips: &[tabs::Chip]) {
     let snap = cx.snap;
-    // double-click on the network panel or chip opens the network window (registered
+    // double-click on the network panel or chip opens the network details (registered
     // first, so the controls drawn inside the tile keep priority for their own clicks)
     if matches!(kind, "network" | "chip/network") && !state.board_edit {
         let background = ui.interact(rect, Id::new("tile_dblclick").with(kind), Sense::click());
         if background.double_clicked() {
             tabs::state_open_network(ui);
         }
-        background.on_hover_text("double-click: network window");
+        background.on_hover_text("double-click: network details");
     }
     if let Some(key) = kind.strip_prefix("chip/") {
         match chips.iter().position(|c| c.key == key) {
