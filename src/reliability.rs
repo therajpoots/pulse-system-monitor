@@ -204,7 +204,7 @@ fn drive_name(device: &str) -> String {
     }
 }
 
-fn exception(code: u64) -> &'static str {
+pub(crate) fn exception(code: u64) -> &'static str {
     match code {
         0xC000_0005 => "it used memory that is not its own",
         0xC000_0374 => "it damaged its own memory",

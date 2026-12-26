@@ -144,7 +144,8 @@ pub fn list() -> Vec<Item> {
                 continue;
             }
             let full = entry.path();
-            let (program, arguments) = if file.to_ascii_lowercase().ends_with(".lnk") { link_target(&full).unwrap_or_default() } else { (full.display().to_string(), String::new()) };
+            let link = if file.to_ascii_lowercase().ends_with(".lnk") { link_target(&full).unwrap_or_default() } else { Link { target: full.display().to_string(), ..Link::default() } };
+            let (program, arguments) = (link.target, link.arguments);
             let command = if program.is_empty() { full.display().to_string() } else { format!("{program} {arguments}").trim().to_owned() };
             items.push(describe(place, file.clone(), command, program, is_on(&marks, &file)));
         }
@@ -190,7 +191,7 @@ fn describe(place: Place, key: String, command: String, program: String, on: boo
 }
 
 /// The program file in a command line, with or without quotes.
-fn program_of(command: &str) -> String {
+pub fn program_of(command: &str) -> String {
     let command = expand(command.trim());
     let program = if let Some(rest) = command.strip_prefix('"') {
         rest.split('"').next().unwrap_or("").to_owned()
@@ -238,23 +239,33 @@ fn folders() -> Vec<(Place, PathBuf)> {
     out
 }
 
-/// Target and arguments of a shortcut.
-fn link_target(path: &Path) -> Option<(String, String)> {
+/// What a shortcut starts.
+#[derive(Clone, Debug, Default)]
+pub struct Link {
+    pub target: String,
+    pub arguments: String,
+    /// The folder the program begins in.
+    pub folder: String,
+}
+
+pub fn link_target(path: &Path) -> Option<Link> {
     use windows::core::{Interface, PCWSTR};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ};
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
     let file = wide(&path.display().to_string());
     unsafe {
         let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-        let read = || -> windows::core::Result<(String, String)> {
+        let read = || -> windows::core::Result<Link> {
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
             link.cast::<IPersistFile>()?.Load(PCWSTR(file.as_ptr()), STGM_READ)?;
             let mut target = [0u16; 1024];
             link.GetPath(&mut target, std::ptr::null_mut(), 0)?;
             let mut arguments = [0u16; 1024];
             link.GetArguments(&mut arguments)?;
+            let mut folder = [0u16; 1024];
+            let _ = link.GetWorkingDirectory(&mut folder);
             let text = |units: &[u16]| String::from_utf16_lossy(&units[..units.iter().position(|c| *c == 0).unwrap_or(units.len())]);
-            Ok((expand(&text(&target)), text(&arguments)))
+            Ok(Link { target: expand(&text(&target)), arguments: text(&arguments), folder: expand(&text(&folder)) })
         };
         let result = read().ok();
         if started {

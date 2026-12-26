@@ -16,7 +16,7 @@ type QueryObject = unsafe extern "system" fn(isize, u32, *mut c_void, u32, *mut 
 /// STATUS_INFO_LENGTH_MISMATCH and STATUS_BUFFER_TOO_SMALL, STATUS_BUFFER_OVERFLOW
 const TOO_SMALL: [i32; 3] = [0xC000_0004_u32 as i32, 0xC000_0023_u32 as i32, 0x8000_0005_u32 as i32];
 
-fn function(name: &str) -> Option<unsafe extern "system" fn() -> isize> {
+pub fn function(name: &str) -> Option<unsafe extern "system" fn() -> isize> {
     let name = format!("{name}\0");
     // SAFETY: ntdll is loaded in every program; both names end with a zero.
     unsafe { GetProcAddress(GetModuleHandleW(wide("ntdll.dll").as_ptr()), name.as_ptr()) }
