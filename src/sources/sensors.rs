@@ -158,7 +158,7 @@ fn app_name(family: &str) -> String {
     let mut words = String::new();
     let mut before = ' ';
     for c in name.chars() {
-        // "WhatsAppDesktop", but not "XboxTV"
+        // "WhatsAppDesktop", but not "MSPaint"
         if c.is_uppercase() && before.is_lowercase() {
             words.push(' ');
         }
@@ -298,7 +298,8 @@ mod tests {
         assert_eq!(app_name("5319275A.WhatsAppDesktop_cv1g1gvanyjgm"), "WhatsApp");
         assert_eq!(app_name("MSTeams_8wekyb3d8bbwe"), "Microsoft Teams");
         assert_eq!(app_name("Microsoft.ScreenSketch_8wekyb3d8bbwe"), "Snipping Tool");
-        assert_eq!(app_name("Microsoft.XboxTV_8wekyb3d8bbwe"), "XboxTV");
+        assert_eq!(app_name("Microsoft.XboxTV_8wekyb3d8bbwe"), "Xbox TV");
+        assert_eq!(app_name("Microsoft.MSPaint_8wekyb3d8bbwe"), "MSPaint");
         assert_eq!(app_name("nothing"), "nothing");
     }
 
