@@ -45,6 +45,8 @@ pub fn ask(ctx: &egui::Context) {
 
 pub fn show(ctx: &egui::Context, cx: &TabCtx, state: &mut TabState) {
     let asked = ctx.data_mut(|data| data.remove_temp::<bool>(Id::new("open_leak_finder"))).is_some();
+    #[cfg(feature = "samples")]
+    let asked = asked || state.leaks.curve.read_at == 0.0 && std::env::var("PULSE_SAMPLE_LEAK").is_ok_and(|how| how == "open");
     let mut view = std::mem::take(&mut state.leaks);
     if asked {
         view.popup.open(ctx);
@@ -74,6 +76,15 @@ impl Curve {
             return;
         }
         self.read_at = now;
+        #[cfg(feature = "samples")]
+        if std::env::var_os("PULSE_SAMPLE_LEAK").is_some() {
+            // a working day in which something never stops
+            let climb = |hour: f32| 118_000.0 + 2_030_000.0 * ((hour - 9.0) / 14.6).clamp(0.0, 1.0).powf(1.3) + 900.0 * (hour * 9.0).sin();
+            let point = |n: i32| Point { t: now - f64::from(n) * 300.0, min: climb(24.0 - n as f32 / 12.0), avg: climb(24.0 - n as f32 / 12.0), max: climb(24.0 - n as f32 / 12.0) };
+            self.points = (0..=288).rev().map(point).collect();
+            self.grown = growth(&self.points, now);
+            return;
+        }
         let Some(metric) = history::metric_index("sys.handles") else { return };
         if let Ok(shared) = cx.shared.lock() {
             let level = shared.history.level_for_range(24.0 * HOUR_S);
@@ -347,6 +358,13 @@ pub(crate) fn step(ui: &mut Ui, number: usize, text: &str) {
 
 // ---- the lists ----------------------------------------------------------------------------
 
+/// The height of a table that ends with a whole line.
+fn whole_lines(room: f32) -> f32 {
+    let (none, one) = (Table::natural(0, 1, false), Table::natural(1, 1, false));
+    let lines = ((room - none) / (one - none)).floor().max(1.0);
+    none + lines * (one - none)
+}
+
 fn kinds(ui: &mut Ui, report: &Report) {
     const COLUMNS: [Column; 4] = [
         words("Kind", 0.0, 0, "The name in Windows"),
@@ -354,7 +372,7 @@ fn kinds(ui: &mut Ui, report: &Report) {
         numbers("Things", 82.0, 2, "How many there are"),
         numbers("Handles", 82.0, 0, "How many hands hold them"),
     ];
-    let height = ui.available_height();
+    let height = whole_lines(ui.available_height());
     let all = report.handles.max(1) as f64;
     let leaking = report.leak.as_ref().map(|leak| leak.kind.as_str());
     Table::new("leak_kinds", &COLUMNS, height).show(ui, report.kinds.len(), &mut |i, pen| {
@@ -377,7 +395,7 @@ fn tags(ui: &mut Ui, report: &Report) {
         numbers("Pieces", 78.0, 1, "How many there are"),
         numbers("Size", 74.0, 0, ""),
     ];
-    let height = ui.available_height();
+    let height = whole_lines(ui.available_height());
     let mut table = Table::new("leak_tags", &COLUMNS, height);
     table.clicks = Clicks::Choose;
     let answer = table.show(ui, report.rows.len(), &mut |i, pen| {

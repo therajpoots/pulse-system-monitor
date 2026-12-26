@@ -294,9 +294,21 @@ fn one_start(ui: &mut Ui, state: &mut TabState, report: &Report, start: &Start) 
     let whole = (start.end() - start.begun).max(1.0);
     let mut rows: Vec<(&str, f64, f64, Color32)> = parts.iter().filter(|(part, ..)| *part != Part::Programs).map(|(part, from, to)| (name_of(*part), *from, *to, color_of(*part))).collect();
     rows.extend(start.programs.iter().map(|program| (program.name.as_str(), program.from, program.from + f64::from(program.held), ORANGE)));
+    let advice = match start.slowest() {
+        Some(program) if program.held >= 2.0 => format!(
+            "{} held this start up for {}. When you do not need it at once, switch it off under Control; it still starts when you open it.",
+            program.name,
+            long(program.held)
+        ),
+        _ if start.seconds_of(Part::Windows) > 40.0 => "Most of the time went into loading Windows itself: drivers and services. Updates of drivers and firmware help, and a drive that is not full.".to_owned(),
+        _ if start.programs.is_empty() => "Windows started no program for you.".to_owned(),
+        _ => "No single program stands out.".to_owned(),
+    };
     const AXIS: f32 = 17.0;
+    // the bars leave room for the sentence and the button under them
+    let below = ui.painter().layout(advice.clone(), FontId::proportional(11.0), MUTED(), ui.available_width()).size().y + 28.0 + 2.0 * ui.spacing().item_spacing.y;
     let least = rows.len() as f32 * 19.0 + AXIS;
-    let height = fill_height(ui, least.max(120.0), rows.len() as f32 * 50.0 + AXIS).max(least);
+    let height = (fill_height(ui, least.max(120.0) + below, rows.len() as f32 * 50.0 + AXIS + below) - below).max(least);
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(area, 6.0, chart_bg());
@@ -323,16 +335,6 @@ fn one_start(ui: &mut Ui, state: &mut TabState, report: &Report, start: &Start) 
         painter.rect_filled(bar, 2.5, if waits { color.gamma_multiply(0.35) } else { *color });
         painter.text(pos2(bar.right() + 5.0, y), Align2::LEFT_CENTER, long((to - from) as f32), FontId::proportional(10.0), MUTED());
     }
-    let advice = match start.slowest() {
-        Some(program) if program.held >= 2.0 => format!(
-            "{} held this start up for {}. When you do not need it at once, switch it off under Control; it still starts when you open it.",
-            program.name,
-            long(program.held)
-        ),
-        _ if start.seconds_of(Part::Windows) > 40.0 => "Most of the time went into loading Windows itself: drivers and services. Updates of drivers and firmware help, and a drive that is not full.".to_owned(),
-        _ if start.programs.is_empty() => "Windows started no program for you.".to_owned(),
-        _ => "No single program stands out.".to_owned(),
-    };
     ui.add(egui::Label::new(RichText::new(advice).size(11.0).color(MUTED())).wrap());
     let _ = report;
     ui.horizontal_wrapped(|ui| {

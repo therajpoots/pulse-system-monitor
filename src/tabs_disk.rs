@@ -1130,7 +1130,7 @@ fn bars(ui: &mut Ui, size: egui::Vec2, view: &mut View, seen: &Seen) {
         if *bytes == most {
             let text = fmt_bytes(*bytes);
             let half = 30.0f32.min(plot.width() / 2.0);
-            let x = column.center().x.clamp(plot.left() + half, plot.right() - half);
+            let x = between(column.center().x, plot.left() + half, plot.right() - half);
             painter.text(pos2(x, plot.bottom() - filled - 1.0), Align2::CENTER_BOTTOM, text, FontId::proportional(9.5), MUTED());
         }
     }

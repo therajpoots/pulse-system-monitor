@@ -280,6 +280,12 @@ pub fn stroke(width: f32, color: Color32) -> Stroke {
     Stroke::new(width, color)
 }
 
+/// The value, not above `high` and not below `low`. `clamp` ends the program when the two have changed
+/// places, as they do in a card that is narrower than what stands in it; here `low` wins.
+pub fn between(value: f32, low: f32, high: f32) -> f32 {
+    value.min(high).max(low)
+}
+
 pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;

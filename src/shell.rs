@@ -748,8 +748,8 @@ impl Popup {
         let screen = ctx.screen_rect().size();
         let mut dot = false;
         let modal = egui::Modal::new(Id::new(id)).frame(popup_frame()).show(ctx, |ui| {
-            ui.set_width((screen.x - 80.0).clamp(240.0, most.x));
-            ui.set_height((screen.y - 90.0).clamp(240.0, most.y));
+            ui.set_width((screen.x - 80.0).max(240.0).min(most.x));
+            ui.set_height((screen.y - 90.0).max(200.0).min(most.y));
             let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 12.0), Sense::hover());
             let y = bar.top() + 1.0;
             ui.painter().text(pos2(bar.right(), y), Align2::RIGHT_CENTER, "Esc closes", FontId::proportional(10.0), DIM());

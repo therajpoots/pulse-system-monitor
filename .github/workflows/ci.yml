@@ -179,3 +179,31 @@ jobs:
             pictures
             pulse-linux-amd64.deb
           retention-days: 3
+
+  # by the PKGBUILD that everybody can use at home
+  arch:
+    name: Arch Linux
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 45
+    steps:
+      - name: The tools of Arch
+        run: pacman -Syu --noconfirm --needed base-devel namcap
+
+      - uses: actions/checkout@v7
+
+      - name: Package
+        run: bash .github/build-arch.sh
+
+      - name: Installed, started and removed
+        run: bash .github/arch-check.sh pulse-linux-x86_64.pkg.tar.zst pictures
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Pulse-arch
+          path: |
+            pulse-linux-x86_64.pkg.tar.zst
+            PKGBUILD
+            pictures
+          retention-days: 14

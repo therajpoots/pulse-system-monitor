@@ -21,6 +21,8 @@ use crate::zoom;
 const GAP: f32 = 10.0;
 /// From this width on the picture and the list stand side by side.
 const WIDE: f32 = 860.0;
+/// The card of a device with everything that can stand in it.
+const DETAILS_H: f32 = 232.0;
 /// An open page asks again after so many seconds.
 const AGAIN_S: f64 = 180.0;
 
@@ -182,7 +184,9 @@ pub fn page(ui: &mut Ui, cx: &TabCtx, view: &mut View, room: f32) {
     let (picture, list, about) = if wide {
         let (left, right) = area.split_left_right_at_x((area.left() + width * 0.46).round());
         let right = right.with_min_x(right.left() + GAP);
-        let (list, about) = right.split_top_bottom_at_y((right.top() + right.height() * 0.58).round());
+        // the lower card shows all of a device, the list above scrolls
+        let lower = (right.height() * 0.42).max(DETAILS_H).min(right.height() - 160.0);
+        let (list, about) = right.split_top_bottom_at_y((right.bottom() - lower).round());
         (left, list, about.with_min_y(about.top() + GAP))
     } else {
         let (picture, rest) = area.split_top_bottom_at_y((area.top() + area.height() * 0.42).round());

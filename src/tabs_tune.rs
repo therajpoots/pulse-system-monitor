@@ -42,7 +42,8 @@ pub fn show(ctx: &egui::Context, cx: &TabCtx, state: &mut TabState) {
         let before = state.settings.clone();
         // before the first test there is only the explanation
         let tune = tune::state();
-        let high = if tune.run.is_some() || tune.outcome.is_some() { 620.0 } else { 262.0 };
+        let refused = tune.problem.is_some() || matches!(hold::job().said(), Some((false, _)));
+        let high = if tune.run.is_some() || tune.outcome.is_some() { 620.0 } else if refused { 262.0 } else { 214.0 };
         view.popup.show(ctx, "best_clock", vec2(880.0, high), false, |ui| page(ui, cx, state, &tune));
         if state.settings != before {
             state.actions.settings_changed = true;

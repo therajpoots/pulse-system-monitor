@@ -7,7 +7,7 @@ use std::sync::Arc;
 use egui::{pos2, vec2, Align, Align2, FontId, Id, Layout, Rect, RichText, Sense, Ui, UiBuilder};
 
 use crate::icons::{self, Icon};
-use crate::peers::{self, Link, Peer, SearchHub, Seen, PAST};
+use crate::peers::{self, Link, Peer, SearchHub, Seen};
 use crate::secret;
 use crate::share;
 use crate::shell::notice;
@@ -26,7 +26,15 @@ const GAP: f32 = 10.0;
 const WIDE: f32 = 900.0;
 const CARD_W: f32 = 290.0;
 const CARD_H: f32 = 196.0;
+/// A card grows up to this height where there is room; from this much more on it shows its curves.
+const CARD_TALL: f32 = 330.0;
+const CURVES_H: f32 = 40.0;
 const HOT: f32 = 87.0;
+/// Room for the three steps under the cards.
+const STEPS_H: f32 = 150.0;
+
+/// So many readings stand in the curves of a card.
+const SHOWN: usize = 90;
 
 /// What the right side is about.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -112,18 +120,20 @@ pub fn page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         let right = Rect::from_min_max(pos2(area.right() - side, area.top()), area.max);
         let mut cards_ui = ui.new_child(UiBuilder::new().id_salt("pcs cards").max_rect(left).layout(Layout::top_down(Align::Min)));
         cards_ui.set_clip_rect(ui.clip_rect().intersect(left.expand(3.0)));
-        egui::ScrollArea::vertical().id_salt("pcs").auto_shrink([false, false]).max_height(left.height()).show(&mut cards_ui, |ui| cards(ui, cx, &mut view, &others, &seen));
-        crate::dashboard::panel(ui, right, title_of(&view, &others, &seen).as_str(), None, |ui| {
+        egui::ScrollArea::vertical().id_salt("pcs").auto_shrink([false, false]).max_height(left.height()).show(&mut cards_ui, |ui| cards(ui, cx, &mut view, &others, &seen, left.height()));
+        let (title, note) = title_of(&view, &others, &seen);
+        crate::dashboard::panel(ui, right, title, note.as_deref(), |ui| {
             let height = ui.available_height();
             zoom::scroll(ui, "one_pc", height, |ui| details(ui, cx, state, &mut view, &others, &seen));
         });
         ui.allocate_rect(area, Sense::hover());
     } else {
         egui::ScrollArea::vertical().id_salt("pcs").auto_shrink([false, false]).show(ui, |ui| {
-            cards(ui, cx, &mut view, &others, &seen);
+            cards(ui, cx, &mut view, &others, &seen, 0.0);
             ui.add_space(GAP);
             card(ui, |ui| {
-                section_icon(ui, Icon::Info, &title_of(&view, &others, &seen), None);
+                let (title, note) = title_of(&view, &others, &seen);
+                section_icon(ui, icons::for_title(title), title, note.as_deref());
                 details(ui, cx, state, &mut view, &others, &seen);
             });
         });
@@ -137,11 +147,12 @@ fn name_of(peer: &Peer, seen: &Seen) -> String {
     Some(peer.name.clone()).filter(|name| !name.is_empty()).or_else(own).unwrap_or_else(|| peer.address.clone())
 }
 
-fn title_of(view: &View, others: &[Peer], seen: &[Seen]) -> String {
+/// The title of the right side, and what stands at its end.
+fn title_of(view: &View, others: &[Peer], seen: &[Seen]) -> (&'static str, Option<String>) {
     match &view.chosen {
-        Chosen::ThisPc => "THIS PC".to_owned(),
-        Chosen::New => "ADD A PC".to_owned(),
-        Chosen::Other(address) => others.iter().zip(seen).find(|(peer, _)| peer.address == *address).map_or(String::new(), |(peer, seen)| name_of(peer, seen).to_uppercase()),
+        Chosen::ThisPc => ("THIS PC", None),
+        Chosen::New => ("ADD A PC", None),
+        Chosen::Other(address) => ("DETAILS", others.iter().zip(seen).find(|(peer, _)| peer.address == *address).map(|(peer, seen)| name_of(peer, seen))),
     }
 }
 
@@ -183,14 +194,28 @@ fn head(ui: &mut Ui, view: &View, others: &[Peer], seen: &[Seen]) {
 
 // ---- the cards ------------------------------------------------------------------------------
 
-fn cards(ui: &mut Ui, cx: &TabCtx, view: &mut View, others: &[Peer], seen: &[Seen]) {
+/// How many cards stand beside each other in this room, and how large each is: as many as fit, or
+/// fewer where that leaves no hole in the last row. Few cards grow, many keep their size and scroll.
+fn grid_of(all: usize, width: f32, height: f32) -> (usize, egui::Vec2) {
+    let most = (((width + GAP) / (CARD_W + GAP)) as usize).clamp(1, 4).min(all.max(1));
+    let high = |columns: usize| (height + GAP) / all.div_ceil(columns) as f32 - GAP;
+    let holes = |columns: usize| all.div_ceil(columns) * columns - all;
+    let columns = (1..=most).rev().filter(|columns| high(*columns) >= CARD_H && (*columns > 1 || most == 1)).min_by_key(|columns| holes(*columns)).unwrap_or(most);
+    let wide = ((width - GAP * (columns - 1) as f32) / columns as f32).floor();
+    (columns, vec2(wide, high(columns).clamp(CARD_H, CARD_TALL).floor()))
+}
+
+fn cards(ui: &mut Ui, cx: &TabCtx, view: &mut View, others: &[Peer], seen: &[Seen], height: f32) {
     let width = ui.available_width() - 2.0;
-    let columns = (((width + GAP) / (CARD_W + GAP)) as usize).clamp(1, 4);
-    let each = ((width - GAP * (columns - 1) as f32) / columns as f32).floor();
     let all = others.len() + 2;
-    let rows = all.div_ceil(columns);
-    let (area, _) = ui.allocate_exact_size(vec2(width, rows as f32 * (CARD_H + GAP) - GAP), Sense::hover());
-    let place = |n: usize| Rect::from_min_size(area.min + vec2((n % columns) as f32 * (each + GAP), (n / columns) as f32 * (CARD_H + GAP)), vec2(each, CARD_H));
+    let (columns, size) = grid_of(all, width, height);
+    let used = all.div_ceil(columns) as f32 * (size.y + GAP) - GAP;
+    let steps = height - used - GAP >= STEPS_H;
+    let (area, _) = ui.allocate_exact_size(vec2(width, if steps { height } else { used }), Sense::hover());
+    if steps {
+        how_to(ui, Rect::from_min_max(pos2(area.left(), area.top() + used + GAP), area.max));
+    }
+    let place = |n: usize| Rect::from_min_size(area.min + vec2((n % columns) as f32 * (size.x + GAP), (n / columns) as f32 * (size.y + GAP)), size);
     if pc_card(ui, place(0), &cx.info.host, &view.own, true, view.chosen == Chosen::ThisPc) {
         view.chosen = Chosen::ThisPc;
     }
@@ -242,8 +267,13 @@ fn pc_card(ui: &mut Ui, rect: Rect, name: &str, seen: &Seen, own: bool, chosen: 
             Link::Trouble(trouble) => trouble.words(),
             _ => "Asking for its numbers \u{2026}",
         };
-        ui.add_space(12.0);
-        ui.add(egui::Label::new(RichText::new(text).size(11.0).color(MUTED())).wrap());
+        let middle = pos2(inner.center().x, (inner.top() + 20.0 + inner.bottom()) / 2.0);
+        let words = ui.painter().layout(text.to_owned(), FontId::proportional(11.0), MUTED(), (inner.width() - 20.0).min(300.0));
+        ui.painter().circle_filled(middle - vec2(0.0, 24.0), 19.0, MUTED().gamma_multiply(0.14));
+        icons::draw(ui.painter(), Rect::from_center_size(middle - vec2(0.0, 24.0), vec2(16.0, 16.0)), Icon::Tv, DIM());
+        for (n, row) in words.rows.iter().enumerate() {
+            ui.painter().text(middle + vec2(0.0, 10.0 + n as f32 * 14.0), Align2::CENTER_CENTER, row.glyphs.iter().map(|glyph| glyph.chr).collect::<String>().trim(), FontId::proportional(11.0), MUTED());
+        }
         return response.clicked();
     };
     let (line, _) = ui.allocate_exact_size(vec2(inner.width(), 17.0), Sense::hover());
@@ -255,11 +285,17 @@ fn pc_card(ui: &mut Ui, rect: Rect, name: &str, seen: &Seen, own: bool, chosen: 
     if stale {
         ui.set_opacity(0.45);
     }
-    let size = ((inner.width() - 18.0) / 4.0).min(72.0);
+    // what a taller card has more than a small one: larger dials first, the curves with the rest
+    let more = rect.height() - CARD_H;
+    let quarter = inner.width() / 4.0;
+    let size = (quarter - 4.5).min(72.0 + (more * 0.3).min(24.0));
+    let dials = (size + 32.0).max(84.0);
+    let curves = more - (dials - 84.0) - 3.0;
     let hottest = vitals.cards.iter().filter_map(|card| card.celsius).chain(vitals.cpu_celsius).reduce(f32::max);
     let main = vitals.main_card();
-    ui.allocate_ui_with_layout(vec2(inner.width(), 84.0), Layout::left_to_right(Align::Min), |ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+    ui.allocate_ui_with_layout(vec2(inner.width(), dials), Layout::left_to_right(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.x = quarter - size;
+        ui.add_space((quarter - size) / 2.0);
         let share = |value: Option<f32>| (value.map(|pct| pct / 100.0), value.map_or_else(dash, |pct| format!("{pct:.0}%")));
         let rings = [
             (share(vitals.cpu), BLUE, "CPU"),
@@ -272,6 +308,15 @@ fn pc_card(ui: &mut Ui, rect: Rect, name: &str, seen: &Seen, own: bool, chosen: 
         }
     });
 
+    if curves >= CURVES_H {
+        ui.add_space(3.0);
+        let (chart, _) = ui.allocate_exact_size(vec2(inner.width(), curves), Sense::hover());
+        for (of, color) in [(2, PURPLE), (0, BLUE), (1, accent())] {
+            let values: Vec<f32> = seen.past.iter().rev().take(SHOWN).rev().map(|point| point[of]).collect();
+            sparkline_in(ui.painter(), chart, &values, 100.0, color, SHOWN, of == 2);
+        }
+        ui.add_space(9.0);
+    }
     let (line, _) = ui.allocate_exact_size(vec2(inner.width(), 18.0), Sense::hover());
     let traffic = [("\u{25bc}", vitals.down, GREEN), ("\u{25b2}", vitals.up, BLUE)];
     let mut x = line.left();
@@ -300,6 +345,37 @@ fn pc_card(ui: &mut Ui, rect: Rect, name: &str, seen: &Seen, own: bool, chosen: 
     let (shown, font) = fit_text(ui.painter(), &words, 11.0, 9.5, line.width() - 18.0, TEXT());
     ui.painter().text(pos2(line.left() + 18.0, line.center().y), Align2::LEFT_CENTER, shown, font, TEXT());
     response.clicked()
+}
+
+/// The three steps, each with its picture, in the room the cards leave.
+fn how_to(ui: &mut Ui, rect: Rect) {
+    ui.painter().rect_filled(rect, 11.0, CARD());
+    ui.painter().rect_stroke(rect, 11.0, stroke(1.0, CARD_BORDER()), egui::StrokeKind::Inside);
+    let inner = rect.shrink2(vec2(16.0, 12.0));
+    ui.painter().text(inner.left_top() + vec2(0.0, 7.0), Align2::LEFT_CENTER, "THREE STEPS TO THE NEXT PC", FontId::proportional(11.0), MUTED());
+    let steps = [
+        (Icon::Tv, "Start Pulse there", "On Windows or Linux. Click its name at the top left and switch \"Show this PC to my other PCs\" on. Without a screen: pulse --share"),
+        (Icon::Key, "Read its code", "Twelve letters and digits. Everything between the two PCs is sealed with it, and nobody without it gets a number."),
+        (Icon::Plus, "Add it here", "Click \"Add a PC\", choose the one that was found and type the code. From then on it stands beside this one."),
+    ];
+    let each = inner.width() / steps.len() as f32;
+    let top = inner.top() + 22.0;
+    let words = steps.map(|(_, _, text)| ui.painter().layout(text.to_owned(), FontId::proportional(11.5), MUTED(), each - 22.0));
+    let longest = words.iter().map(|words| words.size().y).fold(0.0, f32::max);
+    let first = (top + inner.bottom() - (44.0 + 12.0 + 20.0 + longest)) / 2.0;
+    for (n, ((icon, title, _), words)) in steps.into_iter().zip(words).enumerate() {
+        let left = inner.left() + each * n as f32;
+        let sign = pos2(left + 22.0, first + 22.0);
+        ui.painter().circle_filled(sign, 22.0, accent().gamma_multiply(0.14));
+        icons::draw(ui.painter(), Rect::from_center_size(sign, vec2(20.0, 20.0)), icon, accent());
+        if n + 1 < steps.len() {
+            let line = [pos2(sign.x + 32.0, sign.y), pos2(left + each - 10.0, sign.y)];
+            ui.painter().extend(egui::Shape::dashed_line(&line, stroke(1.2, accent().gamma_multiply(0.45)), 5.0, 5.0));
+        }
+        let y = first + 44.0 + 12.0;
+        ui.painter().text(pos2(left, y + 6.0), Align2::LEFT_CENTER, format!("{}  {title}", n + 1), FontId::proportional(13.5), TEXT());
+        ui.painter().galley(pos2(left, y + 20.0), words, MUTED());
+    }
 }
 
 fn new_card(ui: &mut Ui, rect: Rect, chosen: bool) -> bool {
@@ -398,13 +474,14 @@ fn numbers(ui: &mut Ui, seen: &Seen) {
     for (name, value, values, top, color) in rows {
         // the newest reading stands at the right edge
         let mut padded: VecDeque<f32> = values.into();
-        while padded.len() < PAST.min(90) {
+        while padded.len() < SHOWN {
             padded.push_front(f32::NAN);
         }
         metric_row_h(ui, 27.0, name, &value, padded.make_contiguous(), top, color);
     }
 
     if let Some(job) = &vitals.job {
+        ui.add_space(4.0);
         section_icon(ui, Icon::Brain, "GPU JOB", None);
         let mut facts = vec![("Job", job.title.clone()), ("Running for", fmt_duration(job.seconds))];
         facts.extend(job.load.map(|load| ("Average load", format!("{load:.0} %"))));
@@ -413,17 +490,16 @@ fn numbers(ui: &mut Ui, seen: &Seen) {
         fact_rows(ui, &facts, if ui.available_width() > 360.0 { 2 } else { 1 }, 80.0);
     }
     if !vitals.cards.is_empty() {
+        ui.add_space(4.0);
         section_icon(ui, Icon::Chip, "GRAPHICS CARDS", None);
         for card in &vitals.cards {
             let memory = if card.total > 0 { format!("{} of {}", fmt_bytes(card.used), fmt_bytes(card.total)) } else { String::new() };
             let words = together([card.celsius.map_or(String::new(), |celsius| fmt_temp(celsius, 0)), card.watts.map_or(String::new(), |watts| format!("{watts:.0} W")), memory]);
-            hbar(ui, &card.name, &share(card.load), card.load.map(|pct| pct / 100.0), accent());
-            if !words.is_empty() {
-                small(ui, &words);
-            }
+            graphics_card(ui, &card.name, &words, &share(card.load), card.load);
         }
     }
     if !vitals.findings.is_empty() {
+        ui.add_space(4.0);
         section_icon(ui, Icon::Search, "WHAT PULSE FOUND THERE", None);
         for (level, title, text) in &vitals.findings {
             let color = [BLUE, AMBER, RED][(*level).min(2) as usize];
@@ -431,6 +507,7 @@ fn numbers(ui: &mut Ui, seen: &Seen) {
         }
     }
     if !vitals.programs.is_empty() {
+        ui.add_space(4.0);
         section_icon(ui, Icon::List, "BUSIEST PROGRAMS", Some("CPU \u{b7} GPU \u{b7} memory"));
         for program in &vitals.programs {
             let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
@@ -445,12 +522,34 @@ fn numbers(ui: &mut Ui, seen: &Seen) {
         }
     }
     if !vitals.drives.is_empty() {
+        ui.add_space(4.0);
         section_icon(ui, Icon::Disk, "DRIVES", None);
         for drive in vitals.drives.iter().filter(|drive| drive.total > 0) {
             let used = 1.0 - drive.free as f32 / drive.total as f32;
             let color = if used > 0.95 { RED } else if used > 0.88 { AMBER } else { TEAL };
             hbar(ui, &drive.name, &format!("{} free of {}", fmt_bytes(drive.free), fmt_bytes(drive.total)), Some(used), color);
         }
+    }
+}
+
+/// Its name with the rest of its numbers behind it, and its load as a bar underneath.
+fn graphics_card(ui: &mut Ui, name: &str, about: &str, load: &str, share: Option<f32>) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    let painter = ui.painter();
+    let y = rect.top() + 7.0;
+    let value = painter.text(pos2(rect.right(), y), Align2::RIGHT_CENTER, load, FontId::monospace(11.5), TEXT());
+    let room = value.left() - rect.left() - 8.0;
+    let (shown, font) = fit_text(painter, name, 11.5, 10.0, room, TEXT());
+    let name = painter.text(pos2(rect.left(), y), Align2::LEFT_CENTER, shown, font, TEXT());
+    let left = value.left() - name.right() - 18.0;
+    if left > 40.0 {
+        let (shown, font) = fit_text(painter, about, 10.5, 9.0, left, MUTED());
+        painter.text(pos2(name.right() + 10.0, y), Align2::LEFT_CENTER, shown, font, MUTED());
+    }
+    let bar = Rect::from_min_max(pos2(rect.left(), rect.top() + 17.0), pos2(rect.right(), rect.top() + 21.0));
+    painter.rect_filled(bar, 2.0, TRACK());
+    if let Some(share) = share.map(|pct| (pct / 100.0).clamp(0.0, 1.0)).filter(|share| *share > 0.0) {
+        painter.rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * share).max(4.0), 4.0)), 2.0, accent());
     }
 }
 
@@ -605,6 +704,19 @@ mod samples {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cards_fill_the_room_without_a_hole() {
+        // two cards: beside each other, as tall as a card gets
+        assert_eq!(grid_of(2, 922.0, 590.0), (2, vec2(456.0, CARD_TALL)));
+        // four cards: two by two rather than three and one
+        assert_eq!(grid_of(4, 922.0, 590.0), (2, vec2(456.0, 290.0)));
+        assert_eq!(grid_of(6, 922.0, 590.0), (3, vec2(300.0, 290.0)));
+        // more than the room holds: their smallest size, and the list scrolls
+        assert_eq!(grid_of(9, 922.0, 400.0), (3, vec2(300.0, CARD_H)));
+        assert_eq!(grid_of(6, 830.0, 0.0), (2, vec2(410.0, CARD_H)));
+        assert_eq!(grid_of(3, 280.0, 0.0), (1, vec2(280.0, CARD_H)));
+    }
 
     #[test]
     fn the_title_counts_the_others() {

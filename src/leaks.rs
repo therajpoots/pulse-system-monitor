@@ -48,25 +48,25 @@ pub struct Driver {
 /// What a kind is, in words.
 pub fn words_for(kind: &str) -> &'static str {
     match kind {
-        "File" => "open files, folders and lines to devices",
+        "File" => "files, folders, devices",
         "Key" => "open places of the registry",
         "Event" => "signals between threads",
         "Thread" => "threads",
-        "Process" => "programs that are kept in view, also ended ones",
+        "Process" => "programs, also ended ones",
         "Token" => "proofs of who somebody is",
-        "Section" => "memory shared between programs",
+        "Section" => "shared memory",
         "Mutant" => "locks",
-        "Semaphore" => "counters that programs wait for",
+        "Semaphore" => "counters to wait for",
         "Timer" | "IRTimer" => "timers",
         "ALPC Port" => "lines between programs",
-        "IoCompletion" | "IoCompletionReserve" => "queues for finished work of the drives and the network",
-        "EtwRegistration" => "places that can report events",
-        "WaitCompletionPacket" => "things a thread pool waits for",
+        "IoCompletion" | "IoCompletionReserve" => "queues for finished work",
+        "EtwRegistration" => "writers of event logs",
+        "WaitCompletionPacket" => "waits of thread pools",
         "TpWorkerFactory" => "groups of worker threads",
         "WindowStation" | "Desktop" => "desktops",
         "Directory" | "SymbolicLink" => "names of the core",
         "Job" => "groups of programs with limits",
-        "DxgkSharedResource" | "DxgkSharedSyncObject" | "DxgkCompositionObject" => "pictures shared through the graphics card",
+        "DxgkSharedResource" | "DxgkSharedSyncObject" | "DxgkCompositionObject" => "shared pictures",
         _ => "",
     }
 }
@@ -74,10 +74,10 @@ pub fn words_for(kind: &str) -> &'static str {
 /// Marks of the core itself and what they stand on. They come with every open file.
 const WITH_FILES: [(&[u8; 4], &str); 12] = [
     (b"File", "the open files themselves"),
-    (b"FMfn", "their names, kept for the filter drivers"),
-    (b"FMfc", "notes of the filter drivers about them"),
-    (b"FMwi", "work that filter drivers have put off"),
-    (b"FMsl", "notes of the filter drivers about them"),
+    (b"FMfn", "their names, for filter drivers"),
+    (b"FMfc", "notes of filter drivers"),
+    (b"FMwi", "work put off by filter drivers"),
+    (b"FMsl", "notes of filter drivers"),
     (b"IoNm", "their names"),
     (b"IoFE", "additions to them"),
     (b"NtfC", "their entries in the file system"),

@@ -76,6 +76,7 @@ mod commands;
 mod dashboard;
 mod components;
 mod courier;
+mod crash;
 mod diagnostics;
 mod diskmap;
 mod engine;
@@ -436,6 +437,7 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    crash::watch();
     // what an update has left behind
     update::tidy();
     sources::startup::note_version();

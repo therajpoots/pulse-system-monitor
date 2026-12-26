@@ -23,6 +23,17 @@ impl Severity {
     }
 }
 
+/// Where there is more about a finding than its two sentences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum More {
+    #[default]
+    Nothing,
+    /// The leak finder.
+    Leaks,
+    /// The note of a Pulse that has ended by itself.
+    Fault,
+}
+
 #[derive(Clone, Debug)]
 pub struct Finding {
     pub severity: Severity,
@@ -33,8 +44,7 @@ pub struct Finding {
     pub detail: String,
     /// Seconds since it was last seen; 0 while it lasts.
     pub over_s: f32,
-    /// The leak finder has more about it.
-    pub leak: bool,
+    pub more: More,
 }
 
 struct Rules {
@@ -49,7 +59,7 @@ impl Rules {
             title: title.into(),
             detail: detail.into(),
             over_s: 0.0,
-            leak: false,
+            more: More::Nothing,
         });
     }
 }
@@ -264,7 +274,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
             };
             r.push(Severity::Warn, "Memory", title, detail);
             if let Some(finding) = r.out.last_mut() {
-                finding.leak = crate::sources::kernel::AVAILABLE;
+                finding.more = if crate::sources::kernel::AVAILABLE { More::Leaks } else { More::Nothing };
             }
         }
     }

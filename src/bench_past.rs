@@ -307,7 +307,7 @@ impl View {
                 last_day = day;
                 let words = painter.layout_no_wrap(crate::when::day(mark.when, cx.utc_offset), FontId::proportional(9.5), DIM());
                 let half = words.size().x / 2.0;
-                let x = place(index, mark).x.clamp(rect.left() + half + 4.0, rect.right() - half - 4.0);
+                let x = between(place(index, mark).x, rect.left() + half + 4.0, rect.right() - half - 4.0);
                 if x - half > free {
                     free = x + half + 14.0;
                     painter.galley(pos2(x - half, area.bottom() + 6.0), words, DIM());

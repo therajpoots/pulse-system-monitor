@@ -2717,12 +2717,13 @@ fn adapters_card(flow: &mut Flow, cx: &TabCtx) {
         for a in snap.adapters.iter().filter(|a| crate::sources::net::worth_listing(a)) {
             ui.horizontal_wrapped(|ui| {
                 tag(ui, if a.up { "UP" } else { "DOWN" }, if a.up { GREEN } else { DIM() });
-                ui.label(RichText::new(format!("{} ({})", a.name, a.kind)).size(11.0).color(if a.up { TEXT() } else { DIM() })).on_hover_text(&a.description);
+                let name = if a.name.contains(a.kind.as_str()) { a.name.clone() } else { format!("{} ({})", a.name, a.kind) };
+                ui.label(RichText::new(name).size(11.0).color(if a.up { TEXT() } else { DIM() })).on_hover_text(&a.description);
                 let list = |name: &str, ips: &[std::net::IpAddr]| if ips.is_empty() { String::new() } else { format!("{name}{}", ips.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(" ")) };
                 // Linux does not say where an address came from
                 let way = if !cfg!(windows) || a.addresses.is_empty() { "" } else if a.dhcp { "DHCP" } else { "static" };
                 let words = together([list("", &a.addresses), a.mac.clone(), list("gw ", &a.gateways), list("dns ", &a.dns_servers), way.to_owned()]);
-                ui.label(RichText::new(words).size(10.0).color(MUTED()));
+                ui.label(RichText::new(dots_stay(&words)).size(10.0).color(MUTED()));
             });
         }
     });

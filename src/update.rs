@@ -179,6 +179,10 @@ pub fn look(ctx: &egui::Context, by_hand: bool) {
 /// Whether Pulse can put a new file in its own place. A package of the system belongs to root, and its
 /// new version comes as a package, too.
 pub fn by_itself() -> bool {
+    #[cfg(feature = "samples")]
+    if std::env::var_os("PULSE_SAMPLE_PACKAGE").is_some() {
+        return false;
+    }
     static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     !package::packaged() && *CAN.get_or_init(|| {
         let Ok(exe) = own_file() else { return false };
@@ -187,6 +191,37 @@ pub fn by_itself() -> bool {
         let _ = std::fs::remove_file(trial);
         can
     })
+}
+
+/// The line for a terminal that brings the newest version, where Pulse came as a package of the system.
+pub fn package_line() -> Option<String> {
+    #[cfg(feature = "samples")]
+    if std::env::var_os("PULSE_SAMPLE_PACKAGE").is_some() {
+        return Some(line_with("pulse-linux-x86_64.pkg.tar.zst", "sudo pacman -U"));
+    }
+    static LINE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    LINE.get_or_init(|| {
+        if !cfg!(target_os = "linux") || !own_file().is_ok_and(|exe| exe.starts_with("/usr/bin")) {
+            return None;
+        }
+        // what the package managers know
+        let knows = |folder: &str, package: &str| {
+            let is_it = |entry: std::io::Result<std::fs::DirEntry>| entry.is_ok_and(|entry| entry.file_name().to_string_lossy().starts_with(package));
+            std::fs::read_dir(folder).is_ok_and(|mut entries| entries.any(is_it))
+        };
+        if knows("/var/lib/pacman/local", "pulse-system-monitor-") {
+            Some(line_with("pulse-linux-x86_64.pkg.tar.zst", "sudo pacman -U"))
+        } else if knows("/var/lib/dpkg/info", "pulse-system-monitor.") {
+            Some(line_with("pulse-linux-amd64.deb", "sudo apt install"))
+        } else {
+            None
+        }
+    })
+    .clone()
+}
+
+fn line_with(file: &str, command: &str) -> String {
+    format!("curl -LO https://github.com/{REPOSITORY}/releases/latest/download/{file} && {command} ./{file}")
 }
 
 /// Loads the newer release and puts it in the place of this program.
@@ -339,6 +374,16 @@ mod tests {
             r#"{{"tag_name":"{version}","html_url":"https://github.com/x/y/releases/tag/{version}","published_at":"2026-12-25T10:00:00Z","body":"What is new\n- one",
             "assets":[{{"name":"notes.txt","size":3,"browser_download_url":"x"}},{{"name":"{FILE}","size":5,"digest":"sha256:{fingerprint}","browser_download_url":"{address}"}}]}}"#
         )
+    }
+
+    #[test]
+    fn a_package_comes_with_one_line() {
+        assert_eq!(
+            line_with("pulse-linux-x86_64.pkg.tar.zst", "sudo pacman -U"),
+            "curl -LO https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.pkg.tar.zst && sudo pacman -U ./pulse-linux-x86_64.pkg.tar.zst"
+        );
+        // this copy was not installed by a package manager
+        assert_eq!(package_line(), None);
     }
 
     #[test]

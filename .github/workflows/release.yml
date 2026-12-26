@@ -120,9 +120,35 @@ jobs:
           path: pulse-linux-amd64.deb
           if-no-files-found: error
 
+  # built from the source of the tag by the PKGBUILD that everybody can use at home
+  arch:
+    name: Arch Linux
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 45
+    steps:
+      - name: The tools of Arch
+        run: pacman -Syu --noconfirm --needed base-devel namcap
+
+      - uses: actions/checkout@v7
+
+      - name: Package
+        run: bash .github/build-arch.sh "${GITHUB_REF_NAME#v}" "$GITHUB_REF_NAME"
+
+      - name: Installed, started and removed
+        run: bash .github/arch-check.sh pulse-linux-x86_64.pkg.tar.zst pictures
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-arch
+          path: |
+            pulse-linux-x86_64.pkg.tar.zst
+            PKGBUILD
+          if-no-files-found: error
+
   publish:
     name: Publish
-    needs: [windows, linux, linux-start]
+    needs: [windows, linux, linux-start, arch]
     runs-on: ubuntu-latest
     permissions:
       contents: write

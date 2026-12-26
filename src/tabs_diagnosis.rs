@@ -6,8 +6,10 @@ use std::time::Instant;
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Ui};
 
 use crate::dashboard::{panel, severity_color};
-use crate::diagnostics::{diagnose, Finding, Severity};
+use crate::crash;
+use crate::diagnostics::{diagnose, Finding, More, Severity};
 use crate::icons::{self, Icon};
+use crate::sources::win;
 use crate::tabs::{self, TabCtx, TabState};
 use crate::theme::*;
 use crate::widgets::*;
@@ -77,7 +79,12 @@ pub fn refresh_findings(cx: &TabCtx, state: &mut TabState) {
         return;
     }
     state.diagnosis.looked = Some(now);
-    hold(&mut state.diagnosis.held, diagnose(cx.snap, cx.info, &state.settings.thresholds), now);
+    let mut fresh = diagnose(cx.snap, cx.info, &state.settings.thresholds);
+    match crash::finding(cx.snap.t_unix, cx.utc_offset) {
+        Some(fault) => fresh.push(fault),
+        None => state.diagnosis.held.retain(|h| h.finding.more != More::Fault),
+    }
+    hold(&mut state.diagnosis.held, fresh, now);
     state.findings = state.diagnosis.held.iter().map(|h| Finding { over_s: now.duration_since(h.last).as_secs_f32(), ..h.finding.clone() }).collect();
 }
 
@@ -97,7 +104,7 @@ pub fn diagnosis_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         let note = listed(state);
         panel(ui, list.with_max_y(list.max.y - BETWEEN), "WHAT PULSE FOUND", Some(&note), |ui| {
             let height = ui.available_height();
-            zoom::scroll(ui, "findings", height, |ui| findings(ui, state));
+            zoom::scroll(ui, "findings", height, |ui| findings(ui, cx, state));
         });
         panel(ui, evidence_at, "EVIDENCE ON DISK", None, |ui| evidence(ui, cx));
         let checks_h = 56.0 + AREAS.len() as f32 * 26.0;
@@ -111,7 +118,7 @@ pub fn diagnosis_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         let note = listed(state);
         card(ui, |ui| {
             section_icon(ui, Icon::Search, "WHAT PULSE FOUND", Some(&note));
-            findings(ui, state);
+            findings(ui, cx, state);
         });
         ui.add_space(BETWEEN);
         card(ui, |ui| {
@@ -196,7 +203,7 @@ fn listed(state: &TabState) -> String {
 }
 
 /// One block for each finding: the level, the title, what was read and what helps.
-fn findings(ui: &mut Ui, state: &mut TabState) {
+fn findings(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let area = state.diagnosis.area;
     if area.is_some() && ghost_button(ui, Some(Icon::Close), "Show all areas", accent()).clicked() {
         state.diagnosis.area = None;
@@ -208,11 +215,11 @@ fn findings(ui: &mut Ui, state: &mut TabState) {
     }
     ui.spacing_mut().item_spacing.y = 6.0;
     for finding in shown {
-        block(ui, finding);
+        block(ui, cx, finding);
     }
 }
 
-fn block(ui: &mut Ui, finding: &Finding) {
+fn block(ui: &mut Ui, cx: &TabCtx, finding: &Finding) {
     let over = finding.over_s > EVERY_S * 1.6;
     let color = if over { MUTED() } else { severity_color(finding.severity) };
     let width = ui.available_width();
@@ -222,7 +229,7 @@ fn block(ui: &mut Ui, finding: &Finding) {
     let end = ui.painter().layout_no_wrap(end, FontId::proportional(10.0), DIM());
     let title = ui.painter().layout(finding.title.clone(), FontId::proportional(12.5), title_ink, inner - end.size().x - 12.0);
     let detail = ui.painter().layout(finding.detail.clone(), FontId::proportional(11.0), if over { DIM() } else { MUTED() }, inner);
-    let more = if finding.leak { 33.0 } else { 0.0 };
+    let more = if finding.more == More::Nothing { 0.0 } else { 33.0 };
     let height = 8.0 + title.size().y + 2.0 + detail.size().y + more + 8.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter();
@@ -235,10 +242,27 @@ fn block(ui: &mut Ui, finding: &Finding) {
     painter.galley(pos2(left, top), title, title_ink);
     let button_at = pos2(left, below + detail.size().y + 7.0);
     painter.galley(pos2(left, below), detail, MUTED());
-    if finding.leak {
-        let mut place = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(button_at, vec2(inner, 26.0))).layout(Layout::left_to_right(Align::Center)));
-        if ghost_button(&mut place, Some(Icon::Search), "Find out who it is", accent()).clicked() {
-            crate::tabs_leaks::ask(ui.ctx());
+    let mut place = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(button_at, vec2(inner, 26.0))).layout(Layout::left_to_right(Align::Center)));
+    place.spacing_mut().item_spacing.x = 6.0;
+    match finding.more {
+        More::Nothing => {}
+        More::Leaks => {
+            if ghost_button(&mut place, Some(Icon::Search), "Find out who it is", accent()).clicked() {
+                crate::tabs_leaks::ask(ui.ctx());
+            }
+        }
+        More::Fault => {
+            let fault = crash::last();
+            let tip = "Opens the page of the project in your browser with a report that you can read and change. Nothing is sent before you press the button there.";
+            if ghost_button(&mut place, Some(Icon::Globe), "Report it", accent()).on_hover_text(tip).clicked() {
+                fault.iter().for_each(|fault| win::shell_open(&fault.report(format!("{} {}", cx.info.os_name, cx.info.os_version).trim())));
+            }
+            if ghost_button(&mut place, Some(Icon::Doc), "Copy", accent()).clicked() {
+                fault.iter().for_each(|fault| ui.ctx().copy_text(fault.text()));
+            }
+            if ghost_button(&mut place, Some(Icon::Check), "I have seen it", MUTED()).clicked() {
+                crash::forget();
+            }
         }
     }
     response.on_hover_text(match finding.severity {

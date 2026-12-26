@@ -214,7 +214,7 @@ fn picture(ui: &mut Ui, cx: &TabCtx, reach: &Reach, held: Option<&State>, plan: 
     painter.vline(limit_x, rect.top() + 13.0..=body.bottom(), stroke(2.0, ink));
     let flag = painter.layout_no_wrap(format!("{} %", plan.limit), FontId::proportional(10.5), if on { Color32::WHITE } else { MUTED() });
     let width = flag.size().x + 12.0;
-    let left = (limit_x - width / 2.0).clamp(rect.left(), rect.right() - width);
+    let left = between(limit_x - width / 2.0, rect.left(), rect.right() - width);
     let at = Rect::from_min_size(pos2(left, rect.top()), vec2(width, 15.0));
     painter.rect_filled(at, 5.0, if on { ink } else { TRACK() });
     painter.galley(at.center() - flag.size() / 2.0, flag, TEXT());

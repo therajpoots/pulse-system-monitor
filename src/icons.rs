@@ -71,6 +71,7 @@ pub enum Icon {
     Printer,
     Gamepad,
     Bulb,
+    Key,
 }
 
 /// Icon that fits a card title (first matching keyword wins).
@@ -202,7 +203,9 @@ pub fn for_title(title: &str) -> Icon {
     } else if has("TELL ME") || has("PROFILE") {
         Icon::Sliders
     } else if has("THIS PC") {
-        Icon::Windows
+        if cfg!(windows) { Icon::Windows } else { Icon::Tv }
+    } else if has("ADD A PC") {
+        Icon::Plus
     } else if has("PHONE") {
         Icon::Phone
     } else if has("STARTS WITH") || has("STARTUP") {
@@ -487,6 +490,12 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             outline.extend(edge[1..5].iter().rev().map(|&(x, y)| p(-x, y)));
             painter.add(Shape::closed_line(outline, st));
             poly(vec![p(-0.15, 0.0), p(-0.03, 0.13), p(0.17, -0.12)], st);
+        }
+        Icon::Key => {
+            painter.circle_stroke(p(-0.22, 0.0), s * 0.2, st);
+            line(p(-0.02, 0.0), p(0.44, 0.0), st);
+            line(p(0.24, 0.0), p(0.24, 0.17), st);
+            line(p(0.42, 0.0), p(0.42, 0.21), st);
         }
         Icon::Power => {
             poly(arc(p(0.0, 0.04), s * 0.34, -PI / 2.0 + 0.65, 1.5 * PI - 0.65, 20), st);
