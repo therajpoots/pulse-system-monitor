@@ -549,7 +549,7 @@ fn main() -> eframe::Result {
     result
 }
 
-/// `pulse --share` on a PC without a screen: no window, only the numbers for the other PCs of the user, and
+/// `pulse-system-monitor --share` on a PC without a screen: no window, only the numbers for the other PCs of the user, and
 /// the alerts as ever.
 #[cfg(not(windows))]
 fn share_only(user: UserSettings, mut store: Store) -> eframe::Result {

@@ -355,7 +355,7 @@ fn how_to(ui: &mut Ui, rect: Rect) {
     let inner = rect.shrink2(vec2(16.0, 12.0));
     ui.painter().text(inner.left_top() + vec2(0.0, 7.0), Align2::LEFT_CENTER, "THREE STEPS TO THE NEXT PC", FontId::proportional(11.0), MUTED());
     let steps = [
-        (Icon::Tv, "Start Pulse there", "On Windows or Linux. Click its name at the top left and switch \"Show this PC to my other PCs\" on. Without a screen: pulse\u{a0}--share"),
+        (Icon::Tv, "Start Pulse there", "On Windows or Linux. Click its name at the top left and switch \"Show this PC to my other PCs\" on. Without a screen: pulse-system-monitor\u{a0}--share"),
         (Icon::Key, "Read its code", "Twelve letters and digits. Everything between the two PCs is sealed with it, and nobody without it gets a number."),
         (Icon::Plus, "Add it here", "Click \"Add a PC\", choose the one that was found and type the code. From then on it stands beside this one."),
     ];
@@ -646,7 +646,7 @@ fn let_in(ui: &mut Ui, cx: &TabCtx, view: &mut View, port: u16) {
 }
 
 fn add_one(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, others: &[Peer]) {
-    for (n, words) in ["Start Pulse on the other PC, click its name at the top left and switch \"Show this PC to my other PCs\" on. On a Linux server without a screen, run: pulse\u{a0}--share", "Pick it here, or type its address, and type the code it shows."].iter().enumerate() {
+    for (n, words) in ["Start Pulse on the other PC, click its name at the top left and switch \"Show this PC to my other PCs\" on. On a Linux server without a screen, run: pulse-system-monitor\u{a0}--share", "Pick it here, or type its address, and type the code it shows."].iter().enumerate() {
         numbered(ui, n + 1, words);
     }
     let search = view.search.lock().map(|search| search.clone()).unwrap_or_default();

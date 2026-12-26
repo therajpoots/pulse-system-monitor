@@ -6,7 +6,7 @@ Your other PCs in the same window, an eye on camera and microphone, everybody wh
 
 ### New
 
-- **My PCs:** the PC that trains, the one in the living room or a server beside this one, with load, temperatures, memory, GPU jobs and everything Pulse found there. Click the name of the PC at the top left. They talk directly to each other in your own network, sealed with a code of twelve characters, without an account or a cloud, and can only look. A Linux server without a screen shows itself with `pulse --share`
+- **My PCs:** the PC that trains, the one in the living room or a server beside this one, with load, temperatures, memory, GPU jobs and everything Pulse found there. Click the name of the PC at the top left. They talk directly to each other in your own network, sealed with a code of twelve characters, without an account or a cloud, and can only look. A Linux server without a screen shows itself with `pulse-system-monitor --share`
 - **Privacy:** which program uses the camera or the microphone, since when and for how long, with a message the moment one starts and a time line of the last weeks. The same page lists programs worth a look: without a valid signature, started from a folder where programs do not belong, or sending all the time
 - **Devices in your network:** everybody else in your Wi-Fi or LAN with name, maker and address, drawn around the router, and a message when somebody new joins
 - **Best clock** for NVIDIA cards on Windows: Pulse measures in about a minute how much speed the last bit of clock is worth and what it costs in power and heat. Any profile can hold the clock you like, for long jobs that stay cool and quiet

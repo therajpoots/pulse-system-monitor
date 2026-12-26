@@ -261,7 +261,7 @@ A line from your PC to every place in the world it talks to. Green light is data
 
 ### My PCs: all of them in one window
 
-The PC that trains, the one in the living room, the server in the cellar: click the name of your PC at the top left and add them. Load, temperatures, memory, a running GPU job with its loss and the time left, the busiest programs, and whatever Pulse finds wrong there. The PCs talk directly to each other in your own network or tunnel (Tailscale, WireGuard), sealed with a code. No account, no cloud, and another PC can only look, never change anything. Linux servers join with `pulse --share`.
+The PC that trains, the one in the living room, the server in the cellar: click the name of your PC at the top left and add them. Load, temperatures, memory, a running GPU job with its loss and the time left, the busiest programs, and whatever Pulse finds wrong there. The PCs talk directly to each other in your own network or tunnel (Tailscale, WireGuard), sealed with a code. No account, no cloud, and another PC can only look, never change anything. Linux servers join with `pulse-system-monitor --share`.
 
 ![Four PCs side by side, and the details of one of them](docs/my-pcs.gif)
 
