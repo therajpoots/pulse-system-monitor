@@ -13,7 +13,7 @@ Your other PCs in the same window, an eye on camera and microphone, everybody wh
 - **Starts of Windows:** how long every start took, which programs held it up, and which drivers and services were slower than usual
 - **Leak finder:** what keeps the memory of Windows itself and never gives it back, and which driver is behind it
 - **Look up a program** on the Network page: type a name and go straight to what it sends, where to, and its limits
-- **Packages for every Linux:** next to the one for Debian, Ubuntu and Mint there is one for Fedora, Red Hat, Rocky, AlmaLinux and openSUSE, one for Arch, Manjaro and EndeavourOS, one for Alpine, and a flake for NixOS. One command installs each with everything it needs, and before every release each command runs on 18 fresh distributions
+- **Packages for every Linux:** next to the one for Debian, Ubuntu and Mint there is one for Fedora, Red Hat, Rocky, AlmaLinux and openSUSE, one for Arch, Manjaro and EndeavourOS, one for Alpine, and a flake for NixOS. One command installs each with everything it needs, and before every release each command runs on 19 fresh systems, from Ubuntu to Void
 
 ### Better
 
