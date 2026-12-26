@@ -12,14 +12,14 @@
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-4c9a2a)](LICENSE)
 
-| | Installer | Portable: one file, nothing to install | Package |
+| | Installer | One file, nothing to install | Package |
 |---|---|---|---|
 | **Windows 10 and 11** | [Pulse-Setup.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse-Setup.exe) | [Pulse.exe](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.exe) | [Pulse.msix](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/Pulse.msix) ([how](#the-msix-package)) |
-| **Linux, x86-64** | [one line in a terminal](#linux) | [pulse-linux-x86_64](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64) | [pulse-linux-amd64.deb](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb) for Debian, Ubuntu, Mint<br>[pulse-linux-x86_64.pkg.tar.zst](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.pkg.tar.zst) for [Arch, Manjaro](#arch-linux) |
+| **Linux, x86-64** | [one command for every distribution](#install-on-linux) | [pulse-linux-x86_64](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64) | [.deb](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb) · [.rpm](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.rpm) · [Arch](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.pkg.tar.zst) · [Alpine](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.apk) |
 
 free and open source, no account, no advertisements
 
-[Quick start](#quick-start) · [Linux](#linux) · [Features](#features) · [Guide](#guide) · [Questions](#questions) · [All capabilities](CAPABILITIES.md) · [What is new](CHANGELOG.md)
+[Quick start](#quick-start) · [Install on Linux](#install-on-linux) · [Features](#features) · [Guide](#guide) · [Questions](#questions) · [All capabilities](CAPABILITIES.md) · [What is new](CHANGELOG.md)
 
 ![Pulse shows GPU, processor, memory, network and processes live](docs/dashboard.gif)
 
@@ -40,6 +40,63 @@ Pulse is a performance monitor for Windows and Linux in the place of five separa
 | Time spent in every program and on every website | no | yes, and it stays on your PC |
 | Which program used the camera or the microphone, and when | no | yes, with a message the moment one starts |
 | Your other PCs and servers in the same window | no | yes, directly in your own network, without a cloud |
+
+## Install on Linux
+
+One command for your distribution. The package manager fetches everything Pulse needs, puts it into the menu, and the same command brings the next version.
+
+**Ubuntu · Debian · Linux Mint · Pop!_OS · Zorin OS · Kali Linux · elementary OS · MX Linux**
+
+<!-- debian -->
+```sh
+wget -O pulse.deb https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb && sudo apt install -y ./pulse.deb
+```
+
+**Fedora · Red Hat Enterprise Linux · Rocky Linux · AlmaLinux · CentOS Stream**
+
+<!-- fedora -->
+```sh
+sudo dnf install -y --nogpgcheck https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.rpm
+```
+
+**openSUSE Tumbleweed and Leap**
+
+<!-- opensuse -->
+```sh
+sudo zypper install -y --allow-unsigned-rpm https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.rpm
+```
+
+**Arch Linux · Manjaro · EndeavourOS · CachyOS · Garuda**
+
+<!-- arch -->
+```sh
+curl -LO https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.pkg.tar.zst && sudo pacman -U --noconfirm pulse-linux-x86_64.pkg.tar.zst
+```
+
+**Alpine Linux**
+
+<!-- alpine -->
+```sh
+wget -O pulse.apk https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.apk && doas apk add --allow-untrusted ./pulse.apk
+```
+
+**NixOS, and Nix on any other system**
+
+<!-- nix -->
+```sh
+nix --extra-experimental-features "nix-command flakes" run github:therajpoots/pulse-system-monitor
+```
+
+**Every other one** (Void, Gentoo, Solus, Slackware ...), and wherever you like a Pulse that updates itself with one click:
+
+<!-- any -->
+```sh
+curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh
+```
+
+[The script](install.sh) checks the fingerprint of the file, puts it into `~/.local/bin`, and asks for your password only when a library is missing that the package manager has to install.
+
+After that Pulse is in the menu of your desktop, or starts with `pulse-system-monitor`. Before every release each of these commands runs on a fresh system: [Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Linux Mint, Kali, Fedora, Rocky Linux 9 and 10, AlmaLinux, CentOS Stream, openSUSE Tumbleweed and Leap, Arch, Manjaro, CachyOS, Alpine and Void](.github/workflows/distributions.yml). [More about Linux](#linux): how to remove it, servers without a screen, building it yourself, and what is still missing there.
 
 ## Quick start
 
@@ -64,48 +121,20 @@ The same lines bring a newer version. *Settings > Apps* takes it away, or `Get-A
 
 ## Linux
 
-One line in a terminal installs Pulse on any x86-64 distribution, with an entry in the menu and without root:
+[The commands for every distribution](#install-on-linux) stand further up.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh
-```
+### Remove it
 
-The same with wget, where curl is missing:
+| Installed with | Take it away with |
+|---|---|
+| `apt` | `sudo apt remove pulse-system-monitor` |
+| `dnf` | `sudo dnf remove pulse-system-monitor` |
+| `zypper` | `sudo zypper remove pulse-system-monitor` |
+| `pacman` | `sudo pacman -R pulse-system-monitor` |
+| `apk` | `doas apk del pulse-system-monitor` |
+| the script | `curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh \| sh -s -- --remove` |
 
-```sh
-wget -qO- https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh
-```
-
-[The script](install.sh) loads the newest release, checks its fingerprint (SHA-256) and puts it into `~/.local/bin`. If a library is missing, it says which one and how to get it. From then on Pulse updates itself, and the same line does it, too. This takes Pulse away again:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh -s -- --remove
-```
-
-As a package for Debian, Ubuntu and Mint:
-
-```sh
-wget https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-amd64.deb
-sudo apt install ./pulse-linux-amd64.deb
-```
-
-### Arch Linux
-
-A ready package for Arch, Manjaro, EndeavourOS and CachyOS. The same two lines bring the next version:
-
-```sh
-curl -LO https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/pulse-linux-x86_64.pkg.tar.zst
-sudo pacman -U pulse-linux-x86_64.pkg.tar.zst
-```
-
-Or let `makepkg` build it from the source of the release, with the [PKGBUILD](installer/arch/PKGBUILD) that comes with it:
-
-```sh
-curl -LO https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/PKGBUILD
-makepkg -si
-```
-
-`sudo pacman -R pulse-system-monitor` takes it away.
+Your settings and the history stay in `~/.local/share/pulse` until you delete that folder.
 
 ### A server without a screen
 
@@ -113,7 +142,7 @@ makepkg -si
 pulse-system-monitor --share
 ```
 
-prints an address and a code of twelve characters. Type both into the Pulse on your own PC (click the name of the PC at the top left, *Add a PC*), and the server stands beside it with load, temperatures, memory, drives and GPU jobs. It needs no desktop and none of its libraries; the downloaded file does the same with `./pulse-linux-x86_64 --share`.
+prints an address and a code of twelve characters. Type both into the Pulse on your own PC (click the name of the PC at the top left, *Add a PC*), and the server stands beside it with load, temperatures, memory, drives and GPU jobs. For this it needs no desktop and none of its libraries: the single file does the same with `./pulse-linux-x86_64 --share`.
 
 ### Without installing anything
 
@@ -122,6 +151,10 @@ wget https://github.com/therajpoots/pulse-system-monitor/releases/latest/downloa
 chmod +x pulse-linux-x86_64
 ./pulse-linux-x86_64
 ```
+
+### Packages from the source
+
+The [PKGBUILD](https://github.com/therajpoots/pulse-system-monitor/releases/latest/download/PKGBUILD) of a release builds it on Arch with `makepkg -si`, the [APKBUILD](installer/alpine/APKBUILD) on Alpine with `abuild -r`, and the [flake](flake.nix) with Nix.
 
 ### Build it on Linux
 

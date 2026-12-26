@@ -76,35 +76,7 @@ jobs:
             msix.png
           retention-days: 14
 
-  # built on an old system, so that it also starts on Linux of the last seven years (glibc 2.28)
-  linux-build:
-    name: Linux, build
-    runs-on: ubuntu-latest
-    container: quay.io/pypa/manylinux_2_28_x86_64
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: linux-build-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
-          restore-keys: linux-build-${{ hashFiles('Cargo.lock') }}-
-
-      - name: Release build
-        run: .github/build-linux.sh
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Pulse-linux
-          path: pulse-linux-x86_64
-          if-no-files-found: error
-          retention-days: 14
-
-  linux:
+  linux-tests:
     name: Linux, tests
     runs-on: ubuntu-22.04
     timeout-minutes: 45
@@ -138,9 +110,14 @@ jobs:
           for try in $(seq 40); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 0.5; done
           cargo test --locked -- --ignored --nocapture --test-threads 1 live_limit live_download
 
-  linux-start:
-    name: Linux, start
-    needs: linux-build
+  # the program, all packages, and every distribution
+  linux:
+    name: Linux
+    uses: ./.github/workflows/linux.yml
+
+  linux-pictures:
+    name: Linux, pages
+    needs: linux
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -153,23 +130,12 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: Pulse-linux
-
-      # as somebody would install it
-      - name: Package for Debian and Ubuntu
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          .github/build-deb.sh pulse-linux-x86_64 "$version" pulse-linux-amd64.deb
-          sudo apt-get install -y -q --no-install-recommends ./pulse-linux-amd64.deb
-          desktop-file-validate /usr/share/applications/pulse-system-monitor.desktop || true
-          bash .github/start-check.sh /usr/bin/pulse-system-monitor installed overview
-          sudo apt-get remove -y -q pulse-system-monitor
-          test ! -e /usr/bin/pulse-system-monitor
+          name: program-linux
 
       - name: Pictures of its pages
         run: |
           chmod +x pulse-linux-x86_64
-          bash .github/start-check.sh ./pulse-linux-x86_64 pictures overview gpu memory network power processes clean settings dashboard network-window limits
+          bash .github/start-check.sh ./pulse-linux-x86_64 pictures overview gpu memory network power processes clean settings dashboard widget network-window limits
 
       - name: One PC looks at another one
         run: bash .github/pcs-check.sh ./pulse-linux-x86_64 pictures
@@ -178,35 +144,26 @@ jobs:
         if: always()
         with:
           name: Linux-pictures
-          path: |
-            pictures
-            pulse-linux-amd64.deb
+          path: pictures
           retention-days: 3
 
-  # by the PKGBUILD that everybody can use at home
-  arch:
-    name: Arch Linux
+  # nix run github:therajpoots/pulse-system-monitor
+  nix:
+    name: NixOS
     runs-on: ubuntu-latest
-    container: archlinux:latest
     timeout-minutes: 45
     steps:
-      - name: The tools of Arch
-        run: pacman -Syu --noconfirm --needed base-devel namcap
-
       - uses: actions/checkout@v7
 
-      - name: Package
-        run: bash .github/build-arch.sh
-
-      - name: Installed, started and removed
-        run: bash .github/arch-check.sh pulse-linux-x86_64.pkg.tar.zst pictures
+      - name: Built and started
+        run: docker run --rm -v "$PWD:/pulse" -w /pulse nixos/nix:latest sh .github/nix-check.sh
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: Pulse-arch
+          name: Nix
           path: |
-            pulse-linux-x86_64.pkg.tar.zst
-            PKGBUILD
+            flake.lock
             pictures
-          retention-days: 14
+          if-no-files-found: ignore
+          retention-days: 3

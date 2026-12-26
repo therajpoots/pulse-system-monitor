@@ -230,7 +230,7 @@ The same program for x86-64 Linux with glibc 2.28 or later, under X11 and Waylan
 - **Send a command:** all 31 signals of Linux, `nice`, `ionice`, `taskset`, pauses for a while and restarts: 57 commands
 - **Limits:** processor and memory of a program, through control groups of systemd
 - **Charge limit:** where the kernel offers it (`charge_control_end_threshold`); the change asks for the password
-- **Packages:** for Debian, Ubuntu and Mint, for Arch Linux and what comes from it (with a `PKGBUILD`), and one file for all others
+- **Packages:** `.deb` for Debian, Ubuntu, Linux Mint and what comes from them, `.rpm` for Fedora, Red Hat, Rocky, AlmaLinux, CentOS and openSUSE, one for Arch, Manjaro and EndeavourOS, one for Alpine (built for musl), a flake for NixOS, and one file with an install script for all others
 - **Without a screen:** `--share` needs none of the libraries of a desktop
 - **Not there yet:** FPS with its history and the overlay, the benchmark and the best clock of the graphics card, the reliability page, the leak finder, the signatures of programs, the firewall, the traffic of each program (the world map shows the open connections), the icon in the panel. Screen time needs X11, Hyprland or Sway, and knows programs but not websites
 

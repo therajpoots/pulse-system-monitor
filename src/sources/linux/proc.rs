@@ -158,7 +158,8 @@ pub fn details(pid: u32, name: &str) -> Details {
         command_line: command_line(pid).unwrap_or_default(),
         folder: working_folder(pid).unwrap_or_default(),
         priority: fields.get(16).and_then(|nice| nice.parse().ok()).map(Priority::of),
-        efficiency: Some(unsafe { libc::sched_getscheduler(pid as i32) } == libc::SCHED_IDLE),
+        // asked of the kernel itself: the C library of Alpine leaves this out
+        efficiency: Some(unsafe { libc::syscall(libc::SYS_sched_getscheduler, pid as i32) } == i64::from(libc::SCHED_IDLE)),
         affinity: affinity(pid).filter(|mask| count(*mask) > 0).map(|mask| (mask, all)),
         services: unit_of(pid).into_iter().collect(),
         refused: guard(pid, name).err(),
@@ -226,10 +227,11 @@ pub fn set_priority(pid: u32, priority: Priority) -> Result<(), String> {
 /// The kernel gives such a program only the time nobody else wants.
 pub fn set_efficiency(pid: u32, on: bool) -> Result<(), String> {
     let mut result = Err(explain(libc::ESRCH as u32));
-    let how = libc::sched_param { sched_priority: 0 };
+    // what the kernel calls its parameters: only the priority, which is none here
+    let how = 0i32;
     for thread in threads(pid) {
         let policy = if on { libc::SCHED_IDLE } else { libc::SCHED_OTHER };
-        if unsafe { libc::sched_setscheduler(thread, policy, &how) } == 0 {
+        if unsafe { libc::syscall(libc::SYS_sched_setscheduler, thread, policy, &how as *const i32) } == 0 {
             result = Ok(());
         } else if result.is_err() {
             result = Err(last_error());

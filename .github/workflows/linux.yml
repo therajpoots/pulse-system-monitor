@@ -1,0 +1,113 @@
+# Everything for Linux: one file for all of them, a package for every family of distributions, and then
+# each distribution installs, starts and removes it with the commands of the README.
+name: Linux
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag of a release; empty for what is in the branch
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # built on an old system, so that it also starts on Linux of the last seven years (glibc 2.28)
+  build:
+    name: One file for all
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Release build
+        run: .github/build-linux.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-linux
+          path: pulse-linux-x86_64
+          if-no-files-found: error
+
+  packages:
+    name: deb and rpm
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: program-linux
+
+      - name: For Debian, Ubuntu and Mint
+        run: |
+          chmod +x pulse-linux-x86_64
+          .github/build-deb.sh pulse-linux-x86_64 "" pulse-linux-amd64.deb
+
+      - name: For Fedora, RHEL and openSUSE
+        run: |
+          command -v rpmbuild >/dev/null || { sudo apt-get update -q; sudo apt-get install -y -q rpm; }
+          .github/build-rpm.sh pulse-linux-x86_64 "" pulse-linux-x86_64.rpm
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-packages
+          path: |
+            pulse-linux-amd64.deb
+            pulse-linux-x86_64.rpm
+          if-no-files-found: error
+
+  # from the source, by the PKGBUILD that everybody can use at home
+  arch:
+    name: Arch Linux package
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 45
+    steps:
+      - name: The tools of Arch
+        run: pacman -Syu --noconfirm --needed base-devel namcap
+
+      - uses: actions/checkout@v7
+
+      - name: Package
+        run: bash .github/build-arch.sh "" "${{ inputs.tag }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-arch
+          path: |
+            pulse-linux-x86_64.pkg.tar.zst
+            PKGBUILD
+          if-no-files-found: error
+
+  # Alpine has another C library, so the program is built for it
+  alpine:
+    name: Alpine Linux package
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Package
+        run: docker run --rm -v "$PWD:/pulse" -w /pulse alpine:latest sh -c 'apk add -q alpine-sdk curl doas && sh .github/build-apk.sh "" "${{ inputs.tag }}"'
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-alpine
+          path: pulse-linux-x86_64.apk
+          if-no-files-found: error
+
+  distributions:
+    name: Commands of the README
+    needs: [build, packages, arch, alpine]
+    uses: ./.github/workflows/distributions.yml
+    with:
+      unreleased: true

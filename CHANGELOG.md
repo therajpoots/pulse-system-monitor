@@ -2,7 +2,7 @@
 
 ## 0.8.0 - 2026-12-27
 
-Your other PCs in the same window, an eye on camera and microphone, everybody who is in your network, the best clock for the graphics card, and a package for Arch Linux.
+Your other PCs in the same window, an eye on camera and microphone, everybody who is in your network, the best clock for the graphics card, and one command for every Linux distribution.
 
 ### New
 
@@ -13,7 +13,7 @@ Your other PCs in the same window, an eye on camera and microphone, everybody wh
 - **Starts of Windows:** how long every start took, which programs held it up, and which drivers and services were slower than usual
 - **Leak finder:** what keeps the memory of Windows itself and never gives it back, and which driver is behind it
 - **Look up a program** on the Network page: type a name and go straight to what it sends, where to, and its limits
-- **Arch Linux:** a ready package with every release, and a `PKGBUILD` for those who build it themselves
+- **Packages for every Linux:** next to the one for Debian, Ubuntu and Mint there is one for Fedora, Red Hat, Rocky, AlmaLinux and openSUSE, one for Arch, Manjaro and EndeavourOS, one for Alpine, and a flake for NixOS. One command installs each with everything it needs, and before every release each command runs on 18 fresh distributions
 
 ### Better
 
@@ -21,7 +21,8 @@ Your other PCs in the same window, an eye on camera and microphone, everybody wh
 - The **NEW** marks in the benchmarks appear only when you ran some of the tests, so they show where to look. After a complete run everything is new, and nothing is marked
 - The network page names programs without a valid signature
 - When Pulse ends by a fault of its own, the next start tells what happened, with a report that is ready to send and that you read first
-- Pulse that was installed as a package on Linux shows the line that brings the new version
+- The general install command for Linux lets the package manager bring missing libraries instead of only naming them
+- A Pulse that was installed as a package on Linux shows the command that brings the new version
 
 ### Fixed
 

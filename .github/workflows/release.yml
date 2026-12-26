@@ -66,27 +66,14 @@ jobs:
             Pulse.msix
           if-no-files-found: error
 
-  # built on an old system, so that it also starts on Linux of the last seven years (glibc 2.28)
   linux:
     name: Linux
-    runs-on: ubuntu-latest
-    container: quay.io/pypa/manylinux_2_28_x86_64
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
+    uses: ./.github/workflows/linux.yml
+    with:
+      tag: ${{ github.ref_name }}
 
-      - name: Release build
-        run: .github/build-linux.sh
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: program-linux
-          path: pulse-linux-x86_64
-          if-no-files-found: error
-
-  linux-start:
-    name: Linux, tests and start
-    needs: linux
+  linux-tests:
+    name: Linux, tests
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -97,58 +84,9 @@ jobs:
           rustup toolchain install stable --profile minimal
           cargo test --locked
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: program-linux
-
-      - name: The program starts
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends xvfb xauth libgl1-mesa-dri libegl1 libgl1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
-          chmod +x pulse-linux-x86_64
-          bash .github/start-check.sh ./pulse-linux-x86_64 pictures overview dashboard widget
-
-      - name: Package for Debian and Ubuntu
-        run: |
-          .github/build-deb.sh pulse-linux-x86_64 "${GITHUB_REF_NAME#v}" pulse-linux-amd64.deb
-          sudo apt-get install -y -q --no-install-recommends ./pulse-linux-amd64.deb
-          bash .github/start-check.sh /usr/bin/pulse-system-monitor installed overview
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: program-deb
-          path: pulse-linux-amd64.deb
-          if-no-files-found: error
-
-  # built from the source of the tag by the PKGBUILD that everybody can use at home
-  arch:
-    name: Arch Linux
-    runs-on: ubuntu-latest
-    container: archlinux:latest
-    timeout-minutes: 45
-    steps:
-      - name: The tools of Arch
-        run: pacman -Syu --noconfirm --needed base-devel namcap
-
-      - uses: actions/checkout@v7
-
-      - name: Package
-        run: bash .github/build-arch.sh "${GITHUB_REF_NAME#v}" "$GITHUB_REF_NAME"
-
-      - name: Installed, started and removed
-        run: bash .github/arch-check.sh pulse-linux-x86_64.pkg.tar.zst pictures
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: program-arch
-          path: |
-            pulse-linux-x86_64.pkg.tar.zst
-            PKGBUILD
-          if-no-files-found: error
-
   publish:
     name: Publish
-    needs: [windows, linux, linux-start, arch]
+    needs: [windows, linux, linux-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -184,8 +122,8 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Pulse ${GITHUB_REF_NAME#v}" --notes-file notes.md files/* SHA256SUMS.txt
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
 
-  # the shell command of the README, now with this release
-  linux-line:
-    name: Shell command for Linux
+  # the commands of the README, now with this release
+  distributions:
+    name: The released files
     needs: publish
-    uses: ./.github/workflows/install.yml
+    uses: ./.github/workflows/distributions.yml
