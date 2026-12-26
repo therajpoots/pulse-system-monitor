@@ -53,7 +53,10 @@ load() {
     say "Loading Pulse from GitHub ..."
     get "$release/$1" "$work/$1" || fail 'the file could not be loaded.'
     get "$release/SHA256SUMS.txt" "$work/sums" || fail 'the list of fingerprints could not be loaded.'
-    wanted=$(awk -v file="$1" '$2 == file || $2 == "*" file { print $1 }' "$work/sums")
+    wanted=
+    while read -r sum named; do
+        [ "${named#\*}" != "$1" ] || wanted=$sum
+    done < "$work/sums"
     found=$(sha256sum "$work/$1" | cut -d ' ' -f 1)
     [ -n "$wanted" ] && [ "$wanted" = "$found" ] || fail 'the file is not the one that was released. Please try again.'
 }
@@ -75,7 +78,9 @@ remove() {
 
 # which of the libraries that a desktop has are missing
 missing_libraries() {
-    known=$(PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2>/dev/null) || return 0
+    known=$(PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2>/dev/null) || known=
+    # not every system keeps a list of its libraries
+    [ -n "$known" ] || known=$(ls /lib /lib64 /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu 2>/dev/null) || true
     [ -n "$known" ] || return 0
     for library in libX11.so.6 libXcursor.so.1 libXi.so.6 libXrandr.so.2 libxkbcommon.so.0 libxkbcommon-x11.so.0 libwayland-client.so.0; do
         case $known in *"$library"*) ;; *) printf ' %s' "$library" ;; esac

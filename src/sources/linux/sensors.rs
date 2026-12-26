@@ -1,12 +1,10 @@
 //! Camera and microphone on Linux: who holds the device files of the cameras open, and whether a
 //! sound card is recording. The programs of other users stay unseen without more rights.
 
-use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use super::{names, read};
-use crate::privacy::{Sense, Use};
+use crate::privacy::{Seen, Sense};
 
 pub const AVAILABLE: bool = true;
 
@@ -15,8 +13,10 @@ pub fn settings_page(_sense: Sense) -> &'static str {
     ""
 }
 
-/// Since when each program is seen using something: Linux does not write it down.
-static SEEN: Mutex<Option<HashMap<(Sense, String), (String, f64)>>> = Mutex::new(None);
+/// Linux does not write down who used what: Pulse only knows what it sees itself.
+pub fn listed() -> bool {
+    cfg!(feature = "samples") && std::env::var_os("PULSE_SAMPLE_PRIVACY").is_some()
+}
 
 fn cameras() -> bool {
     names("/dev").iter().any(|name| name.starts_with("video"))
@@ -62,41 +62,22 @@ fn program(pid: u32) -> Option<(String, String)> {
     Some((file, shown))
 }
 
-pub fn uses() -> Vec<Use> {
-    let now = crate::when::now();
-    let mut holding = Vec::new();
-    if cameras() {
-        holding.extend(on_camera().into_iter().map(|pid| (Sense::Camera, pid)));
-    }
-    holding.extend(on_microphone().into_iter().map(|pid| (Sense::Microphone, pid)));
-    let Ok(mut seen) = SEEN.lock() else { return Vec::new() };
-    let seen = seen.get_or_insert_with(HashMap::new);
-    let mut current: HashMap<(Sense, String), (String, f64)> = HashMap::new();
-    for (sense, pid) in holding {
-        if let Some((file, name)) = program(pid) {
-            let since = seen.get(&(sense, file.clone())).map_or(now, |(_, since)| *since);
-            current.insert((sense, file), (name, since));
-        }
-    }
-    let make = |((sense, program), (name, since)): (&(Sense, String), &(String, f64)), until: Option<f64>| Use {
-        sense: *sense,
-        program: program.clone(),
-        name: name.clone(),
-        since: *since,
-        until,
-    };
-    let ended = seen.iter().filter(|(key, _)| !current.contains_key(key)).map(|entry| make(entry, Some(now)));
-    let uses = ended.chain(current.iter().map(|entry| make(entry, None))).collect();
-    *seen = current;
-    uses
-}
-
 /// Linux does not wake anybody up for this, so somebody has to look now and then.
 pub struct Watch;
 
 impl Watch {
     pub fn new() -> Watch {
         Watch
+    }
+
+    pub fn look(&mut self) -> Seen {
+        let mut holding = Vec::new();
+        if cameras() {
+            holding.extend(on_camera().into_iter().map(|pid| (Sense::Camera, pid)));
+        }
+        holding.extend(on_microphone().into_iter().map(|pid| (Sense::Microphone, pid)));
+        let going_on = holding.into_iter().filter_map(|(sense, pid)| program(pid).map(|(file, name)| (sense, file, name))).collect();
+        Seen { going_on, noted: Vec::new() }
     }
 
     pub fn wait(&mut self, patience: Duration) {

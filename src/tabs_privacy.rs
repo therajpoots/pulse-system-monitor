@@ -110,6 +110,11 @@ fn color_of(sense: Sense) -> Color32 {
     }
 }
 
+/// "camera, microphone and location", or what of it can be watched here.
+fn watched() -> &'static str {
+    if sensors::listed() { "camera, microphone and location" } else { "camera and microphone" }
+}
+
 fn is_file(program: &str) -> bool {
     program.contains(['\\', '/'])
 }
@@ -124,7 +129,7 @@ pub fn privacy_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         in_view(ui, cx, state, &mut view);
     } else {
         card(ui, |ui| {
-            section_icon(ui, Icon::Clock, "WHO AND WHEN", Some("camera, microphone and location"));
+            section_icon(ui, Icon::Clock, "WHO AND WHEN", Some(watched()));
             lanes(ui, cx, &mut view, 210.0);
         });
         ui.add_space(BETWEEN);
@@ -158,7 +163,7 @@ fn in_view(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View) {
     let (area, _) = ui.allocate_exact_size(ui.available_size().floor(), Touch::hover());
     let (top, below) = area.split_top_bottom_at_y(area.top() + (area.height() * 0.40).clamp(150.0, 330.0));
     let top = top.with_max_y(top.max.y - BETWEEN);
-    panel(ui, top, "WHO AND WHEN", Some("camera, microphone and location"), |ui| {
+    panel(ui, top, "WHO AND WHEN", Some(watched()), |ui| {
         let height = ui.available_height();
         lanes(ui, cx, view, height);
     });
@@ -227,9 +232,9 @@ fn sentence(cx: &TabCtx, set: &UserSettings, uses: &[Use]) -> String {
             Some(last) => {
                 let long = last.seconds(now) as f32;
                 let long = if long >= 1.0 { format!(", for {}", spoken(long)) } else { String::new() };
-                format!("Nobody watches or listens right now. The last one was {}, which used {} {}{long}. ", last.name, things(&[last.sense]), when::friendly(last.since, now, cx.utc_offset))
+                format!("Nobody watches or listens right now. The last one Pulse knows of was {}, which used {} {}{long}. ", last.name, things(&[last.sense]), when::friendly(last.since, now, cx.utc_offset))
             }
-            None if set.privacy_on => "Nobody watches or listens, and no program has done so yet. ".to_owned(),
+            None if set.privacy_on => "Nobody watches or listens right now. From now on every use is written down here. ".to_owned(),
             None => String::new(),
         };
     }
@@ -253,7 +258,7 @@ fn hero(ui: &mut Ui, cx: &TabCtx, set: &UserSettings, view: &mut View) {
     let mut tiles: Vec<(String, &str, Color32, &str)> = vec![
         (spoken(seconds(Sense::Camera)), "camera today", color_of(Sense::Camera), "How long programs used the camera since midnight."),
         (spoken(seconds(Sense::Microphone)), "microphone today", color_of(Sense::Microphone), "How long programs used the microphone since midnight, all of them added up."),
-        (programs.len().to_string(), "programs in 7 days", PURPLE, "Programs that used the camera, the microphone or the location in the last seven days."),
+        (programs.len().to_string(), "programs in 7 days", PURPLE, "Programs that used one of them in the last seven days."),
     ];
     if signature::AVAILABLE {
         let color = if worst >= 6 { RED } else if worst >= 4 { AMBER } else { GREEN };
@@ -298,7 +303,7 @@ fn hero(ui: &mut Ui, cx: &TabCtx, set: &UserSettings, view: &mut View) {
                     }
                 }
                 ui.add_space(8.0);
-                for sense in Sense::ALL {
+                for sense in privacy::senses().iter().copied() {
                     let tip = format!("Shows only the uses of {}. A second click shows all again.", things(&[sense]));
                     if chip(ui, sense, view.sense == Some(sense)).on_hover_text(tip).clicked() {
                         view.sense = if view.sense == Some(sense) { None } else { Some(sense) };
@@ -389,12 +394,13 @@ fn lanes(ui: &mut Ui, cx: &TabCtx, view: &mut View, height: f32) {
     let from = now - view.span.seconds();
     let lanes = lanes_of(view, from, now);
     if lanes.is_empty() {
+        let all = things(privacy::senses()).replace(" and ", " or ");
         let (title, text) = match (view.uses.is_empty(), view.sense) {
-            (true, _) => ("Nothing yet", "As soon as a program uses the camera, the microphone or the location, it appears here with the time."),
-            (false, Some(sense)) => (if sense == Sense::Place { "Nobody asked for the location" } else { "Not used" }, "Not in this time. Choose a longer one, or all three kinds."),
-            _ => ("Not used", "No program used the camera, the microphone or the location in this time."),
+            (true, _) => ("Nothing yet", format!("As soon as a program uses {all}, it appears here with the time.")),
+            (false, Some(sense)) => (if sense == Sense::Place { "Nobody asked for the location" } else { "Not used" }, "Not in this time. Choose a longer one, or another kind.".to_owned()),
+            _ => ("Not used", format!("Pulse saw no program use {all} in this time.")),
         };
-        nothing_to_show(ui, Icon::Eye, title, text);
+        nothing_to_show(ui, Icon::Eye, title, &text);
         return;
     }
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height.max(80.0)), Touch::hover());
@@ -674,8 +680,17 @@ fn look_details(ui: &mut Ui, look: &Look) -> Option<Wish> {
 /// Tells how many rows it has below the first one.
 fn watching(ui: &mut Ui, set: &mut UserSettings, view: &View) -> usize {
     let mut rows = 3;
+    let title = if sensors::listed() { "Camera, microphone, location" } else { "Camera and microphone" };
     let text = "Every use is written down on this PC, nothing is sent anywhere. What camera and microphone pick up is never touched.";
-    switch_row(ui, &mut set.privacy_on, "Camera, microphone, location", text);
+    switch_row(ui, &mut set.privacy_on, title, text);
+    if !sensors::listed() && set.privacy_on {
+        rows += 1;
+        small(ui, if cfg!(windows) {
+            "This version of Windows keeps its own list to itself. Pulse sees every use that lasts longer than two or three seconds, while it runs."
+        } else {
+            "Linux keeps no list of this. Pulse sees every use that lasts longer than four seconds, while it runs."
+        });
+    }
     for (key, title) in [("camera", "Message when the camera starts"), ("microphone", "Message when the microphone starts")] {
         let mut on = set.alert_rules.iter().any(|rule| rule == key);
         if switch_row(ui, &mut on, title, "") {
@@ -698,7 +713,7 @@ fn watching(ui: &mut Ui, set: &mut UserSettings, view: &View) -> usize {
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for sense in Sense::ALL {
+        for sense in privacy::senses().iter().copied() {
             let page = sensors::settings_page(sense);
             if page.is_empty() {
                 continue;

@@ -4,6 +4,8 @@
 #[cfg(windows)]
 pub mod bound;
 #[cfg(windows)]
+pub mod capture;
+#[cfg(windows)]
 pub mod cardpower;
 #[cfg(windows)]
 pub mod clocks;

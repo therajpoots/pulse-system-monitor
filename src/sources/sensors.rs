@@ -1,14 +1,18 @@
-//! What Windows notes about the camera, the microphone and the place: the last use of each program,
-//! in the part of the registry that its own privacy settings show.
+//! Who uses the camera and the microphone, from two sides: who is at it right now, by the sessions of
+//! the sound system and the reports about the cameras, and what Windows has written down, the last use
+//! of each program in the part of the registry that belongs to its privacy settings. Newer versions of
+//! Windows 11 write their list where only administrators can read it; there the first has to do.
 
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_FAILED, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects};
 
+use super::capture::{Cameras, Microphones};
 use super::reg::{self, Key, Root, Value};
-use super::{front, win};
-use crate::privacy::{Sense, Use};
+use super::{front, proc, win};
+use crate::privacy::{Seen, Sense, Use};
 
 pub const AVAILABLE: bool = true;
 
@@ -45,8 +49,29 @@ fn moment(key: &Key, name: &str) -> Option<u64> {
     }
 }
 
-/// The last use of every program.
-pub fn uses() -> Vec<Use> {
+/// Whether Windows writes its list where programs can read it. If not, nobody can say who asked for
+/// the place, and what happened while Pulse was closed stays unknown.
+pub fn listed() -> bool {
+    static LISTED: OnceLock<bool> = OnceLock::new();
+    *LISTED.get_or_init(|| {
+        #[cfg(feature = "samples")]
+        if std::env::var_os("PULSE_SAMPLE_PRIVACY").is_some() {
+            return true;
+        }
+        let build = win::registry_string(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|text| text.trim().parse().ok()).unwrap_or(0);
+        let newest = noted().iter().map(|used| used.since).fold(0.0, f64::max);
+        still_written(build, newest, crate::when::now())
+    })
+}
+
+/// Before Windows 11 it always is. Later, as long as something was added lately: a PC on which no
+/// program asks for the place for two weeks is rare.
+fn still_written(build: u32, newest: f64, now: f64) -> bool {
+    build < 22_000 || now - newest < 14.0 * 86_400.0
+}
+
+/// The last use of every program, as far as Windows lets programs read it.
+fn noted() -> Vec<Use> {
     let mut found = Vec::new();
     for root in [reg::USER, reg::MACHINE] {
         for sense in Sense::ALL {
@@ -137,50 +162,121 @@ fn app_name(family: &str) -> String {
     words.replace("Whats App", "WhatsApp").trim_end_matches(" Desktop").to_owned()
 }
 
-/// Sleeps until Windows writes something down.
+/// The program of a process, named as in the registry, and what it is called.
+fn program_of(pid: u32) -> Option<(String, String)> {
+    let Some(path) = win::process_image_name(pid) else {
+        // of a few protected ones only the name is told
+        let name = win::process_table(&mut Vec::new()).into_iter().find(|row| row.pid == pid)?.name;
+        return Some((name.clone(), name));
+    };
+    if path.to_ascii_lowercase().ends_with(r"\system32\svchost.exe") {
+        let service = proc::services().remove(&pid).and_then(|names| names.into_iter().next());
+        let name = service.map_or_else(|| "A service of Windows".to_owned(), |service| format!("Windows: {service}"));
+        return Some((path, name));
+    }
+    let program = family_of(&path).unwrap_or(path);
+    let name = name_of(&program);
+    Some((program, name))
+}
+
+/// "...\WindowsApps\Name_1.2.3.0_x64__publisher\File.exe" belongs to "Name_publisher".
+fn family_of(path: &str) -> Option<String> {
+    const APPS: &str = r"\windowsapps\";
+    let at = path.to_ascii_lowercase().find(APPS)? + APPS.len();
+    let folder = path.get(at..)?.split_once('\\')?.0;
+    let mut parts = folder.split('_');
+    let (name, publisher) = (parts.next()?, parts.next_back()?);
+    Some(format!("{name}_{publisher}"))
+}
+
+/// Looks who is at it, and sleeps until somebody begins or ends.
 pub struct Watch {
     keys: Vec<(Key, HANDLE)>,
+    microphones: Option<Microphones>,
+    cameras: Option<Cameras>,
+    camera_news: HANDLE,
+    /// The processes at the last look: those that recorded, and those that got pictures.
+    recording: Vec<u32>,
+    watching: Vec<u32>,
+}
+
+fn event() -> HANDLE {
+    // SAFETY: an event without a name, closed when the watch ends.
+    unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) }
 }
 
 impl Watch {
+    /// The sound system calls nobody without a lot of ceremony. Asking it takes a millisecond or two.
+    const EVERY: Duration = Duration::from_millis(2500);
+
     pub fn new() -> Watch {
         let keys = [reg::USER, reg::MACHINE].into_iter().filter_map(|root| {
             let key = Key::read(root, STORE)?;
-            // SAFETY: an event without a name, closed when the watch ends.
-            let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
+            let event = event();
             (event != 0).then_some((key, event))
         });
-        let watch = Watch { keys: keys.collect() };
-        watch.keys.iter().for_each(|(key, event)| {
+        let keys: Vec<(Key, HANDLE)> = keys.collect();
+        keys.iter().for_each(|(key, event)| {
             key.tell_of_changes(*event);
         });
-        watch
+        // the microphones first, they start COM for this thread
+        let microphones = Microphones::new();
+        let camera_news = event();
+        let cameras = if camera_news == 0 { None } else { Cameras::new(camera_news) };
+        Watch { keys, microphones, cameras, camera_news, recording: Vec::new(), watching: Vec::new() }
+    }
+
+    pub fn look(&mut self) -> Seen {
+        self.ask();
+        let holding = self.recording.iter().map(|pid| (Sense::Microphone, *pid)).chain(self.watching.iter().map(|pid| (Sense::Camera, *pid)));
+        let going_on = holding.filter_map(|(sense, pid)| program_of(pid).map(|(program, name)| (sense, program, name))).collect();
+        // the list comes last: what has ended in between stands there as ended
+        Seen { going_on, noted: noted() }
+    }
+
+    /// Whether somebody else is at it than the last time.
+    fn ask(&mut self) -> bool {
+        let recording = self.microphones.as_ref().map(Microphones::recording).unwrap_or_default();
+        let watching = self.cameras.as_ref().map(Cameras::watching).unwrap_or_default();
+        let news = recording != self.recording || watching != self.watching;
+        (self.recording, self.watching) = (recording, watching);
+        news
     }
 
     pub fn wait(&mut self, patience: Duration) {
-        if self.keys.is_empty() {
-            std::thread::sleep(patience);
-            return;
-        }
-        let events: Vec<HANDLE> = self.keys.iter().map(|(_, event)| *event).collect();
-        // SAFETY: handles this watch owns.
-        let first = unsafe { WaitForMultipleObjects(events.len() as u32, events.as_ptr(), 0, patience.as_millis() as u32) };
-        if first == WAIT_TIMEOUT {
-            return;
-        }
-        // several values change one after the other
-        std::thread::sleep(Duration::from_millis(150));
-        if let Some((key, event)) = self.keys.get(first as usize) {
-            key.tell_of_changes(*event);
+        let end = Instant::now() + patience;
+        let events: Vec<HANDLE> = self.keys.iter().map(|(_, event)| *event).chain((self.camera_news != 0).then_some(self.camera_news)).collect();
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let step = if self.microphones.is_some() { left.min(Self::EVERY) } else { left };
+            // SAFETY: handles this watch owns.
+            let first = if events.is_empty() { WAIT_FAILED } else { unsafe { WaitForMultipleObjects(events.len() as u32, events.as_ptr(), 0, step.as_millis() as u32) } };
+            match first {
+                WAIT_TIMEOUT => {}
+                WAIT_FAILED => std::thread::sleep(step),
+                _ => {
+                    if let Some((key, event)) = self.keys.get(first as usize) {
+                        // several values change one after the other
+                        std::thread::sleep(Duration::from_millis(150));
+                        key.tell_of_changes(*event);
+                    }
+                    return;
+                }
+            }
+            if self.ask() || left <= step {
+                return;
+            }
         }
     }
 }
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        for (_, event) in &self.keys {
+        // the cameras report through their event, so they go first
+        self.cameras = None;
+        for event in self.keys.iter().map(|(_, event)| *event).chain([self.camera_news]).filter(|event| *event != 0) {
             // SAFETY: made in `new`, closed once.
-            unsafe { CloseHandle(*event) };
+            unsafe { CloseHandle(event) };
         }
     }
 }
@@ -210,7 +306,42 @@ mod tests {
         // 2026-12-25 18:27:01 UTC
         assert_eq!(unix(134_426_968_210_000_000), 1_798_223_221.0);
         // whatever this PC knows, every use has an order
-        assert!(uses().iter().all(|used| !used.name.is_empty() && used.until.is_none_or(|until| until >= used.since)));
+        assert!(noted().iter().all(|used| !used.name.is_empty() && used.until.is_none_or(|until| until >= used.since)));
+    }
+
+    #[test]
+    fn a_silent_list_is_noticed() {
+        let day = 86_400.0;
+        assert!(still_written(19_045, 0.0, 1000.0 * day));
+        assert!(still_written(26_100, 990.0 * day, 1000.0 * day));
+        assert!(!still_written(26_300, 906.0 * day, 1000.0 * day));
+    }
+
+    #[test]
+    fn apps_are_named_like_in_the_registry() {
+        let file = r"C:\Program Files\WindowsApps\5319275A.WhatsAppDesktop_2.2.1.0_x64__cv1g1gvanyjgm\WhatsApp.exe";
+        assert_eq!(family_of(file).as_deref(), Some("5319275A.WhatsAppDesktop_cv1g1gvanyjgm"));
+        assert_eq!(family_of(r"C:\Program Files\Zoom\Zoom.exe"), None);
+        let own = program_of(std::process::id()).unwrap();
+        assert!(own.0.to_lowercase().ends_with(".exe") && !own.1.is_empty());
+        assert_eq!(program_of(0xffff_fff0), None);
+    }
+
+    /// `cargo test --release --features samples -- --ignored --nocapture who_is_at_it`, while something records.
+    #[test]
+    #[ignore = "needs a program that records"]
+    fn who_is_at_it() {
+        let begun = Instant::now();
+        let mut watch = Watch::new();
+        println!("microphones {}, cameras {}, list {}", watch.microphones.is_some(), watch.cameras.is_some(), listed());
+        let seconds = std::env::var("PULSE_TEST_SECONDS").ok().and_then(|text| text.parse().ok()).unwrap_or(20);
+        while begun.elapsed() < Duration::from_secs(seconds) {
+            let asked = Instant::now();
+            let seen = watch.look();
+            println!("{:6.1} s, asked for {:.1} ms: {:?}", begun.elapsed().as_secs_f32(), asked.elapsed().as_secs_f32() * 1000.0, seen.going_on);
+            println!("          in the list {:?}", seen.noted.iter().filter(|used| crate::when::now() - used.since < 300.0).collect::<Vec<_>>());
+            watch.wait(Duration::from_secs(10));
+        }
     }
 
     #[test]

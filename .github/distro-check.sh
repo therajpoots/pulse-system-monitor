@@ -20,11 +20,14 @@ elif command -v xbps-install >/dev/null; then
     xbps-install -Syu xbps >/dev/null
     xbps-install -Syu >/dev/null
     xbps-install -Sy curl >/dev/null
+elif command -v zypper >/dev/null; then
+    zypper -n -q install findutils >/dev/null
 fi
 sudo() { "$@"; }
 doas() { "$@"; }
 
-commands=$(awk -v wanted="<!-- $block -->" '$0 == wanted { found = 1; next } found && /^```sh/ { inside = 1; next } inside && /^```/ { exit } inside' "$here/README.md")
+# the block of commands that follows this mark
+commands=$(sed -n "/^<!-- $block -->\$/,/^\`\`\`\$/p" "$here/README.md" | sed -e '/^<!--/d' -e '/^```/d')
 [ -n "$commands" ] || { echo "the README has no block $block"; exit 1; }
 if [ -n "${PULSE_RELEASE:-}" ]; then
     commands=$(printf '%s\n' "$commands" | sed -e "s#https://github.com/[^ ]*/releases/latest/download#$PULSE_RELEASE#g" -e "s#curl .*install.sh | sh#sh $here/install.sh#")
@@ -39,12 +42,14 @@ program=$(command -v $name)
 echo "--- $program"
 
 # everything it loads has to be there now, also what it only opens later
-if command -v ldconfig >/dev/null && [ "$ID" != alpine ]; then
-    if ldd "$program" | grep 'not found'; then exit 1; fi
+if [ "$ID" != alpine ]; then
+    if command -v ldd >/dev/null && ldd "$program" | grep 'not found'; then exit 1; fi
+    known=$(ldconfig -p 2>/dev/null) || known=
+    [ -n "$known" ] || known=$(ls /usr/lib /usr/lib64)
     for library in libX11.so.6 libXcursor.so.1 libXi.so.6 libXrandr.so.2 libxkbcommon.so.0 libxkbcommon-x11.so.0 libwayland-client.so.0; do
-        ldconfig -p | grep -q "$library" || { echo "$library is missing"; exit 1; }
+        case $known in *"$library"*) ;; *) echo "$library is missing"; exit 1 ;; esac
     done
-    ldconfig -p | grep -q -e libEGL.so.1 -e libGL.so.1 || { echo 'OpenGL is missing'; exit 1; }
+    case $known in *libEGL.so.1* | *libGL.so.1*) ;; *) echo 'OpenGL is missing'; exit 1 ;; esac
 fi
 
 # in the menu of the desktop, with its picture
