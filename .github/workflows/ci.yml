@@ -171,6 +171,9 @@ jobs:
           chmod +x pulse-linux-x86_64
           bash .github/start-check.sh ./pulse-linux-x86_64 pictures overview gpu memory network power processes clean settings dashboard network-window limits
 
+      - name: One PC looks at another one
+        run: bash .github/pcs-check.sh ./pulse-linux-x86_64 pictures
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -570,18 +570,30 @@ fn share_only(user: UserSettings, mut store: Store) -> eframe::Result {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
+    // the terminal can be gone long before this ends: what it does not take is not missed
+    let say = |words: String| {
+        use std::io::Write;
+        let _ = writeln!(std::io::stdout(), "{words}");
+    };
     let known = addresses();
     let place = if known.is_empty() { "the address of this PC".to_owned() } else { known.join(" or ") };
-    println!("Pulse {} shows this PC to your other PCs.\n", env!("CARGO_PKG_VERSION"));
-    println!("  Address  {place}{}", if user.share_port == share::PORT { String::new() } else { format!(":{}", user.share_port) });
-    println!("  Code     {}\n", user.share_code);
-    println!("On the other PC open Pulse, click its name at the top left, choose \"Add a PC\" and type both.");
-    println!("Port {} (TCP and UDP) has to be open in the firewall of this PC. Ctrl+C ends it.", user.share_port);
-    if let Some(why) = share::status().trouble {
-        println!("\n{why}");
-    }
+    say(format!("Pulse {} shows this PC to your other PCs.\n", env!("CARGO_PKG_VERSION")));
+    say(format!("  Address  {place}{}", if user.share_port == share::PORT { String::new() } else { format!(":{}", user.share_port) }));
+    say(format!("  Code     {}\n", user.share_code));
+    say("On the other PC open Pulse, click its name at the top left, choose \"Add a PC\" and type both.".to_owned());
+    say(format!("Port {} (TCP and UDP) has to be open in the firewall of this PC. Ctrl+C ends it.\n", user.share_port));
+    let mut before = share::Status::default();
     loop {
-        std::thread::sleep(Duration::from_secs(3600));
+        std::thread::sleep(Duration::from_secs(2));
+        let status = share::status();
+        if status.trouble != before.trouble {
+            status.trouble.iter().for_each(|why| say(why.clone()));
+        }
+        if status.viewers != before.viewers {
+            let time = when::time(when::now(), sources::win::local_utc_offset_seconds());
+            say(if status.viewers.is_empty() { format!("{time}  nobody looks any more") } else { format!("{time}  {} looks at this PC", status.viewers.join(" and ")) });
+        }
+        before = status;
     }
 }
 

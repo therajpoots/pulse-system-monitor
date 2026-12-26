@@ -353,7 +353,7 @@ fn how_to(ui: &mut Ui, rect: Rect) {
     let inner = rect.shrink2(vec2(16.0, 12.0));
     ui.painter().text(inner.left_top() + vec2(0.0, 7.0), Align2::LEFT_CENTER, "THREE STEPS TO THE NEXT PC", FontId::proportional(11.0), MUTED());
     let steps = [
-        (Icon::Tv, "Start Pulse there", "On Windows or Linux. Click its name at the top left and switch \"Show this PC to my other PCs\" on. Without a screen: pulse --share"),
+        (Icon::Tv, "Start Pulse there", "On Windows or Linux. Click its name at the top left and switch \"Show this PC to my other PCs\" on. Without a screen: pulse\u{a0}--share"),
         (Icon::Key, "Read its code", "Twelve letters and digits. Everything between the two PCs is sealed with it, and nobody without it gets a number."),
         (Icon::Plus, "Add it here", "Click \"Add a PC\", choose the one that was found and type the code. From then on it stands beside this one."),
     ];
@@ -599,6 +599,26 @@ fn show_this(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View) {
         notice(ui, Icon::Eye, BLUE, &format!("At this moment {} looks at this PC.", status.viewers.join(" and ")));
     }
     let_in(ui, cx, view, set.share_port);
+    ui.add_space(4.0);
+    what_is_told(ui);
+}
+
+/// What goes over the line, and what never does.
+fn what_is_told(ui: &mut Ui) {
+    section_icon(ui, Icon::Eye, "WHAT THE OTHER PC SEES", None);
+    let told = [
+        (Icon::Check, GREEN, "Load, heat and memory of the processor and the graphics cards, the drives, and the traffic in numbers."),
+        (Icon::Check, GREEN, "The busiest programs by name, a job on the graphics card, and what Pulse found."),
+        (Icon::Block, RED, "No files, no windows, no websites, and nothing that is typed."),
+        (Icon::Block, RED, "It can only look: nothing can be started, ended or changed from there."),
+    ];
+    for (icon, color, words) in told {
+        let width = ui.available_width();
+        let galley = ui.painter().layout(words.to_owned(), FontId::proportional(11.5), TEXT(), width - 26.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y.max(17.0)), Sense::hover());
+        icons::draw(ui.painter(), Rect::from_center_size(pos2(rect.left() + 8.5, rect.top() + 8.0), vec2(14.0, 14.0)), icon, color);
+        ui.painter().galley(pos2(rect.left() + 25.0, rect.top()), galley, TEXT());
+    }
 }
 
 /// Windows' firewall keeps everybody out until a rule lets the own network in.
@@ -624,7 +644,7 @@ fn let_in(ui: &mut Ui, cx: &TabCtx, view: &mut View, port: u16) {
 }
 
 fn add_one(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, others: &[Peer]) {
-    for (n, words) in ["Start Pulse on the other PC, click its name at the top left and switch \"Show this PC to my other PCs\" on. On a Linux server without a screen, run: pulse --share", "Pick it here, or type its address, and type the code it shows."].iter().enumerate() {
+    for (n, words) in ["Start Pulse on the other PC, click its name at the top left and switch \"Show this PC to my other PCs\" on. On a Linux server without a screen, run: pulse\u{a0}--share", "Pick it here, or type its address, and type the code it shows."].iter().enumerate() {
         numbered(ui, n + 1, words);
     }
     let search = view.search.lock().map(|search| search.clone()).unwrap_or_default();
@@ -665,6 +685,8 @@ fn add_one(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, othe
     if let Some((worked, words)) = &view.said {
         ui.label(RichText::new(words).size(10.5).color(if *worked { GREEN } else { RED }));
     }
+    ui.add_space(6.0);
+    what_is_told(ui);
 }
 
 /// Three more PCs for pictures.
