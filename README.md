@@ -246,9 +246,9 @@ Every device in your network with name, maker and address, drawn around the rout
 
 ### The best clock for the graphics card
 
-The last bit of clock costs the most power. Pulse tries nine clocks in about a minute and draws how much speed each one brings and what it costs in watts and heat. One click lets a profile hold the clock you like: long training runs stay cool and quiet and hardly take longer. For NVIDIA cards on Windows.
+What does the last bit of clock bring, and what does it cost? Pulse lets the card work with nine clocks for about a minute, draws speed, power and work per watt, and says how many minutes longer a job takes with a cooler clock. One click lets a profile hold the one you like. For NVIDIA cards on Windows.
 
-![Speed, power and work per watt over the clock](docs/best-clock.gif)
+![Speed, power and work per watt of an NVIDIA T1200, measured by Pulse](docs/best-clock.gif)
 
 ### Why does the PC start so slowly, and where did the memory go?
 

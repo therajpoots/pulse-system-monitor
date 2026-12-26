@@ -312,6 +312,10 @@ impl Store {
         }
         self.flows.retain(|pid, flow| {
             let Some(process) = running.iter().find(|p| p.pid == *pid) else {
+                // the made-up programs of a picture run for ever
+                if cfg!(feature = "samples") && *pid >= 990_000 {
+                    return true;
+                }
                 // transfers without an owner are the system's own
                 return *pid == 0 || now - *flow.ended.get_or_insert(now) < KEPT_S;
             };
