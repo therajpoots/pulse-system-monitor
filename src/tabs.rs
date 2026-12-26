@@ -622,7 +622,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
             match (used, total) {
                 (Some(u), t) if t > 0 && dedicated => format!("{:.1}/{:.1} GiB", u as f64 / GIB, t as f64 / GIB),
                 (Some(u), _) => format!("{:.1} GiB shared", u as f64 / GIB),
-                _ => "mem —".to_owned(),
+                _ => "mem n/a".to_owned(),
             },
             temp.map(|t| fmt_temp(t, 0)).unwrap_or_else(|| if gpu.asleep { "asleep" } else { "no temp" }.to_owned())
         );
@@ -1804,7 +1804,7 @@ fn cpu_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                     "per-core frequency: {}",
                     cpu.cores_perf
                         .iter()
-                        .map(|p| if p.is_nan() { "—".to_owned() } else { format!("{:.1}", p / 100.0 * cpu.base_mhz.unwrap_or(0.0) / 1000.0) })
+                        .map(|p| if p.is_nan() { dash() } else { format!("{:.1}", p / 100.0 * cpu.base_mhz.unwrap_or(0.0) / 1000.0) })
                         .collect::<Vec<_>>()
                         .join("  ")
                         + " GHz"
@@ -2455,14 +2455,14 @@ pub(crate) fn top_net_apps(ui: &mut Ui, cx: &TabCtx, n: usize, compact: bool) ->
             row(&mut cols[0], app, app.down, max_down, GREEN, "down");
         }
         if down.is_empty() {
-            cols[0].label(RichText::new("—").size(10.0).color(DIM()));
+            cols[0].label(RichText::new(NO_VALUE).size(10.0).color(DIM()));
         }
         cols[1].label(RichText::new("TOP UP").size(9.5).color(DIM()));
         for app in up.iter().take(n) {
             row(&mut cols[1], app, app.up, max_up, BLUE, "up");
         }
         if up.is_empty() {
-            cols[1].label(RichText::new("—").size(10.0).color(DIM()));
+            cols[1].label(RichText::new(NO_VALUE).size(10.0).color(DIM()));
         }
     });
     chosen
@@ -2908,7 +2908,7 @@ fn power_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Throttle").size(10.5).color(MUTED()));
                     match &n.throttle {
-                        Some(list) if list.is_empty() => tag(ui, "none — full boost", GREEN),
+                        Some(list) if list.is_empty() => tag(ui, "none, full boost", GREEN),
                         Some(list) => {
                             for (label, severity) in list {
                                 tag(ui, label, match severity { 0 => MUTED(), 1 => AMBER, _ => RED });
@@ -3030,7 +3030,7 @@ fn raw_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         })
         .collect();
     if snap.raw.is_empty() {
-        ui.label(RichText::new("collecting counters — the raw dump is only built while this tab is open").size(11.0).color(DIM()));
+        ui.label(RichText::new("Collecting the counters. The list is only made while this page is open.").size(11.0).color(DIM()));
     }
     ui.label(RichText::new(format!("{} shown", rows.len())).size(10.0).color(DIM()));
     let row_height = 16.0;

@@ -1,4 +1,4 @@
-//! Pulse — lightweight system vitals on real Windows telemetry: any GPU
+//! Pulse: lightweight system vitals on real Windows telemetry: any GPU
 //! (NVIDIA / AMD / Intel), CPU, memory, storage, network, power, thermal
 //! zones, processes, FPS, fault diagnosis and a 24 h history.
 //!
@@ -360,7 +360,7 @@ impl log::Log for FileLogger {
             return;
         }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("pulse-debug.log")) {
-            let _ = writeln!(f, "{} {} — {}", record.level(), record.target(), record.args());
+            let _ = writeln!(f, "{} {}: {}", record.level(), record.target(), record.args());
         }
     }
     fn flush(&self) {}
@@ -1570,7 +1570,7 @@ impl App {
             self.show_settings_window = !self.show_settings_window;
         }
         pin.on_hover_text(if self.settings().always_on_top { "Always on top: on" } else { "Always on top: off" });
-        board_btn.on_hover_text(if widget_on { "Widget window: on — click to hide it" } else { "Widget window: show your own tile layout as a separate window (its pencil arranges it)" });
+        board_btn.on_hover_text(if widget_on { "The widget is on. Click to hide it" } else { "Widget window: show your own tile layout as a separate window (its pencil arranges it)" });
         maximise.on_hover_text(if maximized { "Restore" } else { "Maximise" });
         minimise.on_hover_text("Minimise");
         close.on_hover_text("Close");

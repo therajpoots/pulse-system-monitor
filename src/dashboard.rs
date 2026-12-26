@@ -203,7 +203,7 @@ pub(crate) fn gpu_panel(ui: &mut Ui, rect: Rect, gpu: &GpuSample, index: usize, 
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("throttle").size(10.0).color(MUTED()));
                 match &n.throttle {
-                    Some(list) if list.is_empty() => tag(ui, "none — full boost", GREEN),
+                    Some(list) if list.is_empty() => tag(ui, "none, full boost", GREEN),
                     Some(list) => {
                         for (label, severity) in list {
                             tag(ui, label, match severity { 0 => MUTED(), 1 => AMBER, _ => RED });

@@ -44,7 +44,7 @@ pub const ACCENTS: &[(&str, [u8; 3])] = &[
     ("Teal", [46, 196, 160]),
 ];
 
-/// Diagnosis thresholds — every rule that has a number reads it from here.
+/// Diagnosis thresholds: every rule that has a number reads it from here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Thresholds {
     pub gpu_hot_c: f32,

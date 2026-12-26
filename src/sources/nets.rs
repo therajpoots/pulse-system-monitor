@@ -145,7 +145,7 @@ pub fn service_name(port: u16, tcp: bool) -> Option<&'static str> {
     })
 }
 
-/// Where a program runs from — the first thing to check for an unknown uploader.
+/// Where a program runs from: the first thing to check for an unknown uploader.
 pub fn program_origin(path: &str) -> &'static str {
     if !cfg!(windows) {
         let below = |places: &[&str]| places.iter().any(|place| path.starts_with(place));

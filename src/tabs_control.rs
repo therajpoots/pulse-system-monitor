@@ -440,7 +440,7 @@ fn short_mode(mode: &str) -> &'static str {
         "Balanced" => "Balanced",
         "Best power efficiency" | "Power saver" => "Saving",
         "Game mode" => "Game",
-        "" => "—",
+        "" => NO_VALUE,
         _ => "Custom",
     }
 }
