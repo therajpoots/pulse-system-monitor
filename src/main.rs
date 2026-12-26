@@ -108,6 +108,7 @@ mod offtimer;
 mod outage;
 mod overlay;
 mod owners;
+mod peers;
 mod plot;
 mod privacy;
 mod profiles;
@@ -120,8 +121,10 @@ mod report;
 mod sampler;
 mod screentime;
 mod widget_window;
+mod secret;
 mod settings;
 mod sha256;
+mod share;
 mod shell;
 mod snapshot;
 mod sources;
@@ -140,6 +143,7 @@ mod tabs_disk;
 mod tabs_fps;
 mod tabs_history;
 mod tabs_leaks;
+mod tabs_pcs;
 mod tabs_privacy;
 mod tabs_processes;
 mod tabs_reliability;
@@ -162,6 +166,7 @@ mod trust;
 mod tune;
 mod update;
 mod update_panel;
+mod vitals;
 mod when;
 mod widgets;
 mod words;
@@ -231,6 +236,10 @@ struct Options {
     edit: bool,
     settings_window: bool,
     network_window: bool,
+    /// Open the page with all PCs.
+    pcs: bool,
+    /// No window: only show this PC to the others.
+    share: bool,
     bench: Option<String>,
     pi_seconds: Option<u64>,
     bench_view: Option<String>,
@@ -260,6 +269,8 @@ fn parse_args() -> Options {
         edit: false,
         settings_window: false,
         network_window: false,
+        pcs: false,
+        share: false,
         bench: None,
         pi_seconds: None,
         bench_view: None,
@@ -290,6 +301,8 @@ fn parse_args() -> Options {
             "--edit" => opts.edit = true,
             "--settings" => opts.settings_window = true,
             "--network" => opts.network_window = true,
+            "--pcs" => opts.pcs = true,
+            "--share" => opts.share = true,
             "--bench" => opts.bench = args.next(),
             "--bench-view" => opts.bench_view = args.next(),
             "--section" => opts.section = args.next(),
@@ -413,17 +426,35 @@ fn main() -> eframe::Result {
     if std::env::var_os("PULSE_DEBUG").is_some() {
         let _ = log::set_logger(&FILE_LOGGER).map(|()| log::set_max_level(log::LevelFilter::Debug));
     }
-    let opts = parse_args();
+    #[allow(unused_mut)]
+    let mut opts = parse_args();
     // automation runs that only take a screenshot or run a benchmark may coexist
     let automation = opts.screenshot.is_some() || std::env::var_os("PULSE_ALLOW_MULTIPLE").is_some();
     if !automation && !claim(&opts) {
+        if opts.share {
+            println!("Pulse runs on this PC already. Click the name of the PC at the top left of its window and switch \"Show this PC to my other PCs\" on.");
+        }
         return Ok(());
     }
     // what an update has left behind
     update::tidy();
     sources::startup::note_version();
-    let store = Store::load();
+    #[allow(unused_mut)]
+    let mut store = Store::load();
     let mut user = UserSettings::from_store(&store);
+    if opts.share {
+        user.share_on = true;
+        if secret::read_code(&user.share_code).is_none() {
+            user.share_code = secret::new_code().unwrap_or_default();
+        }
+        #[cfg(not(windows))]
+        return share_only(user, store);
+        // there is always a desktop on Windows: Pulse waits next to the clock
+        #[cfg(windows)]
+        {
+            opts.tray = true;
+        }
+    }
     // "always start as administrator": this copy hands over right away
     if user.start_admin && !automation && !opts.tray && opts.takeover.is_none() && !sources::etw::is_elevated() {
         let args: Vec<String> = std::env::args().skip(1).collect();
@@ -516,6 +547,42 @@ fn main() -> eframe::Result {
     result
 }
 
+/// `pulse --share` on a PC without a screen: no window, only the numbers for the other PCs of the user, and
+/// the alerts as ever.
+#[cfg(not(windows))]
+fn share_only(user: UserSettings, mut store: Store) -> eframe::Result {
+    user.write_to(&mut store);
+    store.save();
+    let ctx = egui::Context::default();
+    engine::start(&ctx, &user, true);
+    let sampler = sampler::spawn(user.interval_ms.max(1000), ctx, &user.ping_target, user.ping_enabled);
+    // the first reading knows the networks
+    let addresses = || -> Vec<String> {
+        let snap = sampler.shared.lock().map(|shared| Arc::clone(&shared.latest)).ok();
+        let adapters = snap.map(|snap| snap.adapters.clone()).unwrap_or_default();
+        adapters.iter().filter(|a| a.up && !a.gateways.is_empty()).flat_map(|a| a.networks.iter().map(|(ip, _)| ip.to_string())).collect()
+    };
+    for _ in 0..40 {
+        if !addresses().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let known = addresses();
+    let place = if known.is_empty() { "the address of this PC".to_owned() } else { known.join(" or ") };
+    println!("Pulse {} shows this PC to your other PCs.\n", env!("CARGO_PKG_VERSION"));
+    println!("  Address  {place}{}", if user.share_port == share::PORT { String::new() } else { format!(":{}", user.share_port) });
+    println!("  Code     {}\n", user.share_code);
+    println!("On the other PC open Pulse, click its name at the top left, choose \"Add a PC\" and type both.");
+    println!("Port {} (TCP and UDP) has to be open in the firewall of this PC. Ctrl+C ends it.", user.share_port);
+    if let Some(why) = share::status().trouble {
+        println!("\n{why}");
+    }
+    loop {
+        std::thread::sleep(Duration::from_secs(3600));
+    }
+}
+
 fn apply_global_settings(user: &UserSettings) {
     let dark = match user.theme.as_str() {
         "light" => false,
@@ -585,6 +652,8 @@ struct App {
     show_network_window: bool,
     /// The network details above the page.
     network_page: zoom::Above,
+    /// The page with all PCs of the user.
+    pcs_page: zoom::Above,
     /// Detail tab shown instead of the grid while full screen / maximised (None = the grid).
     dash_tab: Option<Tab>,
     /// Whether the last frame was drawn like that.
@@ -715,6 +784,9 @@ impl App {
         if opts.network_window {
             tabs::ask_for_network(&cc.egui_ctx, ViewportId::ROOT);
         }
+        if opts.pcs {
+            tabs_pcs::ask(&cc.egui_ctx);
+        }
         let applied_theme = Some((user.theme.clone(), user.accent, user.accent_rgb));
         // the viewport builder creates the window always-on-top; apply_settings corrects it on the first frame
         let on_top = true;
@@ -756,6 +828,7 @@ impl App {
             show_settings_window: opts.settings_window,
             show_network_window: false,
             network_page: Default::default(),
+            pcs_page: Default::default(),
             dash_tab,
             was_large: false,
             close_dialog: false,
@@ -1319,22 +1392,31 @@ impl App {
             }
             let uptime = snap.system.uptime_s.map(fmt_duration).unwrap_or_default();
             let items = [
-                (icons::Icon::User, info.host.clone()),
+                (icons::Icon::User, tabs_pcs::button_words(&info.host, &self.settings().peers)),
                 (icons::Icon::Chip, info.cpu_name.clone()),
                 (icons::Icon::Windows, format!("{} {}", info.os_name, info.os_version)),
                 (icons::Icon::Clock, format!("{} cores · up {}", info.logical_cpus, uptime)),
             ];
-            for (icon, text) in items {
-                let galley = painter.layout_no_wrap(text, chip_font.clone(), MUTED());
+            for (n, (icon, text)) in items.into_iter().enumerate() {
+                let galley = painter.layout_no_wrap(text, chip_font.clone(), if n == 0 { TEXT() } else { MUTED() });
                 let w = galley.size().x + 32.0;
                 if x + w > max_x {
                     continue;
                 }
                 let r = Rect::from_min_size(pos2(x, chips_y - 9.0), vec2(w, 18.0));
-                painter.rect_filled(r, 6.0, faint(4));
-                painter.rect_stroke(r, 6.0, stroke(1.0, CARD_BORDER()), egui::StrokeKind::Inside);
-                icons::draw(painter, Rect::from_min_size(pos2(r.left() + 7.0, chips_y - 6.0), vec2(12.0, 12.0)), icon, MUTED());
+                // the first one is a button: this PC, and the others of the user
+                let pcs = (n == 0).then(|| named(ui.interact(r, Id::new("my pcs"), Sense::click()), "My PCs"));
+                let near = pcs.as_ref().is_some_and(|pcs| pcs.hovered());
+                painter.rect_filled(r, 6.0, if near { HOVER() } else { faint(4) });
+                painter.rect_stroke(r, 6.0, stroke(1.0, if near { accent() } else { CARD_BORDER() }), egui::StrokeKind::Inside);
+                icons::draw(painter, Rect::from_min_size(pos2(r.left() + 7.0, chips_y - 6.0), vec2(12.0, 12.0)), icon, if n == 0 { accent() } else { MUTED() });
                 painter.galley(pos2(r.left() + 24.0, r.top() + 4.0), galley, MUTED());
+                if let Some(pcs) = pcs {
+                    let tip = "All your PCs in this window: the one that trains, the server, the laptop of the family.";
+                    if pcs.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip).clicked() {
+                        tabs_pcs::ask(ctx);
+                    }
+                }
                 x += w + 6.0;
             }
             chips_end = x;
@@ -1977,7 +2059,7 @@ impl eframe::App for App {
             }
         });
 
-        self.network_above(ctx, &tab_ctx);
+        self.pages_above(ctx, &tab_ctx);
         let mut page = std::mem::take(&mut self.tab_state.limits);
         if matches!(self.mode, Mode::Board | Mode::Bar) {
             page.leave(ctx.viewport_id());

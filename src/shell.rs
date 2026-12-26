@@ -274,6 +274,7 @@ impl App {
             self.dash_tab = Some(tab);
         }
         self.network_page.close();
+        self.pcs_page.close();
     }
 
     // ---- closing ------------------------------------------------------------------------
@@ -630,19 +631,27 @@ impl App {
         let here = from == ViewportId::ROOT && has_room && !minimized && !self.hidden;
         self.show_network_window = !here;
         if here {
+            self.pcs_page.close();
             self.network_page.open(ctx);
         } else {
             self.network_page.close();
         }
     }
 
-    /// Draws them above the page.
-    pub(super) fn network_above(&mut self, ctx: &egui::Context, tab_ctx: &tabs::TabCtx) {
-        if !matches!(self.mode, Mode::Full | Mode::Dashboard) {
+    /// The pages above the page: the network details, and the PCs of the user.
+    pub(super) fn pages_above(&mut self, ctx: &egui::Context, tab_ctx: &tabs::TabCtx) {
+        let has_room = matches!(self.mode, Mode::Full | Mode::Dashboard);
+        if tabs_pcs::take_asked(ctx) && has_room {
             self.network_page.close();
+            self.pcs_page.open(ctx);
+        }
+        if !has_room {
+            self.network_page.close();
+            self.pcs_page.close();
         }
         let state = &mut self.tab_state;
         self.network_page.show(ctx, "network_page", |ui| netwindow::show(ui, tab_ctx, state));
+        self.pcs_page.show(ctx, "pcs_page", |ui| tabs_pcs::page(ui, tab_ctx, state));
     }
 
     /// The settings and the network window; both also work while the main window is minimised.

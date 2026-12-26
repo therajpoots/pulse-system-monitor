@@ -280,6 +280,15 @@ pub mod firewall {
         None
     }
 
+    /// Which firewall there is, if any, is up to the distribution.
+    pub fn lets_in(_path: &str, _port: u16) -> bool {
+        true
+    }
+
+    pub fn open(_path: &str, _port: u16) -> Result<(), u32> {
+        Err(super::firmware::NOT_SUPPORTED)
+    }
+
     pub fn block(_path: &str) -> Result<(), u32> {
         Err(super::firmware::NOT_SUPPORTED)
     }

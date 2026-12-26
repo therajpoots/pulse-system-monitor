@@ -236,6 +236,8 @@ pub struct TabState {
     pub leaks: crate::tabs_leaks::View,
     /// The best clock of the graphics card, above whatever is shown.
     pub tune: crate::tabs_tune::View,
+    /// This PC and the others of the user.
+    pub pcs: crate::tabs_pcs::View,
     pub history: crate::tabs_history::View,
     pub processes: crate::tabs_processes::View,
     pub control: crate::tabs_control::View,
@@ -305,6 +307,7 @@ impl Default for TabState {
             privacy: Default::default(),
             leaks: Default::default(),
             tune: Default::default(),
+            pcs: Default::default(),
             history: Default::default(),
             processes: Default::default(),
             control: Default::default(),

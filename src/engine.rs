@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::settings::UserSettings;
 use crate::snapshot::{Snapshot, StaticInfo};
 use crate::training::{self, Event};
-use crate::{alerts, autoclean, awake, fpsruns, health, hold, neighbours, offtimer, privacy, profiles, reliability, screentime, starts, tray, trust};
+use crate::{alerts, autoclean, awake, fpsruns, health, hold, neighbours, offtimer, privacy, profiles, reliability, screentime, share, starts, tray, trust};
 
 /// Things only the window thread can do, asked for by the tray icon or a service.
 #[derive(Clone, Debug, PartialEq)]
@@ -154,6 +154,7 @@ pub struct Worker {
     clean: autoclean::Keeper,
     devices: neighbours::Watcher,
     starts: starts::Keeper,
+    share: share::Keeper,
     /// The slow ones among them are asked every half a minute.
     slowly: f64,
     /// First sample seen, and whether Windows' log is being watched.
@@ -194,6 +195,7 @@ impl Worker {
             let gpu_job = services.training.lock().is_ok_and(|training| training.active.iter().any(|run| !run.idle()));
             self.clean.tick(services, &set, gpu_job);
             self.devices.tick(services, snap);
+            self.share.tick(services, snap, info, &set);
             if (snap.t_unix - self.slowly).abs() >= 30.0 {
                 self.slowly = snap.t_unix;
                 self.starts.tick(snap.t_unix);

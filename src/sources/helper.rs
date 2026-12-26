@@ -25,6 +25,7 @@ fn task(args: &[String]) -> Result<(), u32> {
     match args[..] {
         ["firewall", "block", ref paths @ ..] if !paths.is_empty() => each(paths, firewall::block),
         ["firewall", "allow", ref paths @ ..] if !paths.is_empty() => each(paths, firewall::allow),
+        ["firewall", "open", path, port] => firewall::open(path, port.parse().map_err(|_| INVALID)?),
         ["startup", place, key, state @ ("on" | "off")] => {
             let place = startup::Place::from_key(place).ok_or(INVALID)?;
             // only entries that are really in the list

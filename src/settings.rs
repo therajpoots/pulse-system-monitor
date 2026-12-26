@@ -283,6 +283,12 @@ pub struct UserSettings {
     pub charge_refused: String,
     pub fans_refused: String,
     pub clocks_refused: String,
+    /// This PC shows itself to the other PCs of the user, with this code, at this port.
+    pub share_on: bool,
+    pub share_code: String,
+    pub share_port: u16,
+    /// The other PCs that are shown here (`peers`).
+    pub peers: String,
     /// The small battery next to the clock, the keys that switch the limit, and the program file for
     /// which Windows was asked once to keep that icon in sight.
     pub charge_icon: bool,
@@ -462,6 +468,10 @@ impl Default for UserSettings {
             charge_refused: String::new(),
             fans_refused: String::new(),
             clocks_refused: String::new(),
+            share_on: false,
+            share_code: String::new(),
+            share_port: crate::share::PORT,
+            peers: String::new(),
             charge_icon: true,
             charge_keys: true,
             charge_icon_placed: String::new(),
@@ -834,6 +844,10 @@ impl UserSettings {
             charge_refused: text("charge_refused", &d.charge_refused),
             fans_refused: text("fans_refused", &d.fans_refused),
             clocks_refused: text("clocks_refused", &d.clocks_refused),
+            share_on: b("share_on", d.share_on),
+            share_code: text("share_code", &d.share_code),
+            share_port: store.get("share_port").and_then(|v| v.parse().ok()).filter(|port| *port >= 1024).unwrap_or(d.share_port),
+            peers: text("peers", &d.peers),
             charge_icon: b("charge_icon", d.charge_icon),
             charge_keys: b("charge_keys", d.charge_keys),
             charge_icon_placed: text("charge_icon_placed", &d.charge_icon_placed),
@@ -1010,6 +1024,10 @@ impl UserSettings {
         store.set("charge_refused", self.charge_refused.clone());
         store.set("fans_refused", self.fans_refused.clone());
         store.set("clocks_refused", self.clocks_refused.clone());
+        store.set("share_on", flag(self.share_on));
+        store.set("share_code", one_line(&self.share_code));
+        store.set("share_port", self.share_port.to_string());
+        store.set("peers", one_line(&self.peers));
         store.set("charge_icon", flag(self.charge_icon));
         store.set("charge_keys", flag(self.charge_keys));
         store.set("charge_icon_placed", self.charge_icon_placed.clone());
