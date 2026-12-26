@@ -153,7 +153,7 @@ fn bars(ui: &mut Ui, cx: &TabCtx, report: &Report, chosen: &Start) -> Option<f64
     const LEGEND: f32 = 18.0;
     const FOOT: f32 = 30.0;
     let starts: Vec<&Start> = report.starts.iter().take(SHOWN).rev().collect();
-    let height = fill_height(ui, 190.0, 380.0);
+    let height = fill_height(ui, 190.0, 460.0);
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let painter = ui.painter();
     let mut x = area.left() + 2.0;
@@ -245,7 +245,10 @@ fn programs(ui: &mut Ui, state: &mut TabState, list: &[Usual]) {
         return;
     }
     let most = list[0].average.max(0.1);
-    let height = zoom::list_height(ui, Table::natural(list.len(), 7, false), Table::natural(list.len(), 14, false));
+    // a short list needs its lines and no more; the room goes to the bars above it
+    const SHORT: usize = 7;
+    let natural = Table::natural(list.len(), SHORT, false);
+    let height = if list.len() <= SHORT { natural } else { zoom::list_height(ui, natural, Table::natural(list.len(), 14, false)) };
     let mut table = Table::new("start_programs", &COLUMNS, height);
     table.clicks = Clicks::Choose;
     let answer = table.show(ui, list.len(), &mut |i, pen| {
@@ -293,7 +296,7 @@ fn one_start(ui: &mut Ui, state: &mut TabState, report: &Report, start: &Start) 
     rows.extend(start.programs.iter().map(|program| (program.name.as_str(), program.from, program.from + f64::from(program.held), ORANGE)));
     const AXIS: f32 = 17.0;
     let least = rows.len() as f32 * 19.0 + AXIS;
-    let height = fill_height(ui, least.max(120.0), rows.len() as f32 * 34.0 + AXIS).max(least);
+    let height = fill_height(ui, least.max(120.0), rows.len() as f32 * 50.0 + AXIS).max(least);
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(area, 6.0, chart_bg());

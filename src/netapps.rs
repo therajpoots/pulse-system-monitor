@@ -1009,10 +1009,14 @@ struct Hit {
 }
 
 impl Hit {
+    fn is_silent(&self) -> bool {
+        self.links + self.listening == 0 && self.bytes == 0
+    }
+
     fn words(&self) -> String {
         let one_or = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
         let links = match (self.internet, self.links, self.listening) {
-            (0, 0, 0) if self.bytes == 0 => return "not on the network now".to_owned(),
+            _ if self.is_silent() => return "not on the network now".to_owned(),
             (0, 0, 0) => String::new(),
             (0, 0, waiting) => format!("waits on {}", one_or(waiting, "port", "ports")),
             (0, links, _) => one_or(links, "connection", "connections"),
@@ -1062,6 +1066,16 @@ fn hits(snap: &Snapshot, words: &str, talkers: &[Talker]) -> Vec<Hit> {
     }
     let mut hits: Vec<Hit> = found.into_values().collect();
     hits.sort_by_key(|hit| (Reverse(hit.internet), Reverse(hit.links), Reverse(hit.bytes), Reverse(hit.listening), hit.name.to_lowercase(), hit.pid));
+    // a browser runs in many processes of which one talks: the silent ones are worth a line only when
+    // there is no other of their name, or when somebody asks for this very one
+    let mut names: Vec<String> = Vec::new();
+    hits.retain(|hit| {
+        let new = !names.contains(&hit.name);
+        if new {
+            names.push(hit.name.clone());
+        }
+        new || !hit.is_silent() || number == Some(hit.pid)
+    });
     hits
 }
 
@@ -1478,7 +1492,9 @@ mod tests {
         };
         let found = |words: &str| hits(&snap, words, &[]).into_iter().map(|hit| (hit.pid, hit.words())).collect::<Vec<_>>();
         // the process of the browser that talks comes before the others
-        assert_eq!(found("Edge"), [(41, "1 to the internet".to_owned()), (40, "not on the network now".to_owned())]);
+        // and the silent ones of the same name are left out
+        assert_eq!(found("Edge"), [(41, "1 to the internet".to_owned())]);
+        assert_eq!(found("40"), [(40, "not on the network now".to_owned())]);
         assert_eq!(found("8080"), [(50, "1 connection".to_owned())]);
         assert_eq!(found("142.250"), [(41, "1 to the internet".to_owned())]);
         assert_eq!(found("22"), [(60, "waits on 1 port".to_owned())]);

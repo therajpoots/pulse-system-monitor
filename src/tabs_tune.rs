@@ -40,7 +40,10 @@ pub fn show(ctx: &egui::Context, cx: &TabCtx, state: &mut TabState) {
     }
     if view.popup.is_open() {
         let before = state.settings.clone();
-        view.popup.show(ctx, "best_clock", vec2(880.0, 620.0), false, |ui| page(ui, cx, state));
+        // before the first test there is only the explanation
+        let tune = tune::state();
+        let high = if tune.run.is_some() || tune.outcome.is_some() { 620.0 } else { 262.0 };
+        view.popup.show(ctx, "best_clock", vec2(880.0, high), false, |ui| page(ui, cx, state, &tune));
         if state.settings != before {
             state.actions.settings_changed = true;
         }
@@ -48,9 +51,8 @@ pub fn show(ctx: &egui::Context, cx: &TabCtx, state: &mut TabState) {
     state.tune = view;
 }
 
-fn page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
-    let tune = tune::state();
-    head(ui, cx, state, &tune);
+fn page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, tune: &State) {
+    head(ui, cx, state, tune);
     ui.add_space(8.0);
     // what went wrong stands above everything else
     let refused = hold::job().said().filter(|(worked, _)| !worked).map(|(_, why)| why);
@@ -183,7 +185,9 @@ fn found(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, outcome: &Outcome, heig
     let beside = width >= 2.0 * CARD_W + GAP;
     let holder = [TRAINING, GAMING, QUIET].into_iter().find(|key| holds(state, key).is_some());
     let below = if beside { CARD_H } else { 2.0 * CARD_H + GAP } + GAP + if holder.is_some() { 34.0 } else { 0.0 };
-    curves(ui, &outcome.steps, Some(outcome), (height - below).max(170.0));
+    // the spaces egui puts between the parts belong to the height, too
+    let between = 4.0 * ui.spacing().item_spacing.y + 2.0;
+    curves(ui, &outcome.steps, Some(outcome), (height - below - between).max(170.0));
     ui.add_space(GAP);
 
     let nothing = "This card is at its best when nobody holds it down.";
@@ -248,7 +252,9 @@ fn offer(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, rect: Rect, title: &str
     if step.most == 0 {
         return;
     }
-    ui.horizontal(|ui| {
+    let line = vec2(inner.width(), 28.0);
+    ui.allocate_ui_with_layout(line, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_size(line);
         ui.spacing_mut().item_spacing.x = 5.0;
         ui.label(RichText::new("Hold it in").size(11.0).color(MUTED()));
         for (key, icon) in [(TRAINING, Icon::Brain), (GAMING, Icon::Fps), (QUIET, Icon::Moon)] {

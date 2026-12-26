@@ -2131,7 +2131,7 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ("Hard faults (pages in)".to_owned(), mem.hard_faults_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
             ("Pages".to_owned(), mem.pages_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash)),
             ("Page reads / writes".to_owned(), format!("{} / {}", mem.page_reads_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash), mem.page_writes_ps.map(|v| format!("{v:.0}/s")).unwrap_or_else(dash))),
-            ("Handles / processes / threads".to_owned(), format!("{} / {} / {}", group_thousands(mem.handles as u64), mem.processes, mem.threads)),
+            ("Handles / processes / threads".to_owned(), format!("{} / {} / {}", group_thousands(all_handles(cx.snap)), mem.processes, mem.threads)),
         ];
         stat_grid(ui, "mem_details", 3, &items);
     });
@@ -2617,6 +2617,12 @@ pub(crate) fn memory_graphs(ui: &mut Ui, cx: &TabCtx) {
         ("hard faults", "mem.hard_faults", faults(mem.hard_faults_ps), None, RED),
         ("page faults", "mem.page_faults", faults(mem.page_faults_ps), None, AMBER),
     ]);
+}
+
+/// The open handles of all processes together. Windows' own sum counts its core twice, which matters as
+/// soon as a driver leaks them.
+pub(crate) fn all_handles(snap: &Snapshot) -> u64 {
+    snap.system.handles.map_or(u64::from(snap.mem.handles), |handles| handles as u64)
 }
 
 /// The last 90 seconds of a value of the history.

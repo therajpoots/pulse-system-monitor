@@ -765,7 +765,11 @@ fn offers(item: Item, current: &str, rates: &[u32], clocks: &[u32]) -> Vec<(Stri
                 },
                 _ => "",
             };
-            let words = in_words(item, &key);
+            let words = match advice(&key).filter(|_| item == Item::Clock) {
+                Some(Advice::MostWork) => format!("{}, most work per watt", in_words(item, &key)),
+                Some(Advice::NearlyFull) => format!("{}, nearly full speed", in_words(item, &key)),
+                None => in_words(item, &key),
+            };
             (key, words, hint.to_owned())
         })
         .collect()
