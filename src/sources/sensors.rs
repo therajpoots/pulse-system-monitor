@@ -148,10 +148,17 @@ fn name_of(program: &str) -> String {
 fn app_name(family: &str) -> String {
     let name = family.rsplit_once('_').map_or(family, |(name, _)| name);
     let name = name.rsplit('.').next().unwrap_or(name);
+    // what these are called inside of Windows, nobody knows
+    match name {
+        "immersivecontrolpanel" => return "Windows Settings".to_owned(),
+        "ScreenSketch" => return "Snipping Tool".to_owned(),
+        "MSTeams" => return "Microsoft Teams".to_owned(),
+        _ => {}
+    }
     let mut words = String::new();
     let mut before = ' ';
     for c in name.chars() {
-        // "WhatsAppDesktop", but not "MSTeams" or "XboxTV"
+        // "WhatsAppDesktop", but not "XboxTV"
         if c.is_uppercase() && before.is_lowercase() {
             words.push(' ');
         }
@@ -289,7 +296,9 @@ mod tests {
     fn apps_have_readable_names() {
         assert_eq!(app_name("Microsoft.WindowsCamera_8wekyb3d8bbwe"), "Windows Camera");
         assert_eq!(app_name("5319275A.WhatsAppDesktop_cv1g1gvanyjgm"), "WhatsApp");
-        assert_eq!(app_name("MSTeams_8wekyb3d8bbwe"), "MSTeams");
+        assert_eq!(app_name("MSTeams_8wekyb3d8bbwe"), "Microsoft Teams");
+        assert_eq!(app_name("Microsoft.ScreenSketch_8wekyb3d8bbwe"), "Snipping Tool");
+        assert_eq!(app_name("Microsoft.XboxTV_8wekyb3d8bbwe"), "XboxTV");
         assert_eq!(app_name("nothing"), "nothing");
     }
 

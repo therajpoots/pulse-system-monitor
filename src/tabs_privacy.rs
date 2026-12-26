@@ -32,17 +32,25 @@ enum Span {
     Day,
     Week,
     Month,
+    Year,
 }
 
 impl Span {
-    const ALL: [(Span, &'static str); 3] = [(Span::Day, "24 hours"), (Span::Week, "7 days"), (Span::Month, "30 days")];
+    const ALL: [(Span, &'static str); 4] = [(Span::Day, "24 hours"), (Span::Week, "7 days"), (Span::Month, "30 days"), (Span::Year, "a year")];
 
     fn seconds(self) -> f64 {
         match self {
             Span::Day => DAY_S,
             Span::Week => 7.0 * DAY_S,
             Span::Month => 30.0 * DAY_S,
+            Span::Year => 365.0 * DAY_S,
         }
+    }
+
+    /// A week, or longer when nothing has happened for that long.
+    fn with_something(uses: &[Use], now: f64) -> Span {
+        let newest = uses.iter().map(|used| used.until.unwrap_or(now)).fold(0.0, f64::max);
+        [Span::Week, Span::Month, Span::Year].into_iter().find(|span| now - newest < span.seconds()).unwrap_or(Span::Week)
     }
 }
 
@@ -89,6 +97,7 @@ impl View {
         }
         if !self.woken {
             self.woken = true;
+            self.span = Span::with_something(&self.uses, when::now());
             trust::wake();
         }
     }
@@ -779,6 +788,16 @@ mod tests {
         assert_eq!(time_words(&used(Sense::Camera, "a", begun, Some(begun + 0.2)), now, 0), "today 09:23");
         assert_eq!(time_words(&used(Sense::Camera, "a", begun, Some(begun + 30.0)), now, 0), "today 09:23, 30 s");
         assert_eq!(time_words(&used(Sense::Camera, "a", begun, Some(begun + 4020.0)), now, 0), "today 09:23 to 10:30, 1 h 7 min");
+    }
+
+    #[test]
+    fn the_time_line_begins_where_something_happened() {
+        let now = 1000.0 * DAY_S;
+        let ago = |days: f64| [used(Sense::Camera, "a", now - days * DAY_S, Some(now - days * DAY_S + 60.0))];
+        assert!(Span::with_something(&ago(2.0), now) == Span::Week);
+        assert!(Span::with_something(&ago(20.0), now) == Span::Month);
+        assert!(Span::with_something(&ago(94.0), now) == Span::Year);
+        assert!(Span::with_something(&[], now) == Span::Week);
     }
 
     #[test]
