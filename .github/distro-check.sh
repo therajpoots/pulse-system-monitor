@@ -30,7 +30,7 @@ doas() { "$@"; }
 commands=$(sed -n "/^<!-- $block -->\$/,/^\`\`\`\$/p" "$here/README.md" | sed -e '/^<!--/d' -e '/^```/d')
 [ -n "$commands" ] || { echo "the README has no block $block"; exit 1; }
 if [ -n "${PULSE_RELEASE:-}" ]; then
-    commands=$(printf '%s\n' "$commands" | sed -e "s#https://github.com/[^ ]*/releases/latest/download#$PULSE_RELEASE#g" -e "s#curl .*install.sh | sh#sh $here/install.sh#")
+    commands=$(printf '%s\n' "$commands" | sed -e "s#https://github.com/[^ ]*/releases/latest/download#$PULSE_RELEASE#g" -e "s#^(curl .*install.sh) | sh#sh $here/install.sh#")
 fi
 echo "--- $commands"
 export HOME=/tmp/home

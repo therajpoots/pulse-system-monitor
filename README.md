@@ -91,7 +91,7 @@ nix --extra-experimental-features "nix-command flakes" run github:therajpoots/pu
 
 <!-- any -->
 ```sh
-curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh
+(curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh || wget -qO- https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh) | sh
 ```
 
 [The script](install.sh) checks the fingerprint of the file, puts it into `~/.local/bin`, and asks for your password only when a library is missing that the package manager has to install.
@@ -132,7 +132,7 @@ The same lines bring a newer version. *Settings > Apps* takes it away, or `Get-A
 | `zypper` | `sudo zypper remove pulse-system-monitor` |
 | `pacman` | `sudo pacman -R pulse-system-monitor` |
 | `apk` | `doas apk del pulse-system-monitor` |
-| the script | `curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh \| sh -s -- --remove` |
+| the script | `(curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh \|\| wget -qO- https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh) \| sh -s -- --remove` |
 
 Your settings and the history stay in `~/.local/share/pulse` until you delete that folder.
 

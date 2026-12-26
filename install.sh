@@ -3,8 +3,9 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh
 #
-# The same line brings the newest version later. Only when a library is missing does it ask for the
-# password, and lets the package manager of the system install it. This takes Pulse away again:
+# Without curl it is "wget -qO-" in the place of "curl -fsSL". The same line brings the newest version
+# later. Only when a library is missing does it ask for the password, and lets the package manager of
+# the system install it. This takes Pulse away again:
 #
 #   curl -fsSL https://raw.githubusercontent.com/therajpoots/pulse-system-monitor/main/install.sh | sh -s -- --remove
 set -eu
