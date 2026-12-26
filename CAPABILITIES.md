@@ -85,7 +85,7 @@ What Windows wrote down: blue screens, power cuts, crashes, hung programs, drive
 
 ### Privacy
 
-Camera, microphone and location: which program used them, when and for how long, on a time line of a day, a week or a month, with a message the moment one starts. The same page checks the signature of every running program and lists those worth a look: not signed, signature broken or withdrawn, started from a temporary folder, sending all the time. None of this proves anything bad, and every entry says why it is there. Programs you know can be marked as known.
+Camera and microphone: which program uses them, since when and for how long, with a message the moment one starts, and a time line of the last day, week or month. Windows 10 and older versions of Windows 11 also tell who asked for the location and what happened while Pulse was closed; newer ones keep that list to themselves, and there Pulse sees every use that lasts longer than two or three seconds while it runs. The same page checks the signature of every running program and lists those worth a look: not signed, signature broken or withdrawn, started from a temporary folder, sending all the time. None of this proves anything bad, and every entry says why it is there. Programs you know can be marked as known.
 
 ### Alerts
 
@@ -163,7 +163,7 @@ Everything about the hardware, like CPU-Z: processor with caches and instruction
 | NVMe health log and identify data | wear, spare, errors, temperature, limits of the drive |
 | SMBIOS, CPUID, PCI | mainboard, memory modules, processor, link speeds |
 | Windows' event log | crashes, driver resets, hardware errors, updates, how long the starts took |
-| Windows' list of permissions | who used camera, microphone and location |
+| Recording sessions of the sound system, Windows' reports about its cameras, and its list of permissions where programs may read it | who uses the microphone and the camera; from the list also the location and what happened before |
 | Signatures of the program files | who vouches for a program |
 | Handles and pool memory of the kernel | what is never given back, and whose it is |
 | ARP, mDNS, NetBIOS, SSDP | the devices of the own network |

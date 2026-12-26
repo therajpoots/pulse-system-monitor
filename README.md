@@ -267,7 +267,7 @@ The PC that trains, the one in the living room, the server in the cellar: click 
 
 ### Camera, microphone and suspicious programs
 
-Which program used the camera, the microphone or your location, when, and for how long. A message appears the moment one starts. The same page lists programs that deserve a look: without a valid signature, started from a temporary folder, or sending without a pause.
+A message appears the moment a program switches the camera or the microphone on. Who it was, when and for how long stays on a time line of the last day, week or month. The same page lists programs that deserve a look: without a valid signature, started from a temporary folder, or sending without a pause.
 
 ![Who used camera and microphone during the week](docs/privacy.gif)
 

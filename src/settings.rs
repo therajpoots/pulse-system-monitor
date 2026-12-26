@@ -306,7 +306,7 @@ pub struct UserSettings {
     pub screen_goal_min: u32,
     pub screen_break_min: u32,
 
-    /// Write down which program uses camera, microphone and location; check the signatures of the
+    /// Write down which program uses camera and microphone; check the signatures of the
     /// programs that run; and the programs the user knows and does not want to hear about.
     pub privacy_on: bool,
     pub signatures_on: bool,

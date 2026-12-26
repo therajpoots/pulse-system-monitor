@@ -153,7 +153,7 @@ impl Tab {
             Tab::History => "Graphs of every reading, for minutes or for months.",
             Tab::Screen => "How long you used every program and every website.",
             Tab::Reliability => "Crashes, driver resets and hardware errors on a time line, and the weekly health report.",
-            Tab::Privacy => "Who used the camera, the microphone and the location, and which programs are worth a look.",
+            Tab::Privacy => "Who uses the camera and the microphone, and which programs are worth a look.",
             Tab::Alerts => "What Pulse told you, what it watches for, and how it reaches you.",
             Tab::Processes => "Every program with its CPU, GPU, memory and disk use.",
             Tab::Clean => "Junk files, the biggest folders, and cleaning on a schedule.",

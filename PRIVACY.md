@@ -9,7 +9,7 @@ Everything Pulse reads stays on your PC, in one folder: `Pulse-data` next to the
 - your settings, and a history of readings such as load, temperatures, network speed and frames per second
 - alerts, records of GPU jobs and of game sessions, and results of benchmarks
 - the time you spend with programs and websites, only if you switch the screen time on. Of a website only its name is kept, such as `youtube.com`, never the page or what you search for. Programs and websites can be left out. Private windows (InPrivate, Incognito) are not counted, and as long as it is not certain that a window is a normal one, nothing is written down
-- which program used the camera, the microphone or the location, and when. Windows and Linux know that anyway; Pulse only writes it down so that you can look it up. What camera and microphone pick up is never touched
+- which program used the camera or the microphone, and when; where Windows tells it, also the location. Pulse asks the system who is using them, and writes it down so that you can look it up. It never opens a camera or a microphone itself, and what they pick up is never touched
 - the names and addresses of the devices in your own network, so that a new one is noticed
 - the signatures of the programs that ran, so that an unsigned one is noticed. The files themselves are only read, never sent
 - the picture or report you save yourself, where you save it
