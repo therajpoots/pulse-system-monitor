@@ -66,6 +66,9 @@ pub fn format_value(v: f32, unit: &str, decimals: usize) -> String {
     }
     // nobody wants to read "-0.00"
     let v = if v.abs() < 0.5 * 0.1f32.powi(decimals as i32) { 0.0 } else { v };
+    if decimals == 0 && v >= 10_000.0 {
+        return format!("{}{}{unit}", crate::widgets::group_thousands(v.round() as u64), space_before(unit));
+    }
     format!("{v:.*}{}{unit}", decimals, space_before(unit))
 }
 

@@ -2,7 +2,6 @@
 //! everything about the chosen one beside them; adding another PC, and showing this one to it.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 
 use egui::{pos2, vec2, Align, Align2, FontId, Id, Layout, Rect, RichText, Sense, Ui, UiBuilder};
 
@@ -726,7 +725,7 @@ mod tests {
         assert_eq!(button_words("DESK", &peers::write(&[peer(1), peer(2)])), "DESK  \u{b7}  and 2 PCs");
         let mut seen = Seen::default();
         assert_eq!(name_of(&peer(1), &seen), "10.0.0.1:47617");
-        seen.vitals = Some(Arc::new(crate::vitals::samples::trainer()));
+        seen.vitals = Some(std::sync::Arc::new(crate::vitals::samples::trainer()));
         assert_eq!(name_of(&peer(1), &seen), "TRAINER");
         assert_eq!(name_of(&Peer { name: "Big one".to_owned(), ..peer(1) }, &seen), "Big one");
     }

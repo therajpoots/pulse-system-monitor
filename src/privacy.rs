@@ -163,15 +163,6 @@ impl Book {
         }
         news
     }
-
-    /// Seconds of use of one kind since a moment, by all programs together.
-    pub fn seconds(&self, sense: Sense, from: f64, now: f64) -> f64 {
-        self.uses.iter().filter(|used| used.sense == sense).map(|used| (used.until.unwrap_or(now) - used.since.max(from)).max(0.0)).sum()
-    }
-
-    pub fn count(&self, sense: Sense, from: f64) -> usize {
-        self.uses.iter().filter(|used| used.sense == sense && used.until.is_none_or(|until| until >= from)).count()
-    }
 }
 
 #[derive(Default)]
@@ -340,9 +331,6 @@ mod tests {
         assert_eq!(book.now().count(), 1);
         assert_eq!(book.follow(vec![used("a", 1020.0, Some(1080.0))], 1080.0), [News::Ended]);
         assert_eq!((book.uses.len(), book.now().count()), (2, 0));
-        assert_eq!(book.seconds(Sense::Camera, 0.0, 2000.0), 110.0);
-        assert_eq!(book.seconds(Sense::Camera, 1050.0, 2000.0), 30.0);
-        assert_eq!((book.count(Sense::Camera, 1000.0), book.count(Sense::Microphone, 0.0)), (1, 0));
     }
 
     #[test]

@@ -377,7 +377,9 @@ impl Follower {
 mod tests {
     use super::*;
     use crate::sources::charge::{Doing, Maker, Offer, Reach};
-    use crate::sources::{clocks, fans};
+    #[cfg(windows)]
+    use crate::sources::clocks;
+    use crate::sources::fans;
 
     fn laptop() -> StaticInfo {
         let reach = Reach { lowest: 40, highest: 95, only: &[], start: true, watched: true };
@@ -424,6 +426,8 @@ mod tests {
         assert_eq!(orders(wish(&set, &info), &State { fans: Some(fans), ..State::default() }), [Order::Fans(0)]);
     }
 
+    // nobody holds the clock on other systems
+    #[cfg(windows)]
     #[test]
     fn a_profile_brings_the_clock_of_the_card() {
         let info = StaticInfo { card_clocks: vec![2100, 1200, 300], ..laptop() };

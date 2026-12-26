@@ -520,10 +520,13 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
             Some(false) => "BATT".to_owned(),
             None => dash(),
         },
-        lines: vec![
-            format!("{} · GPU {}", if pw.overlay_mode.is_empty() { pw.plan_name.clone() } else { pw.overlay_mode.clone() }, pw.gpu_power_w.map(|g| format!("{g:.0} W")).unwrap_or_else(dash)),
+        lines: [
+            together([if pw.overlay_mode.is_empty() { pw.plan_name.clone() } else { pw.overlay_mode.clone() }, pw.gpu_power_w.map_or(String::new(), |g| format!("GPU {g:.0} W"))]),
             pw.battery.as_ref().and_then(|b| b.rate_mw).map(|r| format!("battery {:+.1} W", r as f32 / 1000.0)).unwrap_or_else(|| "draw not metered".to_owned()),
-        ],
+        ]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect(),
         color: if pw.ac_online == Some(true) { GREEN } else { AMBER },
         frac: pw.gpu_power_w.map(|g| g / 100.0),
         icon: Box::new(power_icon(pw.ac_online == Some(true), draw)),
