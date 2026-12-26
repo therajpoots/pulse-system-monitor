@@ -75,6 +75,7 @@ mod cleaner;
 mod commands;
 mod dashboard;
 mod components;
+mod courier;
 mod diagnostics;
 mod diskmap;
 mod engine;
@@ -104,6 +105,7 @@ mod netwindow;
 mod off_card;
 mod offscreen;
 mod offtimer;
+mod outage;
 mod overlay;
 mod owners;
 mod plot;
@@ -613,9 +615,9 @@ struct App {
     widget_only: bool,
     mode_since: Instant,
     /// Bar window fit-to-layout: extent of the tiles and settle detection.
-    bar_extent: Option<board::Extent>,
-    bar_last_size: Option<egui::Vec2>,
-    bar_settled_since: Option<Instant>,
+    /// The size of the bar that shows all of its tiles.
+    bar_wanted: Option<egui::Vec2>,
+    bar_fit: board::Fit,
     applied_scale: f32,
     /// Theme, accent and custom colour in use; None = set them again.
     applied_theme: Option<(String, usize, [u8; 3])>,
@@ -766,9 +768,8 @@ impl App {
             closing: false,
             widget_only: opts.tray && mode == Mode::Board,
             mode_since: Instant::now(),
-            bar_extent: None,
-            bar_last_size: None,
-            bar_settled_since: None,
+            bar_wanted: None,
+            bar_fit: Default::default(),
             applied_scale: scale,
             applied_theme,
             applied_on_top: on_top,
@@ -1125,28 +1126,15 @@ impl App {
     fn fit_bar(&mut self, ctx: &egui::Context) {
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         if self.mode != Mode::Bar || maximized || self.tab_state.board_edit || !self.placed || self.mode_since.elapsed() < Duration::from_secs(1) {
-            self.bar_settled_since = None;
+            self.bar_fit.forget();
             return;
         }
-        let Some(size) = ctx.input(|i| i.viewport().inner_rect).map(|r| r.size()) else {
-            return;
-        };
-        let now = Instant::now();
-        if Some(size) != self.bar_last_size {
-            self.bar_last_size = Some(size);
-            self.bar_settled_since = Some(now);
-        }
-        let settled = self.bar_settled_since.map(|t| now.duration_since(t) > Duration::from_millis(500)).unwrap_or(false);
-        if let (true, Some(extent)) = (settled, self.bar_extent) {
-            let monitor = self.monitor(ctx).unwrap_or(vec2(1920.0, 1080.0));
-            let wanted = vec2(
-                (extent.width + 20.0).clamp(240.0, (monitor.x - 16.0).max(240.0)),
-                (extent.height + 20.0 + 2.0 + 16.0).clamp(60.0, (monitor.y - 60.0).max(60.0)),
-            );
-            if (wanted - size).abs().max_elem() > 2.0 {
-                ctx.send_viewport_cmd(ViewportCommand::InnerSize(wanted));
-                self.bar_settled_since = None;
-            }
+        let size = ctx.input(|i| i.viewport().inner_rect).map(|r| r.size());
+        let (Some(size), Some(wanted)) = (size, self.bar_wanted) else { return };
+        let least = vec2(240.0, 60.0);
+        let most = (self.monitor(ctx).unwrap_or(vec2(1920.0, 1080.0)) - vec2(16.0, 60.0)).max(least);
+        if let Some(size) = self.bar_fit.next(size, wanted.clamp(least, most), Instant::now()) {
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         }
     }
 
@@ -1917,7 +1905,7 @@ impl eframe::App for App {
                     let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
                     let findings = self.tab_state.findings.clone();
                     let extent = board::show(&mut body_ui, body, BoardKind::Bar, &tab_ctx, &mut self.tab_state, &findings);
-                    self.bar_extent = Some(extent);
+                    self.bar_wanted = Some(extent.window(ctx.screen_rect().size(), body.size()));
                     ui.allocate_rect(body, Sense::hover());
                     self.resize_grip(ui, ctx, Rect::from_min_size(pos2(body.right() - 14.0, body.bottom() - 14.0), vec2(14.0, 14.0)));
                 }

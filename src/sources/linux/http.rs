@@ -14,6 +14,20 @@ pub struct Reply {
     pub body: String,
 }
 
+/// Why there is no answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoAnswer {
+    pub text: String,
+    /// The whole request was on its way, so the other side may have it all the same.
+    pub sent: bool,
+}
+
+impl From<NoAnswer> for String {
+    fn from(why: NoAnswer) -> String {
+        why.text
+    }
+}
+
 const AGENT: &str = concat!("Pulse/", env!("CARGO_PKG_VERSION"));
 
 /// A value between quotes, the way the settings of curl want it.
@@ -59,17 +73,21 @@ fn reason(code: Option<i32>, said: &str) -> String {
     }
 }
 
-fn ask(url: &str, headers: &[&str], body: Option<&str>) -> Result<Reply, String> {
-    let done = curl(url, headers, body, &["--max-time", "25", "-w", "\\n%{http_code}"])?.wait_with_output().map_err(|e| e.to_string())?;
+fn ask(url: &str, headers: &[&str], body: Option<&str>) -> Result<Reply, NoAnswer> {
+    let never = |text: String| NoAnswer { text, sent: false };
+    let done = curl(url, headers, body, &["--max-time", "40", "-w", "\\n%{http_code} %{size_upload}"]).map_err(never)?.wait_with_output().map_err(|e| never(e.to_string()))?;
     let text = String::from_utf8_lossy(&done.stdout).into_owned();
-    let (body, status) = text.rsplit_once('\n').unwrap_or(("", &text));
-    match status.trim().parse() {
-        Ok(status) if status > 0 => Ok(Reply { status, body: body.to_owned() }),
-        _ => Err(reason(done.status.code(), &String::from_utf8_lossy(&done.stderr))),
+    let (answer, numbers) = text.rsplit_once('\n').unwrap_or(("", &text));
+    let mut numbers = numbers.split(' ').map(|number| number.trim().parse::<f64>().unwrap_or(0.0));
+    let (status, sent) = (numbers.next().unwrap_or(0.0) as u32, numbers.next().unwrap_or(0.0));
+    if status > 0 {
+        return Ok(Reply { status, body: answer.to_owned() });
     }
+    let whole = body.is_some_and(|body| sent >= body.len() as f64);
+    Err(NoAnswer { text: reason(done.status.code(), &String::from_utf8_lossy(&done.stderr)), sent: whole })
 }
 
-pub fn post_json(url: &str, json: &str) -> Result<Reply, String> {
+pub fn post_json(url: &str, json: &str) -> Result<Reply, NoAnswer> {
     ask(url, &["Content-Type: application/json; charset=utf-8"], Some(json))
 }
 
@@ -84,7 +102,7 @@ pub fn get(url: &str, accept: &str) -> Result<Reply, String> {
             _ => Err("could not connect".to_owned()),
         };
     }
-    ask(url, &[&format!("Accept: {accept}")], None)
+    Ok(ask(url, &[&format!("Accept: {accept}")], None)?)
 }
 
 /// Hands the bytes of a file to `take`, piece by piece, until it says no.

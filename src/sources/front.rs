@@ -122,15 +122,24 @@ fn window_title(window: isize) -> String {
 /// Asks browsers on a thread of its own, since one that is busy lets the asker wait.
 struct Reader {
     ask: Sender<isize>,
-    told: Arc<Mutex<(isize, String)>>,
+    told: Arc<Mutex<Answer>>,
     /// The window that was asked last, its title then, and when.
     asked: (isize, String, Option<Instant>),
+}
+
+/// The website in a window; empty where there is none, in a private window, and where that is not sure.
+#[derive(Default)]
+struct Answer {
+    window: isize,
+    site: String,
+    /// The browser did not say whether the window is a private one.
+    unsure: bool,
 }
 
 impl Reader {
     fn start() -> Reader {
         let (ask, questions) = std::sync::mpsc::channel();
-        let told = Arc::new(Mutex::new((0, String::new())));
+        let told = Arc::new(Mutex::new(Answer::default()));
         let answers = Arc::clone(&told);
         let _ = std::thread::Builder::new().name("address bar".to_owned()).spawn(move || unsafe { read_along(questions, &answers) });
         Reader { ask, told, asked: (0, String::new(), None) }
@@ -140,17 +149,19 @@ impl Reader {
     /// another page or another tab is shown.
     fn site(&mut self, window: isize) -> String {
         const AGAIN: Duration = Duration::from_secs(20);
+        const SOON: Duration = Duration::from_secs(3);
         let title = window_title(window);
+        let (site, unsure) = self.told.lock().ok().filter(|told| told.window == window).map(|told| (told.site.clone(), told.unsure)).unwrap_or_default();
         let (last, before, at) = &self.asked;
-        if *last != window || *before != title || at.is_none_or(|at| at.elapsed() > AGAIN) {
+        if *last != window || *before != title || at.is_none_or(|at| at.elapsed() > if unsure { SOON } else { AGAIN }) {
             self.asked = (window, title, Some(Instant::now()));
             let _ = self.ask.send(window);
         }
-        self.told.lock().ok().filter(|told| told.0 == window).map(|told| told.1.clone()).unwrap_or_default()
+        site
     }
 }
 
-unsafe fn read_along(questions: Receiver<isize>, answers: &Mutex<(isize, String)>) {
+unsafe fn read_along(questions: Receiver<isize>, answers: &Mutex<Answer>) {
     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     let Ok(automation) = CoCreateInstance::<_, IUIAutomation2>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) else { return };
     let _ = automation.SetConnectionTimeout(1_500);
@@ -178,12 +189,20 @@ unsafe fn read_along(questions: Receiver<isize>, answers: &Mutex<(isize, String)
             },
             Some(page) => page,
         };
+        let answer = match page {
+            Page::At(address) => {
+                let private = is_private(&automation, window);
+                let site = if private == Some(false) { site_of(&address).unwrap_or_default() } else { String::new() };
+                Some(Answer { window, site, unsure: private.is_none() })
+            }
+            Page::Typing | Page::Gone => None,
+        };
         let Ok(mut told) = answers.lock() else { return };
-        match page {
-            Page::At(address) => *told = (window, if is_private(&automation, window) { String::new() } else { site_of(&address).unwrap_or_default() }),
+        match answer {
+            Some(answer) => *told = answer,
             // while somebody types, or in full screen, where no bar is to be seen, the last answer stays
-            Page::Typing | Page::Gone if told.0 == window => {}
-            _ => *told = (window, String::new()),
+            None if told.window == window => {}
+            None => *told = Answer { window, ..Answer::default() },
         }
     }
 }
@@ -247,26 +266,54 @@ unsafe fn find_bar(automation: &IUIAutomation2, window: isize) -> Option<IUIAuto
     second_best
 }
 
-/// Private windows say so in the name they give to screen readers.
-unsafe fn is_private(automation: &IUIAutomation2, window: isize) -> bool {
-    const WORDS: [&str; 18] = [
-        "incognito", "inkognito", "inc\u{f3}gnito", "\u{438}\u{43d}\u{43a}\u{43e}\u{433}\u{43d}\u{438}\u{442}\u{43e}", "inprivate", "private brows", "privater modus", "privates surfen",
-        "navigation priv", "navegaci\u{f3}n privada", "navega\u{e7}\u{e3}o an\u{f4}nima", "navega\u{e7}\u{e3}o privada", "gizli", "prywatne", "\u{30b7}\u{30fc}\u{30af}\u{30ec}\u{30c3}\u{30c8}",
-        "\u{65e0}\u{75d5}", "\u{7121}\u{75d5}", "\u{c2dc}\u{d06c}\u{b9bf}",
-    ];
-    let mut names = vec![window_title(window)];
-    if let Ok(root) = automation.ElementFromHandle(Window(window as *mut _)) {
-        names.extend(root.CurrentName().map(|name| name.to_string()));
-        // Chrome says it one step further inside
-        let inner = automation
-            .CreatePropertyCondition(UIA_ClassNamePropertyId, &windows::core::VARIANT::from("BrowserRootView"))
-            .and_then(|class| root.FindFirst(TreeScope_Children, &class))
-            .and_then(|view| view.CurrentName());
-        names.extend(inner.map(|name| name.to_string()));
+/// Whether a window is a private one. None: the browser did not answer, because it is busy or just begins,
+/// and then nothing may be written down.
+unsafe fn is_private(automation: &IUIAutomation2, window: isize) -> Option<bool> {
+    let title = window_title(window);
+    if says_private(&title) {
+        return Some(true);
     }
-    // only the end belongs to the browser, the beginning to the page
-    let ending = |text: &str| text.to_lowercase().chars().rev().take(60).collect::<Vec<_>>().into_iter().rev().collect::<String>();
-    names.iter().any(|name| WORDS.iter().any(|word| ending(name).contains(word)))
+    let root = automation.ElementFromHandle(Window(window as *mut _)).ok()?;
+    let name = root.CurrentName().ok()?.to_string();
+    if says_private(&name) {
+        return Some(true);
+    }
+    // Chrome and its relatives say it one step further inside
+    if !root.CurrentClassName().ok()?.to_string().starts_with("Chrome_WidgetWin") {
+        return Some(false);
+    }
+    let class = automation.CreatePropertyCondition(UIA_ClassNamePropertyId, &windows::core::VARIANT::from("BrowserRootView")).ok()?;
+    match root.FindFirst(TreeScope_Children, &class) {
+        Ok(view) => {
+            let inner = view.CurrentName().ok()?.to_string();
+            // a name that is empty says nothing: the browser has not got that far yet
+            (!inner.is_empty()).then(|| says_private(&inner) || has_a_sign(&title, &inner))
+        }
+        // there is no such part, as in some relatives of Chrome: the title has to do
+        Err(why) if why.code().is_ok() => Some(false),
+        Err(_) => None,
+    }
+}
+
+/// The words of the browsers in the languages most used. Only the end of a title belongs to the browser,
+/// the beginning to the page.
+fn says_private(title: &str) -> bool {
+    const WORDS: [&str; 20] = [
+        "incognito", "inkognito", "inc\u{f3}gnito", "\u{438}\u{43d}\u{43a}\u{43e}\u{433}\u{43d}\u{438}\u{442}\u{43e}", "inprivate", "private brows", "privater modus", "privates surfen",
+        "navigation priv", "navegaci\u{f3}n privada", "navega\u{e7}\u{e3}o an\u{f4}nima", "navega\u{e7}\u{e3}o privada", "gizli", "prywatne", "\u{30b7}\u{30fc}\u{30af}\u{30ec}\u{30c3}\u{30c8}", "\u{30d7}\u{30e9}\u{30a4}\u{30d9}\u{30fc}\u{30c8}",
+        "\u{65e0}\u{75d5}", "\u{7121}\u{75d5}", "\u{c2dc}\u{d06c}\u{b9bf}", "(private)",
+    ];
+    let small: Vec<char> = title.to_lowercase().chars().collect();
+    let ending: String = small[small.len().saturating_sub(60)..].iter().collect();
+    WORDS.iter().any(|word| ending.contains(word))
+}
+
+/// In every language Chrome puts a word in brackets behind the title of a private window (and of one for
+/// guests): "Page - Google Chrome (Incognito)" inside, "Page - Google Chrome" outside. The name of a
+/// profile stands there without them.
+fn has_a_sign(title: &str, inner: &str) -> bool {
+    let rest = inner.strip_prefix(title.trim()).unwrap_or("").trim();
+    !title.trim().is_empty() && rest.starts_with(['(', '\u{ff08}']) && rest.ends_with([')', '\u{ff09}'])
 }
 
 /// "https://www.youtube.com/watch?v=…" is youtube.com. Words somebody searches for, and pages of the
@@ -303,6 +350,25 @@ mod tests {
         for nothing in ["", "how to cook rice", "what is 3.5 inches", "edge://settings", "chrome://flags", "file:///C:/x.html", "about:blank", "rust", "a..b", ".com"] {
             assert_eq!(site_of(nothing), None, "{nothing}");
         }
+    }
+
+    #[test]
+    fn private_windows_give_themselves_away() {
+        for private in [
+            "Test - Google Chrome (Incognito)", "Test - [InPrivate] - Microsoft\u{200b} Edge", "Test \u{2014} Mozilla Firefox Private Browsing", "Test - Google Chrome (Inkognito)",
+            "Test - Brave (Private)", "Seite - Mozilla Firefox (Privater Modus)",
+        ] {
+            assert!(says_private(private), "{private}");
+        }
+        // a page may write about it, as long as its title is not all there is
+        let page = "How to open an incognito window on every computer, phone and tablet that you own at home - Google Chrome";
+        assert!(!says_private(page) && !says_private("Test - Google Chrome") && !says_private(""));
+        // any language
+        assert!(has_a_sign("Test - Google Chrome", "Test - Google Chrome (Yksityinen)") && has_a_sign("Test - Google Chrome", "Test - Google Chrome\u{ff08}\u{79c1}\u{ff09}"));
+        for open in ["Test - Google Chrome", "Test - Google Chrome - Anna (Work)", "Other - Google Chrome (1)", ""] {
+            assert!(!has_a_sign("Test - Google Chrome", open), "{open}");
+        }
+        assert!(!has_a_sign("", "(3) Inbox"));
     }
 
     #[test]
@@ -349,7 +415,7 @@ mod tests {
                 Some(Page::Typing) => "typing".to_owned(),
                 _ => "gone".to_owned(),
             };
-            println!("{words} after {:.1} ms, private: {}", begun.elapsed().as_secs_f64() * 1000.0, is_private(&automation, handle));
+            println!("{words} after {:.1} ms, private: {}", begun.elapsed().as_secs_f64() * 1000.0, is_private(&automation, handle).map_or("nobody knows", |private| if private { "true" } else { "false" }));
         }
     }
 }

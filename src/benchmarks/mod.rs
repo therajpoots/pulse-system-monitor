@@ -883,7 +883,7 @@ pub fn start(hub: &Hub, kinds: Vec<Kind>, ctx: egui::Context) {
         s.cancel = Arc::new(AtomicBool::new(false));
         s.live = Live { frame_seq: s.live.frame_seq, ..Live::default() };
         s.log.clear();
-        Arc::make_mut(&mut s.marks).begin();
+        Arc::make_mut(&mut s.marks).begin(kinds.len());
         (Arc::clone(&s.cancel), s.options, s.volume.clone(), s.gpu_loads.clone(), s.net_adapter.clone(), s.results.clone())
     };
     let kinds: Vec<Kind> = { hub.lock().unwrap().queue.clone() };

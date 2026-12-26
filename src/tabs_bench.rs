@@ -571,7 +571,7 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 if busy {
                     painter.circle_filled(pos2(rect.right() - 9.0, rect.top() + 9.0), 3.0, col.gamma_multiply(0.5 + 0.5 * ((t * 4.0).sin() as f32)));
                 } else if marks.is_unseen(*k) {
-                    let new = marks.new_in(*k);
+                    let new = marks.ran_in(*k);
                     let words = new.len().to_string();
                     badge(painter, pos2(rect.right() - badge_size(painter, &words).x + 3.0, rect.top() + 2.0), &words, GREEN, true, 0.0);
                     let names = new.iter().map(|test| test.label()).collect::<Vec<_>>().join(", ");

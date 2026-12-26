@@ -4,6 +4,8 @@
 //! layout floats up again (auto-arrange), so it re-flows when the window is
 //! reshaped into a bar, a square, a portrait or a landscape.
 
+use std::time::{Duration, Instant};
+
 use egui::{pos2, vec2, Align2, Color32, FontId, Id, Layout, Order, Pos2, Rect, RichText, Sense, Ui, UiBuilder, Vec2};
 
 use crate::dashboard::{self, panel};
@@ -367,6 +369,25 @@ fn grow(tiles: &mut [Tile]) {
     stretch(|t| t.h += 1);
 }
 
+/// How many columns the tiles take.
+fn width_of(tiles: &[Tile]) -> usize {
+    tiles.iter().map(|t| t.x + t.w).max().unwrap_or(1).max(1)
+}
+
+/// Arranges the tiles so that they fill a place of this size: the columns, and the width and height of a
+/// cell with the gap behind it.
+fn fill(tiles: &mut [Tile], place: Vec2, cell: f32) -> (usize, Vec2) {
+    let designed = width_of(tiles);
+    arrange(tiles, columns(place.x, cell, designed, false), None);
+    grow(tiles);
+    let cols = width_of(tiles);
+    let rows = tiles.iter().map(|t| t.y + t.h).max().unwrap_or(1).max(1);
+    let room = place + vec2(GAP, GAP);
+    let high = room.y / rows as f32;
+    // a board that is far too tall scrolls
+    (cols, vec2((room.x / cols as f32).min(cell * WIDEST), if high < cell * LOWEST { cell } else { high.min(cell * WIDEST) }))
+}
+
 #[derive(Clone, Copy)]
 struct Grid {
     cols: usize,
@@ -403,6 +424,56 @@ pub struct Extent {
     pub height: f32,
 }
 
+impl Extent {
+    /// The size of the window that shows all of it. What stands around the tiles is measured, not
+    /// guessed: a few points too little, and the window would get smaller and smaller.
+    pub fn window(&self, window: Vec2, board: Vec2) -> Vec2 {
+        window - board + vec2(self.width, self.height)
+    }
+}
+
+/// Resizes a window to its tiles: once it has been left alone for half a second, and never back to a
+/// size it has just come from.
+#[derive(Default)]
+pub struct Fit {
+    size: Vec2,
+    since: Option<Instant>,
+    asked: Option<Vec2>,
+    came_from: Vec<Vec2>,
+}
+
+impl Fit {
+    const PATIENCE: Duration = Duration::from_millis(500);
+    /// The window comes in whole pixels.
+    const NEAR: f32 = 2.0;
+
+    /// The tiles were changed, or somebody is about to.
+    pub fn forget(&mut self) {
+        *self = Fit::default();
+    }
+
+    /// Returns the size the window should get now.
+    pub fn next(&mut self, size: Vec2, wanted: Vec2, now: Instant) -> Option<Vec2> {
+        let near = |a: Vec2, b: Vec2| (a - b).abs().max_elem() <= Self::NEAR;
+        if self.since.is_none() || self.size != size {
+            if !self.asked.is_some_and(|asked| near(asked, size)) {
+                // somebody has pulled at an edge
+                self.came_from.clear();
+            }
+            (self.size, self.since, self.asked) = (size, Some(now), None);
+            return None;
+        }
+        let rested = self.since.is_some_and(|since| now.duration_since(since) > Self::PATIENCE);
+        let pointless = near(size, wanted) || self.asked.iter().chain(&self.came_from).any(|before| near(*before, wanted));
+        if !rested || pointless {
+            return None;
+        }
+        self.came_from.push(size);
+        self.asked = Some(wanted);
+        Some(wanted)
+    }
+}
+
 /// Draws the board for `kind` inside `rect` and handles edit-mode interaction.
 /// Returns the extent of the arranged tiles.
 pub fn show(ui: &mut Ui, rect: Rect, kind: BoardKind, cx: &TabCtx, state: &mut TabState, findings: &[Finding]) -> Extent {
@@ -433,21 +504,14 @@ pub fn show(ui: &mut Ui, rect: Rect, kind: BoardKind, cx: &TabCtx, state: &mut T
     let grid = match kind {
         BoardKind::Widget | BoardKind::Bar => {
             let cell = state.settings.board_cell.max(40.0);
-            let designed = tiles.iter().map(|t| t.x + t.w).max().unwrap_or(1).max(1);
-            let mut cols = columns(body.width(), cell, designed, editing);
-            arrange(&mut tiles, cols, pinned);
-            let room = body.size() + vec2(GAP, GAP);
-            let pitch = if editing {
+            let (cols, pitch) = if editing {
+                let cols = columns(body.width(), cell, width_of(&tiles), true);
+                arrange(&mut tiles, cols, pinned);
                 // heights that do not depend on the rows: they would change under the hand that drags
-                let wide = room.x / cols as f32;
-                vec2(wide, wide.clamp(cell * LOWEST, cell * 1.2))
+                let wide = (body.width() + GAP) / cols as f32;
+                (cols, vec2(wide, wide.clamp(cell * LOWEST, cell * 1.2)))
             } else {
-                grow(&mut tiles);
-                cols = tiles.iter().map(|t| t.x + t.w).max().unwrap_or(1).max(1);
-                let rows = tiles.iter().map(|t| t.y + t.h).max().unwrap_or(1).max(1);
-                let high = room.y / rows as f32;
-                // a board that is far too tall scrolls
-                vec2((room.x / cols as f32).min(cell * WIDEST), if high < cell * LOWEST { cell } else { high.min(cell * WIDEST) })
+                fill(&mut tiles, body.size(), cell)
             };
             Grid { cols, cell: pitch - vec2(GAP, GAP), origin: body.min }
         }
@@ -968,6 +1032,49 @@ mod tests {
             }
         }
         assert_eq!(standard(BoardKind::Widget, 300.0), "full");
+    }
+
+    /// The window of the widget as it was reported: it crept together and jumped apart, for ever.
+    #[test]
+    fn the_window_comes_to_rest() {
+        let layout = "chip/cpu:0:1:2:1,chip/memory:0:0:2:1,chip/gpu1:2:0:2:1,chip/power:2:2:2:1,chip/network:0:2:2:1,chip/gpu0:2:1:2:1,battery:0:3:4:1";
+        let layouts = [layout.to_owned(), serialize(&default_layout(BoardKind::Widget, "full", 2)), serialize(&default_layout(BoardKind::Widget, "compact", 1)), "clock:0:0:2:1".to_owned()];
+        let (around, begun) = (vec2(16.0, 45.0), Instant::now());
+        for text in &layouts {
+            for (width, height, cell) in [(342.0, 306.0, 76.0), (342.0, 120.0, 76.0), (240.0, 900.0, 76.0), (1_500.0, 300.0, 76.0), (700.0, 520.0, 120.0), (612.0, 180.0, 56.0)] {
+                for scale in [1.0, 1.25, 1.5] {
+                    let (mut window, mut fit) = (vec2(width, height), Fit::default());
+                    let mut sizes = vec![window];
+                    for step in 0..400 {
+                        let mut tiles = parse(text);
+                        let (cols, pitch) = fill(&mut tiles, window - around, cell);
+                        let rows = tiles.iter().map(|t| t.y + t.h).max().unwrap_or(1);
+                        let extent = Extent { width: cols as f32 * pitch.x - GAP, height: rows as f32 * pitch.y - GAP };
+                        let wanted = extent.window(window, window - around).max(vec2(240.0, 120.0));
+                        if let Some(size) = fit.next(window, wanted, begun + Duration::from_millis(step * 100)) {
+                            window = (size * scale).round() / scale;
+                            sizes.push(window);
+                        }
+                    }
+                    assert!(sizes.len() <= 3, "{text} in {width} x {height}: {sizes:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_is_not_sent_back_and_forth() {
+        let (small, large, begun) = (vec2(300.0, 200.0), vec2(300.0, 300.0), Instant::now());
+        let at = |ms: u64| begun + Duration::from_millis(ms);
+        let mut fit = Fit::default();
+        assert_eq!((fit.next(small, large, at(0)), fit.next(small, large, at(300))), (None, None));
+        assert_eq!(fit.next(small, large, at(600)), Some(large));
+        // it takes a moment to follow
+        assert_eq!(fit.next(small, large, at(616)), None);
+        assert_eq!((fit.next(large, small, at(700)), fit.next(large, small, at(9_000))), (None, None));
+        // somebody pulls at an edge: from now on it may
+        let pulled = vec2(300.0, 260.0);
+        assert_eq!((fit.next(pulled, small, at(9_100)), fit.next(pulled, small, at(9_700))), (None, Some(small)));
     }
 
     #[test]

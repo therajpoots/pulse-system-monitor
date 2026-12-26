@@ -46,8 +46,7 @@ pub struct WidgetShared {
     /// Set by the window's pin button; the main window persists it.
     pub on_top_changed: Option<bool>,
     hwnd: Option<isize>,
-    last_size: Option<Vec2>,
-    size_settled_since: Option<Instant>,
+    fit: board::Fit,
     last_frame: Instant,
     tempo: Tempo,
 }
@@ -73,8 +72,7 @@ impl WidgetShared {
             close_requested: false,
             on_top_changed: None,
             hwnd: None,
-            last_size: None,
-            size_settled_since: None,
+            fit: Default::default(),
             last_frame: Instant::now(),
             tempo: Tempo::default(),
         }
@@ -184,16 +182,8 @@ fn paint(ctx: &egui::Context, class: ViewportClass, shared: &Arc<Mutex<Shared>>,
     }
     let interval = guard.interval_ms;
     let still = covered(guard.hwnd);
-    // settle detection for the fit-to-layout step (the user may be dragging an edge)
-    let now = Instant::now();
-    let current_size = guard.inner_size;
-    if current_size != guard.last_size {
-        guard.last_size = current_size;
-        guard.size_settled_since = Some(now);
-    }
-    let settled = guard.size_settled_since.map(|t| now.duration_since(t) > Duration::from_millis(500)).unwrap_or(false);
     let WidgetShared { settings, state, findings, utc_offset, elevated, args, monitor, want_fps, close_requested, on_top_changed, .. } = &mut *guard;
-    let mut extent = board::Extent::default();
+    let mut wanted = None;
     let mut on_top = settings.widget_on_top;
     let cx = TabCtx {
         snap: &snap,
@@ -280,7 +270,8 @@ fn paint(ctx: &egui::Context, class: ViewportClass, shared: &Arc<Mutex<Shared>>,
 
         let body = Rect::from_min_size(pos2(strip.left(), strip.bottom() + 4.0), vec2(strip.width(), (ui.available_height() - 4.0).max(40.0)));
         let mut body_ui = ui.new_child(UiBuilder::new().max_rect(body).layout(Layout::top_down(egui::Align::Min)));
-        extent = board::show(&mut body_ui, body, BoardKind::Widget, &cx, state, findings);
+        let extent = board::show(&mut body_ui, body, BoardKind::Widget, &cx, state, findings);
+        wanted = Some(extent.window(ctx.screen_rect().size(), body.size()));
         ui.allocate_rect(body, Sense::hover());
 
         // resize grip
@@ -311,22 +302,17 @@ fn paint(ctx: &egui::Context, class: ViewportClass, shared: &Arc<Mutex<Shared>>,
     }
     if let Some(size) = guard.state.actions.resize_window.take() {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
-        guard.size_settled_since = None;
+        guard.fit.forget();
     }
     guard.state.actions = Default::default();
-    // fit the window to its tiles (no blank space) once the user has stopped
-    // resizing and is not editing; the width the user chose decides how tiles wrap
-    if settled && !guard.state.board_edit && class != ViewportClass::Embedded {
-        if let Some(size) = guard.inner_size {
-            let monitor = guard.monitor;
-            let wanted = vec2(
-                (extent.width + 16.0).clamp(240.0, (monitor.x - 16.0).max(240.0)),
-                (extent.height + STRIP_H + 4.0 + 12.0).clamp(120.0, (monitor.y - 60.0).max(120.0)),
-            );
-            if (wanted - size).abs().max_elem() > 2.0 {
-                ctx.send_viewport_cmd(ViewportCommand::InnerSize(wanted));
-                guard.size_settled_since = None;
-            }
+    // fit the window to its tiles (no blank space) once the user has stopped resizing and is not
+    // editing; the width the user chose decides how tiles wrap
+    if guard.state.board_edit || class == ViewportClass::Embedded {
+        guard.fit.forget();
+    } else if let (Some(size), Some(wanted)) = (guard.inner_size, wanted) {
+        let most = (guard.monitor - vec2(16.0, 60.0)).max(vec2(240.0, 120.0));
+        if let Some(size) = guard.fit.next(size, wanted.clamp(vec2(240.0, 120.0), most), Instant::now()) {
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         }
     }
     theme::repaint_in(ctx, Duration::from_millis(interval.max(250)));

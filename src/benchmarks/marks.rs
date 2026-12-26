@@ -38,6 +38,8 @@ pub struct Marks {
     fresh: Vec<(Test, String)>,
     /// Sections with something new that nobody has looked at yet.
     unseen: Vec<Kind>,
+    /// How many sections the newest run went through.
+    sections: usize,
 }
 
 impl Marks {
@@ -50,27 +52,44 @@ impl Marks {
         self.latest.get(&(test, on.to_owned())).map(|when| Age::Old(*when))
     }
 
+    /// New numbers are only marked where they stand between older ones. After a run of the whole section
+    /// everything is new, and a badge on every line would show nobody where to look.
     fn is_new(&self, test: Test, on: &str) -> bool {
-        self.fresh.iter().any(|(t, o)| *t == test && o == on)
+        self.partly(test.kind()) && self.fresh.iter().any(|(t, o)| *t == test && o == on)
+    }
+
+    /// The newest run has measured some tests of a section and left others as they were.
+    fn partly(&self, kind: Kind) -> bool {
+        let is_fresh = |place: &(Test, String)| self.fresh.contains(place);
+        let mut known = self.latest.keys().filter(|(test, _)| test.kind() == kind);
+        self.fresh.iter().any(|(test, _)| test.kind() == kind) && known.any(|place| !is_fresh(place))
     }
 
     /// The tests of a section that the newest run has measured, each once.
-    pub fn new_in(&self, kind: Kind) -> Vec<Test> {
+    pub fn ran_in(&self, kind: Kind) -> Vec<Test> {
         kind.tests().into_iter().filter(|test| self.fresh.iter().any(|(t, _)| t == test)).collect()
     }
 
-    /// When the newest run was through with a section; 0 when it has brought nothing there.
-    pub fn newest(&self, kind: Kind) -> f64 {
-        self.fresh.iter().filter(|(test, _)| test.kind() == kind).filter_map(|place| self.latest.get(place)).copied().fold(0.0, f64::max)
+    /// The same, where they stand between older numbers.
+    pub fn new_in(&self, kind: Kind) -> Vec<Test> {
+        if self.partly(kind) { self.ran_in(kind) } else { Vec::new() }
     }
 
+    /// When the newest run was through with a section that has marks; 0 when there are none.
+    pub fn newest(&self, kind: Kind) -> f64 {
+        let fresh = self.fresh.iter().filter(|(test, _)| self.partly(kind) && test.kind() == kind);
+        fresh.filter_map(|place| self.latest.get(place)).copied().fold(0.0, f64::max)
+    }
+
+    /// Whether a section calls for a look: some of its tests are new, or it is one of a few that ran.
     pub fn is_unseen(&self, kind: Kind) -> bool {
-        self.unseen.contains(&kind)
+        const FEW: usize = 2;
+        self.unseen.contains(&kind) && (self.sections <= FEW || self.partly(kind))
     }
 
     /// New results that nobody has looked at yet, over all sections.
     pub fn unseen(&self) -> usize {
-        self.unseen.iter().map(|kind| self.new_in(*kind).len()).sum()
+        self.unseen.iter().filter(|kind| self.is_unseen(**kind)).map(|kind| self.ran_in(*kind).len()).sum()
     }
 
     /// The numbers of a section are not all from the same run.
@@ -104,10 +123,11 @@ impl Marks {
 
     // ---- changes ----
 
-    /// A run begins: what the last one brought is no longer new.
-    pub fn begin(&mut self) {
+    /// A run through so many sections begins: what the last one brought is no longer new.
+    pub fn begin(&mut self, sections: usize) {
         self.fresh.clear();
         self.unseen.clear();
+        self.sections = sections;
     }
 
     pub fn seen(&mut self, kind: Kind) {
@@ -278,7 +298,7 @@ mod tests {
         assert_eq!((marks.len(), marks[0].value, marks[0].how.clone()), (1, 55.0, "8 threads".to_owned()));
 
         let mut all = Marks::from_results(&before, &Results::default());
-        all.begin();
+        all.begin(1);
         all.add(Kind::Cpu, ran, marks);
         assert_eq!(all.age(Test::CpuRender, ""), Some(Age::New));
         assert_eq!(all.age(Test::CpuRaster, ""), Some(Age::Old(1000.0)));
@@ -289,8 +309,29 @@ mod tests {
         // looked at: the mark on the section goes, the badges on the results stay until the next run
         all.seen(Kind::Cpu);
         assert_eq!((all.unseen(), all.age(Test::CpuRender, "")), (0, Some(Age::New)));
-        all.begin();
+        all.begin(1);
         assert!(matches!(all.age(Test::CpuRender, ""), Some(Age::Old(_))));
+    }
+
+    #[test]
+    fn a_whole_section_needs_no_marks() {
+        let (before, after) = (cpu(1000.0, 50.0, 14.0), cpu(5000.0, 55.0, 15.0));
+        let everything = options(&Test::ALL);
+        let old = Marks::from_results(&before, &Results::default());
+        let run = |sections: usize| {
+            let mut marks = old.clone();
+            marks.begin(sections);
+            let (ran, new) = measured(&before, &after, Kind::Cpu, &everything, "", false);
+            marks.add(Kind::Cpu, ran, new);
+            marks
+        };
+        let all = run(6);
+        assert!(matches!(all.age(Test::CpuRender, ""), Some(Age::Old(when)) if when > 1000.0));
+        assert_eq!((all.new_in(Kind::Cpu), all.unseen(), all.is_unseen(Kind::Cpu), all.newest(Kind::Cpu)), (vec![], 0, false, 0.0));
+        assert!(!all.mixed(Kind::Cpu));
+        // one section alone: its button says that something came, its lines carry no badges
+        let one = run(1);
+        assert!(one.is_unseen(Kind::Cpu) && one.unseen() > 0 && one.new_in(Kind::Cpu).is_empty());
     }
 
     #[test]

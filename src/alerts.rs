@@ -3,17 +3,17 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
+use crate::courier::{self, valid_token};
+use crate::outage::{self, News};
 use crate::settings::UserSettings;
 use crate::snapshot::Snapshot;
-use crate::sources::http::{self, json_string};
+use crate::sources::http;
 use crate::sources::{eventlog, win};
 use crate::theme::fmt_temp;
 use crate::training::{self, Event, Outcome, Record};
-use crate::when;
 use crate::widgets::{fmt_bytes, fmt_duration, fmt_energy, fmt_money};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -117,11 +117,19 @@ pub enum Channel {
     Discord,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Went {
+    Sent,
+    /// It went out, but no answer came, and the service cannot be asked whether it has it.
+    Unsure,
+    Failed(String),
+}
+
 /// How the last message through a channel went.
 #[derive(Clone, Debug, Default)]
 pub struct Delivery {
     pub at: f64,
-    pub result: Option<Result<(), String>>,
+    pub went: Option<Went>,
     pub sending: bool,
     /// Messages that wait for the internet to come back.
     pub waiting: usize,
@@ -133,16 +141,33 @@ struct Watch {
     since: Option<f64>,
     told: bool,
     last: Option<f64>,
+    /// How often it was told without a long pause in between.
+    times: i32,
 }
 
 const COOLDOWN_S: f64 = 600.0;
+/// After so long without it, it counts as something new.
+const FORGOTTEN_S: f64 = 6.0 * 3600.0;
 
 impl Watch {
+    /// One that goes on where the list of alerts ends: Pulse was started again in between.
+    fn after(log: &[Entry], title: &str, now: f64) -> Watch {
+        let lately = || log.iter().take_while(|entry| now - entry.t < FORGOTTEN_S).filter(|entry| entry.told && entry.title == title);
+        Watch { last: lately().next().map(|entry| entry.t), times: lately().count() as i32, ..Watch::default() }
+    }
+
+    /// What keeps coming back is told less and less: after 10, 30, 90 and 270 minutes.
+    fn pause(&self) -> f64 {
+        COOLDOWN_S * 3f64.powi((self.times - 1).clamp(0, 3))
+    }
+
     fn check(&mut self, on: bool, clear: bool, hold_s: f64, now: f64) -> bool {
         if on {
             let since = *self.since.get_or_insert(now);
-            let rested = self.last.map(|t| now - t >= COOLDOWN_S).unwrap_or(true);
+            let rested = self.last.is_none_or(|t| now - t >= self.pause());
             if !self.told && now - since >= hold_s && rested {
+                let new = self.last.is_none_or(|t| now - t > FORGOTTEN_S);
+                self.times = if new { 1 } else { self.times + 1 };
                 self.told = true;
                 self.last = Some(now);
                 return true;
@@ -157,10 +182,10 @@ impl Watch {
     }
 }
 
-struct Job {
-    entry: Entry,
+pub struct Job {
+    pub entry: Entry,
     /// A test through one channel, whatever is switched on.
-    only: Option<Channel>,
+    pub only: Option<Channel>,
 }
 
 #[derive(Default)]
@@ -178,6 +203,7 @@ pub struct State {
     checked_scripts: f64,
     last_tick: f64,
     internet_seen: bool,
+    line: outage::Line,
     outbox: Option<Sender<Job>>,
 }
 
@@ -276,7 +302,7 @@ fn send(st: &mut State, hub: &Hub, job: Job) {
     if st.outbox.is_none() {
         let (sender, receiver) = std::sync::mpsc::channel();
         let hub = Arc::clone(hub);
-        if std::thread::Builder::new().name("alerts".to_owned()).spawn(move || courier(receiver, hub)).is_ok() {
+        if std::thread::Builder::new().name("alerts".to_owned()).spawn(move || courier::run(receiver, hub)).is_ok() {
             st.outbox = Some(sender);
         }
     }
@@ -435,13 +461,14 @@ fn evaluate(st: &mut State, snap: &Snapshot, set: &UserSettings, training_active
         for w in st.watches.values_mut().filter(|w| !w.told) {
             w.since = None;
         }
+        st.line.slept(now);
     }
     st.last_tick = now;
     let log = &st.log;
     // conditions that last for days are told once a day / once a week, also across restarts
     let told_lately = |title: &str, seconds: f64| log.iter().take_while(|e| now - e.t < seconds).any(|e| e.told && e.title == title);
     let watches = &mut st.watches;
-    let mut watch = |key: String, on: bool, clear: bool, hold: f64| watches.entry(key).or_default().check(on, clear, hold, now);
+    let mut watch = |key: String, title: &str, on: bool, clear: bool, hold: f64| watches.entry(key).or_insert_with(|| Watch::after(log, title, now)).check(on, clear, hold, now);
 
     for (i, gpu) in snap.gpus.iter().enumerate() {
         let name = crate::tabs::short_gpu_name(&gpu.name);
@@ -449,13 +476,13 @@ fn evaluate(st: &mut State, snap: &Snapshot, set: &UserSettings, training_active
         // the "dedicated" memory of an integrated GPU is a token 128 MB and always full
         if let (Some(used), true) = (used, total >= 1 << 30) {
             let pct = used as f32 / total as f32 * 100.0;
-            if watch(format!("vram{i}"), pct >= set.alert_vram_pct, pct < set.alert_vram_pct - 3.0, 60.0) {
+            if watch(format!("vram{i}"), "GPU memory nearly full", pct >= set.alert_vram_pct, pct < set.alert_vram_pct - 3.0, 60.0) {
                 out.push(entry(now, "vram", Level::Warn, "GPU memory nearly full", format!("{name}: {} of {} in use ({pct:.0} %). The next allocation can fail with \"out of memory\".", fmt_bytes(used), fmt_bytes(total))));
             }
         }
         if let Some(n) = &gpu.nvml {
             if let Some(t) = n.temp.map(|t| t as f32) {
-                if watch(format!("gpu_hot{i}"), t >= set.alert_gpu_c, t < set.alert_gpu_c - 4.0, 30.0) {
+                if watch(format!("gpu_hot{i}"), "GPU too hot", t >= set.alert_gpu_c, t < set.alert_gpu_c - 4.0, 30.0) {
                     let slows = n.temp_slowdown.map(|s| format!(" It slows itself down from {}.", fmt_temp(s as f32, 0))).unwrap_or_default();
                     out.push(entry(now, "gpu_hot", Level::Warn, "GPU too hot", format!("{name} is at {}, your limit is {}.{slows}", fmt_temp(t, 0), fmt_temp(set.alert_gpu_c, 0))));
                 }
@@ -463,12 +490,12 @@ fn evaluate(st: &mut State, snap: &Snapshot, set: &UserSettings, training_active
         }
     }
     if let Some(t) = snap.cpu.temp_c {
-        if watch("cpu_hot".to_owned(), t >= set.alert_cpu_c, t < set.alert_cpu_c - 4.0, 60.0) {
+        if watch("cpu_hot".to_owned(), "Processor too hot", t >= set.alert_cpu_c, t < set.alert_cpu_c - 4.0, 60.0) {
             out.push(entry(now, "cpu_hot", Level::Warn, "Processor too hot", format!("{} for a minute, your limit is {}. Check the fan and the air vents.", fmt_temp(t, 0), fmt_temp(set.alert_cpu_c, 0))));
         }
     }
     let ram = snap.mem.load_pct;
-    if watch("ram".to_owned(), ram >= set.alert_ram_pct, ram < set.alert_ram_pct - 3.0, 60.0) {
+    if watch("ram".to_owned(), "Memory nearly full", ram >= set.alert_ram_pct, ram < set.alert_ram_pct - 3.0, 60.0) {
         let mut top: Vec<_> = snap.processes.iter().filter(|p| p.pid > 4).collect();
         top.sort_by(|a, b| b.ws_private.cmp(&a.ws_private));
         let top: Vec<String> = top.iter().take(2).map(|p| format!("{} {}", p.name, fmt_bytes(p.ws_private))).collect();
@@ -479,8 +506,8 @@ fn evaluate(st: &mut State, snap: &Snapshot, set: &UserSettings, training_active
         let (Some(free_mb), true) = (v.free_mb, win::is_volume(&v.name)) else { continue };
         let free = free_mb / 1024.0;
         let limit = set.alert_disk_gb as f64;
-        if watch(format!("disk{}", v.name), free < limit, free > limit * 1.15 + 0.5, 20.0) {
-            let title = format!("Drive {} is nearly full", v.name);
+        let title = format!("Drive {} is nearly full", v.name);
+        if watch(format!("disk{}", v.name), &title, free < limit, free > limit * 1.15 + 0.5, 20.0) {
             let lately = told_lately(&title, 86_400.0);
             let mut e = entry(now, "disk_low", Level::Warn, title, format!("{free:.1} GB left, your limit is {limit:.0} GB. The Clean tab shows what can go."));
             e.told = !lately;
@@ -496,12 +523,18 @@ fn evaluate(st: &mut State, snap: &Snapshot, set: &UserSettings, training_active
             st.internet_seen |= answer;
             // a network that never lets a ping through is not an outage
             if st.internet_seen && q.sent >= 3 {
-                let down_since = st.watches.get("net").filter(|w| w.told).and_then(|w| w.since);
-                if st.watches.entry("net".to_owned()).or_default().check(!answer, answer, set.alert_net_secs as f64, now) {
-                    out.push(entry(now, "net_down", Level::Warn, "Internet connection lost", format!("No answer from {} for {:.0} seconds.", q.target, set.alert_net_secs)));
-                } else if let (Some(since), true) = (down_since, answer) {
-                    out.push(entry(now, "net_down", Level::Good, "Internet is back", format!("It was gone for {}.", spell(now - since))));
-                }
+                let news = st.line.tick(answer, set.alert_net_secs as f64, now, || outage::second_question(&q.target));
+                out.extend(news.map(|news| {
+                    let (level, title, text) = match news {
+                        News::Lost => (Level::Warn, "Internet connection lost", format!("No answer from {} for {:.0} seconds.", q.target, set.alert_net_secs)),
+                        News::Back(seconds) => (Level::Good, "Internet is back", format!("It was gone for {}.", spell(seconds))),
+                        News::ComesAndGoes { times, seconds } => {
+                            (Level::Warn, "The internet comes and goes", format!("It was gone {times} times within {}. Pulse says no more about it until it has held for an hour.", spell(seconds)))
+                        }
+                        News::Steady => (Level::Good, "The internet holds again", "No outage for an hour.".to_owned()),
+                    };
+                    entry(now, "net_down", level, title, text)
+                }));
             }
         }
     }
@@ -538,165 +571,7 @@ fn evaluate(st: &mut State, snap: &Snapshot, set: &UserSettings, training_active
     }
 }
 
-// ---- telling the user -----------------------------------------------------------------
-
-/// Hours (local) in which no sound is made.
-fn is_quiet(now: f64, utc_offset: i64, from: u32, to: u32) -> bool {
-    let hour = when::civil(now, utc_offset).hour;
-    match from.cmp(&to) {
-        std::cmp::Ordering::Equal => false,
-        std::cmp::Ordering::Less => (from..to).contains(&hour),
-        std::cmp::Ordering::Greater => hour >= from || hour < to,
-    }
-}
-
-struct Failure {
-    text: String,
-    /// Worth another try later (no internet, too many messages).
-    again: bool,
-}
-
-/// Address and body of the message for a phone service.
-fn letter(channel: Channel, set: &UserSettings, title: &str, text: &str, level: Level) -> Result<(String, String), String> {
-    match channel {
-        Channel::Ntfy => {
-            if set.ntfy_topic.trim().is_empty() {
-                return Err("no topic chosen yet".to_owned());
-            }
-            let (tag, priority) = match level {
-                Level::Good => ("white_check_mark", 3),
-                Level::Info => ("information_source", 3),
-                Level::Warn => ("warning", 4),
-                Level::Bad => ("rotating_light", 4),
-            };
-            let body = format!("{{\"topic\":{},\"title\":{},\"message\":{},\"priority\":{priority},\"tags\":[\"{tag}\"]}}", json_string(set.ntfy_topic.trim()), json_string(title), json_string(text));
-            Ok((format!("{}/", set.ntfy_server.trim().trim_end_matches('/')), body))
-        }
-        Channel::Telegram => {
-            let token = set.telegram_token.trim();
-            if !valid_token(token) {
-                return Err("the bot token is missing or incomplete".to_owned());
-            }
-            if set.telegram_chat.trim().is_empty() {
-                return Err("no chat yet: press \"Find my chat\"".to_owned());
-            }
-            let body = format!("{{\"chat_id\":{},\"text\":{}}}", json_string(set.telegram_chat.trim()), json_string(&format!("{title}\n{text}")));
-            Ok((format!("https://api.telegram.org/bot{token}/sendMessage"), body))
-        }
-        Channel::Discord => {
-            let url = set.discord_url.trim();
-            let known = ["https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/", "https://ptb.discord.com/api/webhooks/", "https://canary.discord.com/api/webhooks/"];
-            if !known.iter().any(|k| url.starts_with(k)) {
-                return Err("this is not a Discord webhook address".to_owned());
-            }
-            let body = format!("{{\"username\":\"Pulse\",\"content\":{},\"allowed_mentions\":{{\"parse\":[]}}}}", json_string(&format!("**{title}**\n{text}")));
-            Ok((url.to_owned(), body))
-        }
-        Channel::Windows | Channel::Sound => Err(String::new()),
-    }
-}
-
-fn valid_token(token: &str) -> bool {
-    token.split_once(':').map(|(bot, key)| bot.len() >= 6 && bot.bytes().all(|b| b.is_ascii_digit()) && key.len() >= 20 && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')).unwrap_or(false)
-}
-
-fn phone(channel: Channel, set: &UserSettings, e: &Entry, now: f64, utc_offset: i64) -> Result<(), Failure> {
-    let host = std::env::var("COMPUTERNAME").unwrap_or_default();
-    // a message that had to wait says when it happened
-    let late = if now - e.t > 90.0 { format!(" ({})", when::time(e.t, utc_offset)) } else { String::new() };
-    let text = format!("{}{late}\n{host}", e.text);
-    let (url, body) = letter(channel, set, &e.title, &text, e.level).map_err(|text| Failure { text, again: false })?;
-    let reply = http::post_json(&url, &body).map_err(|text| Failure { text, again: true })?;
-    if (200..300).contains(&reply.status) {
-        return Ok(());
-    }
-    let said = ["description", "error", "message"].iter().find_map(|k| http::json_field(&reply.body, k)).unwrap_or_else(|| "no reason given".to_owned());
-    Err(Failure { text: format!("refused: {said} ({})", reply.status), again: reply.status == 429 || reply.status >= 500 })
-}
-
-fn unix_now() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
-
-/// Own thread: sounds take a second and the internet may take long or be gone.
-fn courier(inbox: Receiver<Job>, hub: Hub) {
-    const GIVE_UP_S: f64 = 3600.0;
-    let utc_offset = crate::sources::win::local_utc_offset_seconds();
-    let mut waiting: Vec<(Channel, Entry)> = Vec::new();
-    let note = |channel: Channel, change: &dyn Fn(&mut Delivery)| {
-        if let Ok(mut st) = hub.lock() {
-            change(st.channels.entry(channel).or_default());
-        }
-        if let Some(services) = crate::engine::get() {
-            services.ctx.request_repaint_of(egui::ViewportId::ROOT);
-        }
-    };
-    loop {
-        let job = if waiting.is_empty() {
-            match inbox.recv() {
-                Ok(job) => Some(job),
-                Err(_) => return,
-            }
-        } else {
-            match inbox.recv_timeout(Duration::from_secs(60)) {
-                Ok(job) => Some(job),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-        };
-        let set = crate::engine::settings();
-        let mut post: Vec<(Channel, Entry)> = Vec::new();
-        if let Some(job) = job {
-            let wanted = |channel: Channel| match job.only {
-                Some(only) => only == channel,
-                None => match channel {
-                    Channel::Windows => set.alert_notify,
-                    Channel::Sound => set.alert_sound != "off" && !is_quiet(unix_now(), utc_offset, set.alert_quiet_from, set.alert_quiet_to),
-                    Channel::Ntfy => set.ntfy_on,
-                    Channel::Telegram => set.telegram_on,
-                    Channel::Discord => set.discord_on,
-                },
-            };
-            if wanted(Channel::Windows) {
-                crate::tray::notify(&job.entry.title, &job.entry.text, job.entry.level);
-                note(Channel::Windows, &|d| *d = Delivery { at: unix_now(), result: Some(Ok(())), ..Default::default() });
-            }
-            if wanted(Channel::Sound) {
-                let kind = if set.alert_sound == "off" { "chime" } else { set.alert_sound.as_str() };
-                let played = crate::chime::play(kind, job.entry.level, set.alert_volume);
-                let result = if played { Ok(()) } else { Err(here!("Windows could not play the sound").to_owned()) };
-                note(Channel::Sound, &|d| *d = Delivery { at: unix_now(), result: Some(result.clone()), ..Default::default() });
-            }
-            post.extend([Channel::Ntfy, Channel::Telegram, Channel::Discord].into_iter().filter(|c| wanted(*c)).map(|c| (c, job.entry.clone())));
-        }
-        // older messages first; a new one goes behind those of the same service
-        let mut all = std::mem::take(&mut waiting);
-        all.append(&mut post);
-        for channel in [Channel::Ntfy, Channel::Telegram, Channel::Discord] {
-            let mine: Vec<&Entry> = all.iter().filter(|(c, _)| *c == channel).map(|(_, e)| e).collect();
-            if mine.is_empty() {
-                continue;
-            }
-            note(channel, &|d| d.sending = true);
-            let mut kept = Vec::new();
-            let mut last: Result<(), String> = Ok(());
-            for (i, e) in mine.iter().enumerate() {
-                match phone(channel, &set, e, unix_now(), utc_offset) {
-                    Ok(()) => last = Ok(()),
-                    Err(f) if f.again => {
-                        last = Err(f.text);
-                        kept.extend(mine[i..].iter().filter(|e| e.rule != "test" && unix_now() - e.t < GIVE_UP_S).map(|e| (*e).clone()));
-                        break;
-                    }
-                    Err(f) => last = Err(f.text),
-                }
-            }
-            let count = kept.len();
-            note(channel, &|d| *d = Delivery { at: unix_now(), result: Some(last.clone()), sending: false, waiting: count });
-            waiting.extend(kept.into_iter().map(|e| (channel, e)));
-        }
-    }
-}
+// ---- the phone ---------------------------------------------------------------------------
 
 /// Asks Telegram who wrote to the bot last: that is the chat the messages go to.
 pub fn find_telegram_chat(hub: &Hub, token: &str) {
@@ -713,7 +588,7 @@ pub fn find_telegram_chat(hub: &Hub, token: &str) {
             match http::post_json(&format!("https://api.telegram.org/bot{token}/getUpdates"), "{\"limit\":100}") {
                 Ok(reply) if reply.status == 200 => last_chat(&reply.body).ok_or_else(|| "nobody wrote to the bot yet: open it in Telegram, press Start, then try again".to_owned()),
                 Ok(reply) => Err(http::json_field(&reply.body, "description").unwrap_or_else(|| format!("refused ({})", reply.status))),
-                Err(e) => Err(e),
+                Err(e) => Err(e.text),
             }
         };
         if let Ok(mut st) = hub.lock() {
@@ -864,29 +739,29 @@ mod tests {
     }
 
     #[test]
-    fn quiet_hours_over_midnight() {
-        let at = |hour: f64| hour * 3600.0;
-        assert!(is_quiet(at(23.5), 0, 22, 7) && is_quiet(at(3.0), 0, 22, 7) && !is_quiet(at(12.0), 0, 22, 7));
-        assert!(is_quiet(at(13.0), 0, 12, 14) && !is_quiet(at(14.0), 0, 12, 14));
-        assert!(!is_quiet(at(3.0), 0, 0, 0));
-    }
-
-    #[test]
-    fn letters_for_the_phone() {
-        let mut set = UserSettings { ntfy_topic: "pulse-abc".into(), ..Default::default() };
-        let (url, body) = letter(Channel::Ntfy, &set, "Done \"now\"", "a\nb", Level::Good).unwrap();
-        assert_eq!(url, "https://ntfy.sh/");
-        assert_eq!(body, r#"{"topic":"pulse-abc","title":"Done \"now\"","message":"a\nb","priority":3,"tags":["white_check_mark"]}"#);
-        assert!(letter(Channel::Telegram, &set, "", "", Level::Good).is_err());
-        set.telegram_token = "1234567890:AAExampleExampleExampleExample_-1".into();
-        assert!(letter(Channel::Telegram, &set, "", "", Level::Good).unwrap_err().contains("Find my chat"));
-        set.telegram_chat = "-10042".into();
-        assert!(letter(Channel::Telegram, &set, "T", "x", Level::Bad).unwrap().1.contains(r#""chat_id":"-10042","text":"T\nx""#));
-        set.discord_url = "https://example.com/api/webhooks/1/2".into();
-        assert!(letter(Channel::Discord, &set, "T", "x", Level::Bad).is_err());
+    fn who_wrote_to_the_bot() {
         assert_eq!(last_chat(r#"{"ok":true,"result":[{"message":{"chat":{"id":77,"type":"private"}}},{"message":{"chat":{"id":-91}}}]}"#).as_deref(), Some("-91"));
         assert_eq!(last_chat(r#"{"ok":true,"result":[]}"#), None);
         assert!(random_topic().len() == 18 && random_topic() != random_topic());
+    }
+
+    #[test]
+    fn what_keeps_coming_back_is_told_less_and_less() {
+        let mut watch = Watch::default();
+        let mut told = Vec::new();
+        // over the limit for four minutes, below it for one, for sixteen hours
+        for t in 0..(16 * 3600) {
+            let over = t % 300 < 240;
+            if watch.check(over, !over, 60.0, f64::from(t)) {
+                told.push(t / 60);
+            }
+        }
+        assert_eq!(told, [1, 11, 41, 131, 401, 671, 941], "the minutes at which it is told");
+        // Pulse was started again: the list knows about it
+        let log = [entry(5_000.0, "ram", Level::Warn, "Memory nearly full", ""), entry(4_000.0, "ram", Level::Warn, "Memory nearly full", "")];
+        let mut watch = Watch::after(&log, "Memory nearly full", 5_100.0);
+        assert!(!watch.check(true, false, 0.0, 5_100.0) && !watch.check(true, false, 0.0, 6_700.0) && watch.check(true, false, 0.0, 6_800.0));
+        assert!(Watch::after(&log, "GPU too hot", 5_100.0).check(true, false, 0.0, 5_100.0));
     }
 
     #[test]
