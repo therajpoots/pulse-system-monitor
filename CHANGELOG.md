@@ -1,5 +1,21 @@
 # What is new
 
+## 0.10.1 - 2026-12-27
+
+Words that are easier to read in the light theme, and a widget that uses its whole place.
+
+### Better
+
+- **Light theme:** yellow, green, blue and orange words have a deeper shade, so that they can be read on white. Bars and curves glow as before
+- **Widget:** in high tiles the curve fills the place below the words, over the whole width
+- **Widget with a background of your own:** it takes the dark or the light look that suits the colour, and its words stay readable on it
+- **Heavy loads** shows the names of the programs in narrow tiles, too: the three lists stand below each other there, and on the dashboard the bars lie behind the words
+- Small grey words are a little stronger in both themes
+
+### Fixed
+
+- In a flat battery tile the line below the battery lay on top of it. Now its power and the time left stand next to the percentage
+
 ## 0.10.0 - 2026-12-27
 
 Is this laptop worth its price? A check for everybody who buys a PC, new or used, and everything there is to know about the drives.

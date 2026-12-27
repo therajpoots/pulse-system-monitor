@@ -180,7 +180,9 @@ impl Readout {
 
 /// Box with the values under the pointer, beside `x` and inside the window.
 pub fn readout(ui: &Ui, id: Id, chart: Rect, x: f32, rows: &[Readout]) {
-    let painter = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, id.with("tip")));
+    let layer = LayerId::new(Order::Tooltip, id.with("tip"));
+    crate::ink::also(layer);
+    let painter = ui.ctx().layer_painter(layer);
     let indent = if rows.iter().any(|r| r.dot.is_some()) { 11.0 } else { 0.0 };
     let galleys: Vec<_> = rows.iter().map(|r| painter.layout_no_wrap(r.text.clone(), FontId::proportional(11.0), r.color)).collect();
     let width = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max) + indent + 16.0;

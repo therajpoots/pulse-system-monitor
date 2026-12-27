@@ -8,12 +8,13 @@ use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichTex
 use crate::chart::{self, ChartStyle};
 use crate::diagnostics::{Finding, Severity};
 use crate::framestats::Pace;
+use crate::heavy;
 use crate::history;
 use crate::plot::{Across, Line, Plot};
 use crate::snapshot::*;
 use crate::table::{numbers, unless_zero, words, Column, Table};
 use crate::tabs_fps;
-use crate::tabs::{anim, core_grid, drive_health_row, fps_controls, gpu_load, gpu_rings, gpu_temp, gpu_vram, heavy_loads, TabCtx, TabState};
+use crate::tabs::{anim, core_grid, drive_health_row, fps_controls, gpu_load, gpu_rings, gpu_temp, gpu_vram, TabCtx, TabState};
 use crate::theme::*;
 use crate::widgets::*;
 use crate::zoom;
@@ -380,18 +381,16 @@ fn heavy_lists(ui: &mut Ui, snap: &Snapshot) {
 
 pub(crate) fn heavy_loads_panel(ui: &mut Ui, rect: Rect, snap: &Snapshot, top_n: usize) {
     panel(ui, rect, "HEAVY LOADS", Some(&format!("{} processes · the top by CPU / GPU / RAM", snap.processes.len())), |ui| {
-        const HEAD: f32 = 17.0;
-        const LINE: f32 = 22.0;
         if zoom::in_sheet() {
             heavy_lists(ui, snap);
             return;
         }
         let gpu_rows: Vec<(&GpuSample, &GpuProc)> = snap.gpus.iter().flat_map(|g| g.procs.iter().map(move |p| (g, p))).collect();
-        let height = ui.available_height();
-        let engines_too = height >= HEAD + top_n as f32 * LINE + 22.0 + gpu_rows.len() as f32 * 17.0;
-        let lines = if engines_too { top_n } else { (((height - HEAD) / LINE).floor() as usize).max(1) };
+        let (width, height) = (ui.available_width(), ui.available_height());
+        let engines_too = heavy::side_by_side(width) && height >= heavy::height(width, top_n) + 22.0 + gpu_rows.len() as f32 * 17.0;
+        let lines = if engines_too { top_n } else { heavy::lines(width, height) };
         zoom::scroll(ui, "dash_heavy", height, |ui| {
-            heavy_loads(ui, snap, lines);
+            heavy::show(ui, snap, lines);
             if engines_too && !gpu_rows.is_empty() {
                 ui.add_space(4.0);
                 ui.label(RichText::new("GPU PROCESSES").size(10.0).color(DIM()));

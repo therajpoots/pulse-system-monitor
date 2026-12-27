@@ -99,9 +99,11 @@ mod framestats;
 mod geo;
 mod health;
 mod hearing;
+mod heavy;
 mod history;
 mod hold;
 mod icons;
+mod ink;
 mod json;
 mod keyboard;
 mod layoutlog;
@@ -752,6 +754,7 @@ impl App {
             theme::set_drawn_by_cpu(gl.version().major < 2);
         }
         theme::apply(&cc.egui_ctx);
+        ink::install(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(user.ui_scale);
         let mut hwnd = None;
         if let Ok(handle) = cc.window_handle() {

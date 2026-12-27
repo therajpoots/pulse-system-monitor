@@ -39,7 +39,7 @@ const DARK_PALETTE: Palette = Palette {
     hover: Color32::from_rgb(44, 50, 66),
     text: Color32::from_rgb(234, 238, 246),
     muted: Color32::from_rgb(143, 152, 172),
-    dim: Color32::from_rgb(96, 105, 124),
+    dim: Color32::from_rgb(112, 121, 141),
     chart_bg: Color32::from_rgb(13, 16, 23),
     grid: Color32::from_rgba_premultiplied(20, 23, 31, 0),
     shadow: Color32::from_rgba_premultiplied(0, 0, 0, 0),
@@ -54,7 +54,7 @@ const LIGHT_PALETTE: Palette = Palette {
     hover: Color32::from_rgb(230, 227, 245),
     text: Color32::from_rgb(31, 35, 53),
     muted: Color32::from_rgb(107, 113, 135),
-    dim: Color32::from_rgb(154, 160, 181),
+    dim: Color32::from_rgb(122, 128, 150),
     chart_bg: Color32::from_rgb(249, 248, 253),
     grid: Color32::from_rgba_premultiplied(2, 2, 4, 18),
     shadow: Color32::from_rgba_premultiplied(0, 0, 0, 18),
@@ -64,7 +64,7 @@ pub fn set_dark(dark: bool) {
     DARK.store(dark, Ordering::Relaxed);
 }
 pub fn dark() -> bool {
-    DARK.load(Ordering::Relaxed)
+    LOOK.get().unwrap_or_else(|| DARK.load(Ordering::Relaxed))
 }
 pub fn set_texture(on: bool) {
     TEXTURE.store(on, Ordering::Relaxed);
@@ -80,18 +80,20 @@ pub fn palette() -> Palette {
     }
 }
 
-#[allow(non_snake_case)]
 /// Widget-window look: background override (packed RGB, 0xFFFFFFFF = none) and surface alpha (0..=255).
 static SURFACE_BG: AtomicU32 = AtomicU32::new(0xFFFF_FFFF);
 static SURFACE_ALPHA: AtomicU32 = AtomicU32::new(255);
 
 /// Sets the widget window's background / opacity while its frame is painted; `None` = the theme colour.
+/// With a colour of its own it is dark or light as that colour is, whatever the other windows are.
 pub fn set_surface(bg: Option<[u8; 3]>, opacity: f32) {
+    LOOK.set(bg.map(|[r, g, b]| !crate::ink::is_light(Color32::from_rgb(r, g, b))));
     SURFACE_BG.store(bg.map(|c| (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).unwrap_or(0xFFFF_FFFF), Ordering::Relaxed);
     SURFACE_ALPHA.store((opacity.clamp(0.0, 1.0) * 255.0) as u32, Ordering::Relaxed);
 }
 
 pub fn reset_surface() {
+    LOOK.set(None);
     SURFACE_BG.store(0xFFFF_FFFF, Ordering::Relaxed);
     SURFACE_ALPHA.store(255, Ordering::Relaxed);
 }
@@ -171,7 +173,7 @@ pub fn faint(strength: u8) -> Color32 {
     }
 }
 
-// semantic colours (same in both themes; vivid enough on white)
+// semantic colours, the same in both themes; letters get a deeper shade on white (`ink`)
 pub const NV_GREEN: Color32 = Color32::from_rgb(118, 185, 0);
 pub const GREEN: Color32 = Color32::from_rgb(52, 178, 92);
 pub const BLUE: Color32 = Color32::from_rgb(78, 146, 255);
@@ -199,6 +201,8 @@ pub fn animations() -> bool {
 }
 
 thread_local! {
+    /// The window that is being drawn is dark (or light), other than the theme.
+    static LOOK: Cell<Option<bool>> = const { Cell::new(None) };
     /// The window that is being drawn has a pace of its own (the widget).
     static OWN_PACE: Cell<Option<u32>> = const { Cell::new(None) };
     /// The window that is being drawn stands still: a full-screen program needs the graphics card.

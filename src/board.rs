@@ -858,7 +858,7 @@ fn battery_tile(ui: &mut Ui, rect: Rect, cx: &TabCtx) {
             ui.label(RichText::new("no battery in this system").size(10.5).color(DIM()));
             return;
         }
-        battery_bar(ui, pw, cx.snap.charge_limit(), vec2(ui.available_width(), ui.available_height().clamp(30.0, 64.0)));
+        battery_bar(ui, pw, cx.snap.charge_limit(), vec2(ui.available_width(), ui.available_height().clamp(16.0, 64.0)));
     });
 }
 

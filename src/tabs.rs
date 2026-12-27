@@ -6,6 +6,7 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Id, Rect, RichText, Sense, Ui};
 
 use crate::bench::BenchResult;
 use crate::chart::{self, format_value};
+use crate::heavy;
 use crate::history;
 use crate::plot;
 use crate::sampler::Shared;
@@ -461,18 +462,20 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     }
     painter.rect_filled(rect, 8.0, CARD());
     painter.rect_stroke(rect, 8.0, stroke(1.0, CARD_BORDER()), egui::StrokeKind::Inside);
-    // a narrow tile has no room for a curve: the text takes the width, the bar the bottom edge
-    let narrow = rect.width() < 124.0;
-    let spark_w = if narrow { 0.0 } else { (rect.width() * 0.32).clamp(40.0, 120.0) };
-    let spark_bottom = rect.top() + (rect.height() - 20.0).clamp(30.0, 46.0);
-    let text_area = Rect::from_min_max(rect.min, pos2(rect.right() - spark_w - if narrow { 0.0 } else { 10.0 }, rect.bottom()));
+    let h = rect.height();
+    // the curve stands beside the words; a tall tile has room for it below them, over the whole width,
+    // and a narrow one has none: the words take the width, the bar the bottom edge
+    let (narrow, tall) = (rect.width() < 124.0, h >= 94.0);
+    let beside = !narrow && !tall;
+    let spark_w = if beside { (rect.width() * 0.32).clamp(40.0, 120.0) } else { 0.0 };
+    let spark_bottom = rect.top() + (h - 20.0).clamp(30.0, 74.0);
+    let text_area = Rect::from_min_max(rect.min, pos2(rect.right() - spark_w - if beside { 10.0 } else { 0.0 }, rect.bottom()));
     let text_painter = painter.with_clip_rect(text_area.intersect(painter.clip_rect()));
     // captions drawn under the sparkline may use the whole chip width
     let wide_painter = painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.right() - 6.0, rect.bottom())).intersect(painter.clip_rect()));
     let wide_w = rect.width() - 16.0;
     // rows adapt to the tile height: a short dashboard row keeps the value and one
     // caption instead of cutting the last line in half (the rest stays in the tooltip)
-    let h = rect.height();
     // two arrows with their numbers say what they are where a title has no room above them
     let titled = chip.pair.is_none() || h >= 46.0;
     if titled {
@@ -547,8 +550,12 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
             }
         }
     }
-    let spark_rect = Rect::from_min_max(pos2(rect.right() - spark_w - 6.0, rect.top() + 8.0), pos2(rect.right() - 7.0, spark_bottom));
-    if !narrow {
+    let spark_rect = if tall {
+        Rect::from_min_max(pos2(rect.left() + 8.0, rect.top() + 66.0), pos2(rect.right() - 8.0, rect.bottom() - if chip.frac.is_some() { 14.0 } else { 8.0 }))
+    } else {
+        Rect::from_min_max(pos2(rect.right() - spark_w - 6.0, rect.top() + 8.0), pos2(rect.right() - 7.0, spark_bottom))
+    };
+    if beside || tall {
         sparkline_in(painter, spark_rect, &chip.spark, chip.spark_max, chip.color, chip.spark.len().max(90), true);
         if let Some(pair) = &chip.pair {
             sparkline_in(painter, spark_rect, &pair.spark2, chip.spark_max, pair.color2, pair.spark2.len().max(90), false);
@@ -556,7 +563,9 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     }
     if let Some(f) = chip.frac {
         let f = anim(ui, Id::new("chip_frac").with(index), f.clamp(0.0, 1.0));
-        let bar = if narrow {
+        let bar = if tall {
+            Rect::from_min_max(pos2(rect.left() + 8.0, rect.bottom() - 10.0), pos2(rect.right() - 8.0, rect.bottom() - 6.0))
+        } else if narrow {
             Rect::from_min_max(pos2(rect.left() + 9.0, rect.bottom() - 6.5), pos2(rect.right() - 9.0, rect.bottom() - 3.5))
         } else {
             Rect::from_min_max(pos2(rect.right() - spark_w - 6.0, spark_rect.bottom() + 6.0), pos2(rect.right() - 7.0, spark_rect.bottom() + 11.0))
@@ -1284,8 +1293,10 @@ fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
     // heavy loads
     let top_n = cx.settings.top_n.max(1);
     flow.card(|ui| {
-        section(ui, "HEAVY LOADS", Some(&format!("{} processes · top {top_n} by CPU / GPU / RAM", snap.processes.len())));
-        heavy_loads(ui, snap, top_n);
+        // three lists below each other would be a long card
+        let lines = if heavy::side_by_side(ui.available_width()) { top_n } else { top_n.div_ceil(2) };
+        section(ui, "HEAVY LOADS", Some(&format!("{} processes · top {lines} by CPU / GPU / RAM", snap.processes.len())));
+        heavy::show(ui, snap, lines);
     });
 
     // drives
@@ -1298,46 +1309,6 @@ fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
             }
         });
     }
-}
-
-/// Top consumers by CPU, GPU and RAM side by side.
-pub(crate) fn heavy_loads(ui: &mut Ui, snap: &Snapshot, top_n: usize) {
-    ui.columns(3, |cols| {
-        cols[0].label(RichText::new("CPU").size(10.0).color(DIM()));
-        let mut by_cpu: Vec<&ProcSample> = snap.processes.iter().collect();
-        by_cpu.sort_by(|a, b| b.cpu_pct.partial_cmp(&a.cpu_pct).unwrap());
-        for p in by_cpu.iter().take(top_n) {
-            cols[0].horizontal(|ui| {
-                mini_bar(ui, p.cpu_pct / 100.0, BLUE, 26.0, 6.0);
-                ui.label(RichText::new(format!("{:.1}%", p.cpu_pct)).monospace().size(10.5).color(BLUE));
-                ui.add(egui::Label::new(RichText::new(&p.name).size(11.0)).truncate());
-            });
-        }
-        cols[1].label(RichText::new("GPU").size(10.0).color(DIM()));
-        let mut by_gpu: Vec<&ProcSample> = snap.processes.iter().filter(|p| p.gpu_pct > 0.0 || p.gpu_dedicated > 0).collect();
-        by_gpu.sort_by(|a, b| b.gpu_pct.partial_cmp(&a.gpu_pct).unwrap().then(b.gpu_dedicated.cmp(&a.gpu_dedicated)));
-        if by_gpu.is_empty() {
-            cols[1].label(RichText::new("no GPU activity").size(10.5).color(DIM()));
-        }
-        for p in by_gpu.iter().take(top_n) {
-            cols[1].horizontal(|ui| {
-                mini_bar(ui, p.gpu_pct / 100.0, accent(), 26.0, 6.0);
-                ui.label(RichText::new(format!("{:.0}%", p.gpu_pct)).monospace().size(10.5).color(accent()));
-                ui.add(egui::Label::new(RichText::new(format!("{} · {}", p.name, fmt_mib(p.gpu_dedicated + p.gpu_shared))).size(11.0)).truncate());
-            });
-        }
-        cols[2].label(RichText::new("RAM").size(10.0).color(DIM()));
-        let mut by_ram: Vec<&ProcSample> = snap.processes.iter().collect();
-        by_ram.sort_by(|a, b| b.ws_private.cmp(&a.ws_private));
-        let total = snap.mem.total.max(1) as f32;
-        for p in by_ram.iter().take(top_n) {
-            cols[2].horizontal(|ui| {
-                mini_bar(ui, p.ws_private as f32 / total, PURPLE, 26.0, 6.0);
-                ui.label(RichText::new(fmt_mib(p.ws_private)).monospace().size(10.5).color(PURPLE));
-                ui.add(egui::Label::new(RichText::new(&p.name).size(11.0)).truncate());
-            });
-        }
-    });
 }
 
 /// Which process metric a top-consumers card ranks by.
@@ -3382,4 +3353,54 @@ pub fn system_flow(ui: &mut Ui, rect: Rect, snap: &Snapshot) {
         },
     ];
     flow_diagram(ui, rect, &columns, &links);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Shape, UiBuilder};
+
+    #[test]
+    fn a_tile_of_the_overview_uses_its_place_at_every_size() {
+        let chip = |pair: bool| Chip {
+            key: "network".to_owned(),
+            title: "NETWORK".to_owned(),
+            value: "880.6 Mb/s".to_owned(),
+            line1: "26.1 / 31.7 GiB".to_owned(),
+            line2: "commit 39.2 GiB".to_owned(),
+            color: GREEN,
+            spark: vec![1.0, 5.0, 3.0],
+            spark_max: 10.0,
+            frac: (!pair).then_some(0.5),
+            pair: pair.then(|| ChipPair { value2: "115.7 Mb/s".to_owned(), spark2: vec![1.0, 2.0, 1.0], color2: BLUE }),
+        };
+        for pair in [false, true] {
+            for width in [92.0, 112.0, 150.0, 220.0, 320.0] {
+                for height in [38.0, 46.0, 57.0, 64.0, 80.0, 93.0, 94.0, 110.0, 160.0, 240.0] {
+                    let (mut words, mut lowest, mut place) = (Vec::new(), 0.0_f32, Rect::NOTHING);
+                    let _ = egui::Context::default().run(Default::default(), |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            place = Rect::from_min_size(ui.cursor().min, vec2(width, height));
+                            let mut ui = ui.new_child(UiBuilder::new().max_rect(place));
+                            draw_chip_in(&mut ui, place, &chip(pair), 0);
+                            (words, lowest) = (Vec::new(), 0.0);
+                            ui.painter().for_each_shape(|clipped| match &clipped.shape {
+                                Shape::Text(text) => words.push((text.galley.text().to_owned(), text.visual_bounding_rect())),
+                                Shape::Rect(rect) if place.shrink(3.0).contains_rect(rect.rect) => lowest = lowest.max(rect.rect.bottom()),
+                                _ => {}
+                            });
+                        });
+                    });
+                    let at = format!("{width} x {height}, two values: {pair}");
+                    for (i, (text, rect)) in words.iter().enumerate() {
+                        assert!(place.expand(0.5).contains_rect(*rect), "{text} leaves the tile of {at}: {rect:?} in {place:?}");
+                        assert!(!words[i + 1..].iter().any(|(_, other)| other.shrink(0.5).intersects(*rect)), "{text} is covered at {at}");
+                    }
+                    if height >= 94.0 {
+                        assert!(place.bottom() - lowest < 12.0, "an empty place below the curve at {at}: {}", place.bottom() - lowest);
+                    }
+                }
+            }
+        }
+    }
 }

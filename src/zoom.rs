@@ -548,6 +548,7 @@ pub fn show(ctx: &Context, card: Id, home: Rect, add: &mut dyn FnMut(&mut Ui)) {
         Phase::Open => {}
         _ => {
             let faded = if progress > 0.0 { 1.0 - smooth(progress / 0.5) } else { 1.0 };
+            crate::ink::also(picture);
             open.photo.show(&ctx.layer_painter(picture), now_at, faded);
             if let Phase::Opening { since } = open.phase {
                 if now - since >= OPENING_S {
@@ -767,7 +768,9 @@ pub fn finish(ctx: &Context) {
         let screen = ctx.screen_rect();
         let behind = Rect::from_min_max(pos2(screen.left(), stage.free_above.max(screen.top())), screen.max);
         ctx.layer_painter(LayerId::new(Order::Middle, Id::new("zoom_leaving").with(viewport))).rect_filled(behind, 0.0, shade(1.0 - t));
-        let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("zoom_leaving").with(viewport)));
+        let layer = LayerId::new(Order::Foreground, Id::new("zoom_leaving").with(viewport));
+        crate::ink::also(layer);
+        let painter = ctx.layer_painter(layer);
         let faded = 1.0 - smooth((done - 0.55) / 0.45);
         let mut frame = painter.clone();
         frame.set_opacity(faded);
