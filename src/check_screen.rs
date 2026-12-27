@@ -123,11 +123,14 @@ impl View {
             log::debug!("screen check: {screen:?}, {} dots for each point", ctx.pixels_per_point());
         }
         let settled = now - *open.since.get_or_insert(now) > SETTLE_S;
-        let (next, back, over, marked, undo, moves) = ctx.input(|i| {
+        let (turn, over, marked, undo, moves) = ctx.input(|i| {
+            // on a slow PC several presses can fall into one picture
+            let times = |keys: &[Key]| keys.iter().map(|key| i.num_presses(*key)).sum::<usize>() as isize;
             let wheel = i.raw_scroll_delta.y;
+            let next = times(&[Key::ArrowRight, Key::ArrowDown, Key::Space, Key::Enter, Key::PageDown]) + isize::from(wheel < -5.0);
+            let back = times(&[Key::ArrowLeft, Key::ArrowUp, Key::PageUp]) + isize::from(wheel > 5.0);
             (
-                i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::Space) || i.key_pressed(Key::Enter) || i.key_pressed(Key::PageDown) || wheel < -5.0,
-                i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::PageUp) || wheel > 5.0,
+                next - back,
                 i.key_pressed(Key::Escape),
                 i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten(),
                 i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten(),
@@ -168,17 +171,16 @@ impl View {
             let ink = if dark_page { Color32::from_white_alpha(170) } else { Color32::from_black_alpha(170) };
             painter.circle_stroke(at, 13.0, stroke(1.6, ink));
         }
-        let mut turn = 0i32;
-        if next {
-            turn = 1;
-        } else if back {
-            turn = -1;
-        }
         if turn != 0 && settled {
             open.moved = Some(now);
-            match open.page.checked_add_signed(turn as isize) {
-                Some(page) if page < COUNT => open.page = page,
-                Some(_) => return !embedded,
+            match open.page.checked_add_signed(turn) {
+                Some(page) if page < COUNT => {
+                    (open.page.min(page)..=open.page.max(page)).for_each(|passed| self.seen[passed] = true);
+                    open.page = page;
+                }
+                // one step beyond the last picture ends it
+                Some(_) if open.page == COUNT - 1 => return !embedded,
+                Some(_) => open.page = COUNT - 1,
                 None => {}
             }
         }

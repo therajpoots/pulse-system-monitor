@@ -237,7 +237,7 @@ pub fn disk_specs(pci: &[PciDevice]) -> Vec<DiskSpec> {
             }
             node = parent;
         }
-        out.push(DiskSpec { index: number[1], pci: parent_pci, nvme, ata, turns });
+        out.push(DiskSpec { index: number[1], pci: parent_pci, nvme, ata, turns, size: None });
     }
     unsafe { SetupDiDestroyDeviceInfoList(set) };
     out
