@@ -26,6 +26,8 @@ pub mod eventlog;
 #[cfg(windows)]
 pub mod fans;
 #[cfg(windows)]
+pub mod finger;
+#[cfg(windows)]
 pub mod firewall;
 #[cfg(windows)]
 pub mod firmware;
@@ -33,6 +35,8 @@ pub mod firmware;
 pub mod front;
 #[cfg(windows)]
 pub mod fullscreen;
+#[cfg(windows)]
+pub mod hear;
 #[cfg(windows)]
 pub mod hpbios;
 #[cfg(windows)]
@@ -45,6 +49,8 @@ pub mod junk;
 pub mod keeper;
 #[cfg(windows)]
 pub mod kernel;
+#[cfg(windows)]
+pub mod keys;
 #[cfg(windows)]
 pub mod lan;
 #[cfg(windows)]
@@ -62,6 +68,8 @@ pub mod pdh;
 #[cfg(windows)]
 pub mod picture;
 #[cfg(windows)]
+pub mod plugs;
+#[cfg(windows)]
 pub mod powermode;
 #[cfg(windows)]
 pub mod proc;
@@ -69,6 +77,8 @@ pub mod proc;
 pub mod rawfile;
 #[cfg(windows)]
 pub mod reg;
+#[cfg(windows)]
+pub mod screens;
 #[cfg(windows)]
 pub mod sensors;
 #[cfg(windows)]
@@ -80,6 +90,8 @@ pub mod startup;
 #[cfg(windows)]
 pub mod stream;
 #[cfg(windows)]
+pub mod whose;
+#[cfg(windows)]
 pub mod win;
 #[cfg(windows)]
 pub mod wincheck;
@@ -87,7 +99,7 @@ pub mod wincheck;
 #[cfg(not(windows))]
 pub mod linux;
 #[cfg(not(windows))]
-pub use linux::{bound, cardpower, clocks, command, console, devices, display, dxgi, etw, eventlog, fans, firewall, firmware, front, fullscreen, http, icmp, junk, keeper, kernel, lan, limit, net, osd, package, pdh, picture, powermode, proc, rawfile, sensors, signature, sleep, startup, stream, win};
+pub use linux::{bound, cardpower, clocks, command, console, devices, display, dxgi, etw, eventlog, fans, finger, firewall, firmware, front, fullscreen, hear, http, icmp, junk, keeper, kernel, keys, lan, limit, net, osd, package, pdh, picture, plugs, powermode, proc, rawfile, screens, sensors, signature, sleep, startup, stream, whose, win};
 
 pub mod charge;
 pub mod flows;

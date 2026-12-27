@@ -27,7 +27,7 @@ use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowLongPtrW};
 
-use crate::snapshot::{BatterySample, BatteryStatic, DriveHealth, MemModule, NvmeSmart, SmbiosInfo};
+use crate::snapshot::{AtaSmart, BatterySample, BatteryStatic, DriveHealth, MemModule, NvmeSmart, SmbiosInfo};
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -322,6 +322,13 @@ impl Battery {
                         (info.full_charged_capacity != BATTERY_UNKNOWN_CAPACITY).then_some(info.full_charged_capacity);
                     stat.cycle_count = (info.cycle_count != 0).then_some(info.cycle_count);
                 }
+                let query = BatteryQueryInformation { tag, level: 5, at_rate: 0 };
+                // day, month, and the year as two bytes
+                let mut made = [0u8; 4];
+                if ioctl(handle, IOCTL_BATTERY_QUERY_INFORMATION, &query, &mut made) {
+                    let year = u16::from_le_bytes([made[2], made[3]]);
+                    stat.made = ((2005..2100).contains(&year) && (1..=12).contains(&made[1])).then_some((year, made[1]));
+                }
                 stat.name = ioctl_string(handle, tag, 4).unwrap_or_default();
                 stat.manufacturer = ioctl_string(handle, tag, 6).unwrap_or_default();
                 result = Some(Battery {
@@ -510,6 +517,11 @@ fn smbios_table() -> Vec<u8> {
 /// All structures of one kind, without their texts.
 pub fn smbios_structures(kind: u8) -> Vec<Vec<u8>> {
     parse_smbios(&smbios_table()).iter().filter(|s| s.kind == kind).map(|s| s.data.to_vec()).collect()
+}
+
+/// All structures of one kind, each with its texts.
+pub fn smbios_texts(kind: u8) -> Vec<(Vec<u8>, Vec<String>)> {
+    parse_smbios(&smbios_table()).into_iter().filter(|s| s.kind == kind).map(|s| (s.data.to_vec(), s.strings)).collect()
 }
 
 /// An ACPI table by its name, like "DSDT".
@@ -1021,10 +1033,53 @@ pub fn drive_health(index: u32) -> Option<DriveHealth> {
                 }
             }
         }
+        // a drive for SATA keeps a table of its own; behind USB nothing comes through
+        if health.nvme.is_none() && matches!(health.bus_type.as_str(), "SATA" | "ATA" | "RAID" | "Unknown bus") {
+            const IOCTL_STORAGE_PREDICT_FAILURE: u32 = 0x002D_1100;
+            let mut answer = [0u8; 516];
+            let mut returned = 0u32;
+            if DeviceIoControl(handle, IOCTL_STORAGE_PREDICT_FAILURE, null(), 0, answer.as_mut_ptr().cast(), answer.len() as u32, &mut returned, null_mut()) != 0 && returned as usize >= answer.len() {
+                health.ata = ata_smart(&answer[4..], le_u32(&answer, 0) != 0, &health.model);
+                if health.temperature_c.is_none() {
+                    health.temperature_c = health.ata.as_ref().and_then(|smart| smart.temperature).map(f32::from);
+                }
+            }
+        }
         CloseHandle(handle);
     }
     let _ = le_u64;
     Some(health)
+}
+
+/// Reads the table of a drive for SATA: thirty lines with a number, a value that falls from 100 to 0 in most
+/// of them, and the count itself.
+fn ata_smart(table: &[u8], failing: bool, model: &str) -> Option<AtaSmart> {
+    let model = model.to_uppercase();
+    let mut smart = AtaSmart { failing, ..AtaSmart::default() };
+    let mut lines = 0;
+    for line in table.get(2..362)?.chunks_exact(12).filter(|line| line[0] != 0) {
+        lines += 1;
+        let (id, value) = (line[0], line[3]);
+        // the upper bytes of a count hold other things with some makers
+        let low = u64::from(u32::from_le_bytes([line[5], line[6], line[7], line[8]]));
+        let all = low | u64::from(line[9]) << 32 | u64::from(line[10]) << 40;
+        match id {
+            5 => smart.reallocated = Some(low),
+            9 => smart.hours = Some(low).filter(|hours| *hours < 300_000),
+            12 => smart.starts = Some(low),
+            197 => smart.pending = Some(low),
+            198 => smart.uncorrectable = Some(low),
+            190 | 194 => smart.temperature = Some(line[5]).filter(|celsius| (5..110).contains(celsius)).or(smart.temperature),
+            177 if model.starts_with("SAMSUNG") => smart.left = Some(value.min(100)),
+            202 if model.starts_with("CT") || model.contains("MICRON") || model.contains("CRUCIAL") => smart.left = Some(value.min(100)),
+            231 if model.contains("KINGSTON") => smart.left = Some(value.min(100)),
+            233 if model.contains("INTEL") => smart.left = Some(value.min(100)),
+            241 if model.starts_with("SAMSUNG") => smart.written = Some(all * 512),
+            246 if model.starts_with("CT") || model.contains("MICRON") || model.contains("CRUCIAL") => smart.written = Some(all * 512),
+            _ => {}
+        }
+    }
+    (lines > 0).then_some(smart)
 }
 
 // ---- reboot / crash evidence -----------------------------------------------
@@ -1698,5 +1753,48 @@ pub fn error_text(code: u32) -> String {
     match words.trim() {
         "" => format!("Windows error 0x{code:08X}."),
         words => words.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_of_a_sata_drive_is_read() {
+        let mut table = [0u8; 512];
+        let mut line = |n: usize, id: u8, value: u8, raw: &[u8]| {
+            let at = 2 + n * 12;
+            table[at] = id;
+            table[at + 3] = value;
+            table[at + 5..at + 5 + raw.len()].copy_from_slice(raw);
+        };
+        line(0, 5, 100, &[3]);
+        // hours with something else in the upper bytes
+        line(1, 9, 90, &[0x10, 0x27, 0, 0, 0x55, 0x66]);
+        line(2, 12, 99, &[0xe8, 0x03]);
+        line(3, 194, 66, &[34, 0, 20, 0, 45]);
+        line(4, 177, 87, &[0x20]);
+        line(5, 241, 99, &[0, 0, 0, 0, 1]);
+        line(6, 197, 100, &[0]);
+        let smart = ata_smart(&table, false, "Samsung SSD 860 EVO 500GB").unwrap();
+        assert_eq!((smart.reallocated, smart.hours, smart.starts, smart.pending), (Some(3), Some(10_000), Some(1000), Some(0)));
+        assert_eq!((smart.temperature, smart.left, smart.written), (Some(34), Some(87), Some((1u64 << 32) * 512)));
+        // what only Samsung means by these numbers is not believed of others
+        let other = ata_smart(&table, true, "ST1000LM035").unwrap();
+        assert_eq!((other.failing, other.left, other.written, other.hours), (true, None, None, Some(10_000)));
+        assert_eq!(ata_smart(&[0; 512], false, ""), None);
+    }
+
+    /// Whatever drives this PC has, everything about them can be said.
+    #[test]
+    fn the_drives_of_this_pc() {
+        let specs = crate::sources::devices::disk_specs(&crate::sources::devices::pci_devices());
+        for spec in &specs {
+            let Some(health) = drive_health(spec.index) else { continue };
+            let about = crate::drives::About::of(&health, Some(spec));
+            println!("{:?}\n{}\n{:#?}\n{:?}", about.signs(), about.verdict.words, about.facts().into_iter().filter(|(name, _)| *name != "Serial number").collect::<Vec<_>>(), spec.ata);
+            assert!(!about.name.is_empty() || health.model.is_empty());
+        }
     }
 }

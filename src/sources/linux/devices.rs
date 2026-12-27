@@ -127,7 +127,7 @@ fn parent_of(drive: &str) -> Option<String> {
 /// What a controller tells about itself is for root only, so that part stays empty.
 pub fn disk_specs(pci: &[PciDevice]) -> Vec<DiskSpec> {
     let find = |address: String| pci.iter().find(|device| device.instance_id == address).cloned();
-    win::drives().iter().enumerate().map(|(index, drive)| DiskSpec { index: index as u32, pci: parent_of(drive).and_then(find), nvme: None }).collect()
+    win::drives().iter().enumerate().map(|(index, drive)| DiskSpec { index: index as u32, pci: parent_of(drive).and_then(find), turns: Some(turns(drive)), ..DiskSpec::default() }).collect()
 }
 
 /// Whether a drive turns.

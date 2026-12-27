@@ -2494,6 +2494,7 @@ dependencies = [
  "raw-window-handle",
  "windows",
  "windows-sys 0.52.0",
+ "winit",
 ]
 
 [[package]]

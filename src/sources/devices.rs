@@ -6,7 +6,7 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::core::GUID;
 
-use crate::specs::{CacheLevel, DiskSpec, NvmeIdentify, PciDevice, Topology};
+use crate::specs::{AtaIdentify, CacheLevel, DiskSpec, NvmeIdentify, PciDevice, Topology};
 
 // ---- topology / caches --------------------------------------------------------
 
@@ -216,6 +216,8 @@ pub fn disk_specs(pci: &[PciDevice]) -> Vec<DiskSpec> {
         let mut returned = 0u32;
         let ok = unsafe { DeviceIoControl(handle, IOCTL_STORAGE_GET_DEVICE_NUMBER, null(), 0, number.as_mut_ptr() as *mut c_void, 12, &mut returned, null_mut()) } != 0;
         let nvme = nvme_identify(handle);
+        let ata = if nvme.is_none() { ata_identify(handle) } else { None };
+        let turns = seeks(handle);
         unsafe { CloseHandle(handle) };
         if !ok {
             continue;
@@ -235,7 +237,7 @@ pub fn disk_specs(pci: &[PciDevice]) -> Vec<DiskSpec> {
             }
             node = parent;
         }
-        out.push(DiskSpec { index: number[1], pci: parent_pci, nvme });
+        out.push(DiskSpec { index: number[1], pci: parent_pci, nvme, ata, turns });
     }
     unsafe { SetupDiDestroyDeviceInfoList(set) };
     out
@@ -269,6 +271,9 @@ fn nvme_identify(handle: isize) -> Option<NvmeIdentify> {
         // MDTS is in units of the minimum page size (4 KiB on every current controller)
         max_transfer_kib: if mdts == 0 { 0 } else { 4 << mdts },
         volatile_write_cache: ctrl[525] & 1 != 0,
+        vendor_id: u16::from_le_bytes([ctrl[0], ctrl[1]]),
+        // told in pieces of 4 KiB
+        wants_mib: u32::from_le_bytes(ctrl[272..276].try_into().unwrap()) / 256,
         power_states,
         warning_temp_c: (wctemp > 0).then(|| wctemp as f32 - 273.15),
         critical_temp_c: (cctemp > 0).then(|| cctemp as f32 - 273.15),
@@ -291,38 +296,51 @@ fn nvme_identify(handle: isize) -> Option<NvmeIdentify> {
 }
 
 fn nvme_identify_raw(handle: isize, cns: u32, nsid: u32) -> Option<Vec<u8>> {
+    const OF_THE_ADAPTER: u32 = 49;
+    const NVME: u32 = 3;
+    const IDENTIFY: u32 = 1;
+    told_by_protocol(handle, OF_THE_ADAPTER, [NVME, IDENTIFY, cns, nsid], 4096)
+}
+
+/// The words with which a drive for SATA describes itself, passed on by Windows without administrator
+/// rights.
+fn ata_identify(handle: isize) -> Option<AtaIdentify> {
+    const ATA: u32 = 2;
+    const IDENTIFY: u32 = 1;
+    // of the device; some drivers only know the question to the adapter
+    [50, 49].into_iter().find_map(|property| AtaIdentify::parse(&told_by_protocol(handle, property, [ATA, IDENTIFY, 0, 0], 512)?))
+}
+
+/// Asks a drive in its own language: which protocol, what kind of data, and two values that depend on it.
+fn told_by_protocol(handle: isize, property: u32, question: [u32; 4], size: usize) -> Option<Vec<u8>> {
+    const HEAD: usize = 8;
+    const DESCRIPTION: usize = 40;
+    let mut buffer = vec![0u8; HEAD + DESCRIPTION + size];
+    // the property, a plain question for it, the four words, and where the answer begins and how long it is
+    let words = [property, 0, question[0], question[1], question[2], question[3], DESCRIPTION as u32, size as u32];
+    for (place, word) in buffer.chunks_exact_mut(4).zip(words) {
+        place.copy_from_slice(&word.to_le_bytes());
+    }
+    let returned = query(handle, &buffer.clone(), &mut buffer)?;
+    let from = HEAD + u32::from_le_bytes(buffer[HEAD + 16..HEAD + 20].try_into().unwrap()) as usize;
+    (from + size <= buffer.len() && returned >= from + 512).then(|| buffer[from..from + size].to_vec())
+}
+
+/// Whether the drive has to move something to get from one place to another, as only a hard disk does.
+fn seeks(handle: isize) -> Option<bool> {
+    const SEEK_PENALTY: u32 = 7;
+    let mut question = [0u8; 12];
+    question[..4].copy_from_slice(&SEEK_PENALTY.to_le_bytes());
+    let mut answer = [0u8; 12];
+    query(handle, &question, &mut answer).filter(|length| *length > 8).map(|_| answer[8] != 0)
+}
+
+/// Returns how long the answer is.
+fn query(handle: isize, question: &[u8], answer: &mut [u8]) -> Option<usize> {
     use windows_sys::Win32::System::IO::DeviceIoControl;
     const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
-    let mut buffer = vec![0u8; 8 + 40 + 4096];
-    buffer[0..4].copy_from_slice(&49u32.to_le_bytes()); // StorageAdapterProtocolSpecificProperty
-    buffer[4..8].copy_from_slice(&0u32.to_le_bytes()); // PropertyStandardQuery
-    let p = 8;
-    buffer[p..p + 4].copy_from_slice(&3u32.to_le_bytes()); // ProtocolTypeNvme
-    buffer[p + 4..p + 8].copy_from_slice(&1u32.to_le_bytes()); // NVMeDataTypeIdentify
-    buffer[p + 8..p + 12].copy_from_slice(&cns.to_le_bytes()); // CNS
-    buffer[p + 12..p + 16].copy_from_slice(&nsid.to_le_bytes()); // namespace id
-    buffer[p + 16..p + 20].copy_from_slice(&40u32.to_le_bytes()); // ProtocolDataOffset
-    buffer[p + 20..p + 24].copy_from_slice(&4096u32.to_le_bytes()); // ProtocolDataLength
-    let input = buffer.clone();
     let mut returned = 0u32;
-    let ok = unsafe {
-        DeviceIoControl(
-            handle,
-            IOCTL_STORAGE_QUERY_PROPERTY,
-            input.as_ptr() as *const c_void,
-            input.len() as u32,
-            buffer.as_mut_ptr() as *mut c_void,
-            buffer.len() as u32,
-            &mut returned,
-            null_mut(),
-        )
-    } != 0;
-    if !ok {
-        return None;
-    }
-    let data_offset = 8 + u32::from_le_bytes(buffer[8 + 16..8 + 20].try_into().unwrap()) as usize;
-    if data_offset + 4096 > buffer.len() || (returned as usize) < data_offset + 512 {
-        return None;
-    }
-    Some(buffer[data_offset..data_offset + 4096].to_vec())
+    // SAFETY: both buffers are as long as stated.
+    let done = unsafe { DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, question.as_ptr().cast(), question.len() as u32, answer.as_mut_ptr().cast(), answer.len() as u32, &mut returned, null_mut()) };
+    (done != 0).then_some(returned as usize)
 }

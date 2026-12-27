@@ -69,6 +69,7 @@ mod board;
 mod charge_card;
 mod charge_sign;
 mod chart;
+mod check;
 mod chime;
 mod clean_start;
 mod cleaner;
@@ -79,6 +80,8 @@ mod courier;
 mod crash;
 mod diagnostics;
 mod diskmap;
+mod drives;
+mod edid;
 mod engine;
 mod flash;
 mod flow;
@@ -89,10 +92,12 @@ mod fpsruns;
 mod framestats;
 mod geo;
 mod health;
+mod hearing;
 mod history;
 mod hold;
 mod icons;
 mod json;
+mod keyboard;
 mod layoutlog;
 mod leaks;
 mod limit_panel;
@@ -131,6 +136,8 @@ mod share;
 mod shell;
 mod snapshot;
 mod sources;
+mod sockets;
+mod sounds;
 mod specs;
 mod starts;
 mod strip;
@@ -525,6 +532,14 @@ fn main() -> eframe::Result {
         vsync: false,
         ..Default::default()
     };
+    // the check of a PC asks which key it was exactly
+    #[cfg(windows)]
+    {
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+        native_options.event_loop_builder = Some(Box::new(|builder| {
+            builder.with_msg_hook(sources::keys::pass);
+        }));
+    }
     #[cfg(feature = "dx12")]
     if opts.wgpu {
         native_options.renderer = eframe::Renderer::Wgpu;

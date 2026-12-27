@@ -187,6 +187,23 @@ pub struct NvmeSmart {
     pub critical_temp_minutes: u32,
 }
 
+/// What a drive for SATA has counted; every maker counts something else.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AtaSmart {
+    /// The drive itself expects to fail.
+    pub failing: bool,
+    pub hours: Option<u64>,
+    pub starts: Option<u64>,
+    /// Places that were replaced, wait to be replaced, and could not be read.
+    pub reallocated: Option<u64>,
+    pub pending: Option<u64>,
+    pub uncorrectable: Option<u64>,
+    /// Percent of its life that are left, for SSDs.
+    pub left: Option<u8>,
+    pub written: Option<u64>,
+    pub temperature: Option<u8>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct DriveHealth {
     pub index: u32,
@@ -198,6 +215,7 @@ pub struct DriveHealth {
     pub warning_temp_c: Option<f32>,
     pub critical_temp_c: Option<f32>,
     pub nvme: Option<NvmeSmart>,
+    pub ata: Option<AtaSmart>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -601,6 +619,8 @@ pub struct BatteryStatic {
     pub full_charged_mwh: Option<u32>,
     pub cycle_count: Option<u32>,
     pub relative_units: bool,
+    /// Year and month in which it was made; many batteries keep it to themselves.
+    pub made: Option<(u16, u8)>,
 }
 
 #[derive(Clone, Debug, Default)]
