@@ -3,7 +3,8 @@
 //! u32) and then three bytes for each pixel.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use egui::{vec2, Color32, ColorImage, Context, Event, Id, LayerId, Order, Shape, Stroke, UserData, ViewportCommand};
@@ -74,6 +75,25 @@ impl Recorder {
         painter.add(Shape::closed_line(outline, Stroke::new(3.0_f32, Color32::BLACK)));
         painter.add(Shape::convex_polygon(vec![at, corner(0.0, 16.0), corner(11.4, 11.2)], Color32::WHITE, Stroke::NONE));
         painter.add(Shape::convex_polygon(vec![corner(3.4, 11.8), corner(6.2, 18.0), corner(8.9, 16.8), corner(6.2, 11.0)], Color32::WHITE, Stroke::NONE));
+    }
+}
+
+/// One picture of the widget, for a look at it: `PULSE_WIDGET_PICTURE=<file>;<seconds after the start>`.
+pub fn widget_picture(ctx: &Context) {
+    static WANTED: OnceLock<Option<(PathBuf, f64, Instant)>> = OnceLock::new();
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    let wanted = WANTED.get_or_init(|| {
+        let text = std::env::var("PULSE_WIDGET_PICTURE").ok()?;
+        let (file, after) = text.rsplit_once(';')?;
+        Some((file.into(), after.parse().ok()?, Instant::now()))
+    });
+    let Some((file, after, since)) = wanted else { return };
+    for picture in pictures(ctx) {
+        let bytes: Vec<u8> = picture.pixels.iter().flat_map(|pixel| pixel.to_array()).collect();
+        let _ = image::save_buffer(file, &bytes, picture.size[0] as u32, picture.size[1] as u32, image::ColorType::Rgba8);
+    }
+    if since.elapsed().as_secs_f64() > *after && !ASKED.swap(true, Ordering::Relaxed) {
+        ctx.send_viewport_cmd(ViewportCommand::Screenshot(UserData::new(Film)));
     }
 }
 

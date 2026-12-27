@@ -16,7 +16,7 @@ use crate::settings::UserSettings;
 use crate::sources;
 use crate::tabs::{TabCtx, TabState};
 use crate::theme::{self, *};
-use crate::widgets::fit_text;
+use crate::widgets::best_wording;
 
 pub const TITLE: &str = "Pulse widget";
 const STRIP_H: f32 = 24.0;
@@ -213,13 +213,14 @@ fn paint(ctx: &egui::Context, class: ViewportClass, shared: &Arc<Mutex<Shared>>,
         let painter = ui.painter();
         painter.circle_filled(pos2(strip.left() + 7.0, strip.center().y), 4.0, accent());
         painter.text(pos2(strip.left() + 18.0, strip.center().y), Align2::LEFT_CENTER, "PULSE · WIDGET", FontId::proportional(10.5), MUTED());
-        // the hint only uses the room left of the three buttons (truncated, never under them)
-        let hint = if state.board_edit { "drag tiles · drag corners · x removes · Done when finished" } else { "drag here to move · pencil = arrange your own layout" };
-        let hint_w = strip.right() - 80.0 - (strip.left() + 110.0);
-        if hint_w > 40.0 {
-            let (shown, font) = fit_text(painter, hint, 9.5, 8.5, hint_w, DIM());
-            painter.text(pos2(strip.left() + 110.0, strip.center().y), Align2::LEFT_CENTER, shown, font, DIM());
-        }
+        // the hint only uses the room left of the three buttons, in whole words or not at all
+        let hint = if state.board_edit {
+            ["drag tiles · drag corners · x removes · Done when finished", "drag tiles and their corners", "drag tiles", ""]
+        } else {
+            ["drag here to move · pencil = arrange your own layout", "drag here to move", "drag to move", ""]
+        };
+        let hint = best_wording(painter, &hint.map(str::to_owned), 9.5, strip.right() - 80.0 - (strip.left() + 110.0)).to_owned();
+        painter.text(pos2(strip.left() + 110.0, strip.center().y), Align2::LEFT_CENTER, hint, FontId::proportional(9.5), DIM());
         let button = |ui: &Ui, center: Pos2, id: &str| -> (Rect, egui::Response) {
             let r = Rect::from_center_size(center, vec2(22.0, 20.0));
             let resp = ui.interact(r, Id::new(id), Sense::click());
@@ -292,6 +293,11 @@ fn paint(ctx: &egui::Context, class: ViewportClass, shared: &Arc<Mutex<Shared>>,
     } else {
         egui::CentralPanel::default().frame(frame).show(ctx, content);
     }
+    if settings.widget_bg_custom && class != ViewportClass::Embedded {
+        crate::ink::paper(CARD());
+    }
+    #[cfg(feature = "samples")]
+    crate::recorder::widget_picture(ctx);
     theme::reset_surface();
     theme::set_own_pace(None);
     theme::set_still(false);

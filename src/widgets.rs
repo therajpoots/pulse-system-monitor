@@ -1705,6 +1705,7 @@ pub fn mono_colored(ui: &mut Ui, text: &str, color: Color32) {
 
 /// EV-style battery: segmented fill, flowing energy animation while charging
 /// (left→right) or discharging (right→left), rate and time labels. `limit`: where charging stops.
+/// A flat one has no room for a line below it: what matters most stands next to the percentage.
 pub fn battery_bar(ui: &mut Ui, power: &crate::snapshot::PowerSample, limit: Option<u8>, size: egui::Vec2) {
     let battery = power.battery.as_ref();
     let percent = power.battery_pct.map(|p| p as f32);
@@ -1714,8 +1715,9 @@ pub fn battery_bar(ui: &mut Ui, power: &crate::snapshot::PowerSample, limit: Opt
     let time_left = power.battery_life_s.map(|s| format!("{} left", fmt_duration(s as f64)));
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter();
-    let text_h = if rect.height() >= 40.0 { 13.0 } else { 0.0 };
-    let body = Rect::from_min_max(pos2(rect.left() + 2.0, rect.top() + 3.0), pos2(rect.right() - 14.0, rect.bottom() - 3.0 - text_h));
+    let flat = rect.height() < 40.0;
+    let (edge, text_h) = if flat { (1.0, 0.0) } else { (3.0, 13.0) };
+    let body = Rect::from_min_max(pos2(rect.left() + 2.0, rect.top() + edge), pos2(rect.right() - 14.0, rect.bottom() - edge - text_h));
     let nub = Rect::from_min_max(pos2(body.right() + 2.0, body.center().y - body.height() * 0.22), pos2(body.right() + 8.0, body.center().y + body.height() * 0.22));
     painter.rect_filled(body, 6.0, TRACK());
     painter.rect_stroke(body, 6.0, stroke(1.5, BORDER()), egui::StrokeKind::Inside);
@@ -1771,11 +1773,26 @@ pub fn battery_bar(ui: &mut Ui, power: &crate::snapshot::PowerSample, limit: Opt
         Some(p) => format!("{p:.0}%"),
         None => "no battery".to_owned(),
     };
+    let mut parts = vec![label];
+    if flat {
+        parts.extend(rate_w.filter(|r| charging || *r < -0.1).map(|r| format!("{}{:.1} W", if charging { '+' } else { '−' }, r.abs())));
+        parts.extend(time_left.clone());
+    }
     // on a plate of its own: the end of the fill and the gaps between its parts would run through the digits
-    let words = painter.layout_no_wrap(label, FontId::proportional(body.height() * 0.52), TEXT());
+    let font = FontId::proportional((body.height() * 0.52).max(11.0));
+    let words = loop {
+        let words = painter.layout_no_wrap(parts.join(" · "), font.clone(), TEXT());
+        if parts.len() == 1 || words.size().x < body.width() * 0.8 {
+            break words;
+        }
+        parts.pop();
+    };
     let plate = Rect::from_center_size(body.center(), words.size() + vec2(16.0, 0.0));
     painter.rect_filled(plate, 5.0, BG().gamma_multiply(0.86));
     painter.galley(plate.center() - words.size() / 2.0, words, TEXT());
+    if flat {
+        return;
+    }
     let status = match rate_w {
         Some(r) if charging => format!("charging  +{:.1} W", r.abs()),
         Some(r) if r < -0.1 => format!("discharging  −{:.1} W", r.abs()),
@@ -1783,9 +1800,14 @@ pub fn battery_bar(ui: &mut Ui, power: &crate::snapshot::PowerSample, limit: Opt
         _ if on_ac => "on AC · battery idle".to_owned(),
         _ => "idle".to_owned(),
     };
-    painter.text(pos2(rect.left() + 4.0, rect.bottom() - 1.0), Align2::LEFT_BOTTOM, status, FontId::proportional(10.0), MUTED());
-    if let Some(t) = time_left {
-        painter.text(pos2(rect.right() - 16.0, rect.bottom() - 1.0), Align2::RIGHT_BOTTOM, t, FontId::proportional(10.0), DIM());
+    let (status, font) = fit_text(painter, &status, 10.0, 8.5, rect.width() - 8.0, MUTED());
+    let shown = painter.text(pos2(rect.left() + 4.0, rect.bottom() - 1.0), Align2::LEFT_BOTTOM, status, font, MUTED());
+    if let Some(time) = time_left {
+        let time = painter.layout_no_wrap(time, FontId::proportional(10.0), DIM());
+        let at = pos2(rect.right() - 16.0 - time.size().x, rect.bottom() - 1.0 - time.size().y);
+        if at.x > shown.right() + 8.0 {
+            painter.galley(at, time, DIM());
+        }
     }
 }
 
@@ -1799,6 +1821,53 @@ mod tests {
         assert_eq!(stat_places(&[1, 1, 2, 1, 1], 3), (vec![(0, 0), (0, 1), (1, 0), (0, 2), (1, 2)], 2));
         // never wider than the grid
         assert_eq!(stat_places(&[5, 1], 2), (vec![(0, 0), (1, 0)], 2));
+    }
+
+    #[test]
+    fn the_words_of_the_battery_lie_side_by_side_at_every_size() {
+        let power = |rate: i32, left: Option<u32>| crate::snapshot::PowerSample {
+            ac_online: Some(rate >= 0),
+            battery_present: true,
+            battery_pct: Some(62),
+            battery_life_s: left,
+            battery: Some(crate::snapshot::BatterySample { charging: rate > 0, discharging: rate < 0, rate_mw: Some(rate), ..Default::default() }),
+            ..Default::default()
+        };
+        let words = |power: &crate::snapshot::PowerSample, size: egui::Vec2| {
+            let mut found: Vec<(String, Rect)> = Vec::new();
+            let mut place = Rect::NOTHING;
+            let _ = egui::Context::default().run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    place = Rect::from_min_size(ui.cursor().min, size);
+                    battery_bar(ui, power, Some(80), size);
+                    found.clear();
+                    ui.painter().for_each_shape(|clipped| {
+                        if let Shape::Text(text) = &clipped.shape {
+                            found.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
+                        }
+                    });
+                });
+            });
+            for (i, (text, rect)) in found.iter().enumerate() {
+                assert!(place.expand(0.6).contains_rect(*rect), "{text} leaves the {size:?} of the battery: {rect:?} in {place:?}");
+                assert!(!found[i + 1..].iter().any(|(_, other)| other.intersects(*rect)), "{text} is covered at {size:?}");
+            }
+            found.into_iter().map(|(text, _)| text).collect::<Vec<_>>()
+        };
+        for height in [16.0, 20.0, 26.0, 39.0, 44.0, 58.0, 64.0] {
+            for width in [90.0, 150.0, 300.0, 700.0] {
+                for (rate, left) in [(0, None), (45_300, None), (-12_300, Some(7_800))] {
+                    words(&power(rate, left), vec2(width, height));
+                }
+            }
+        }
+        // flat: one line, with as much of it as fits
+        assert_eq!(words(&power(-12_300, Some(7_800)), vec2(300.0, 20.0)), [format!("62% · −12.3 W · {} left", fmt_duration(7_800.0))]);
+        assert_eq!(words(&power(-12_300, Some(7_800)), vec2(110.0, 20.0)), ["62% · −12.3 W"]);
+        assert_eq!(words(&power(-12_300, Some(7_800)), vec2(80.0, 20.0)), ["62%"]);
+        assert_eq!(words(&power(0, None), vec2(300.0, 20.0)), ["62%"]);
+        // high: the percentage, and the rest below the battery
+        assert_eq!(words(&power(45_300, None), vec2(300.0, 58.0)), ["62%", "charging  +45.3 W"]);
     }
 
     #[test]
