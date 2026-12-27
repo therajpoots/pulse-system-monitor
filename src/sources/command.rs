@@ -398,6 +398,18 @@ pub fn set_memory_priority(pid: u32, level: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether Pulse may change this process: it belongs to the user, and Windows can do without it.
+pub fn may_change(pid: u32) -> bool {
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    let session = |pid: u32| {
+        let mut session = 0;
+        // SAFETY: room for one number.
+        (unsafe { ProcessIdToSessionId(pid, &mut session) } != 0).then_some(session)
+    };
+    let own = session(std::process::id());
+    own.is_some() && session(pid) == own && proc::open(pid, PROCESS_SET_QUOTA | PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION).is_ok_and(|process| !proc::critical(&process))
+}
+
 /// Takes the memory out of the RAM that the program does not use at the moment. Returns how much.
 pub fn give_back(pid: u32) -> Result<u64, String> {
     let handle = proc::open(pid, PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION)?;
@@ -420,7 +432,21 @@ pub fn give_back(pid: u32) -> Result<u64, String> {
 /// lists them.
 fn sounds(pids: &[u32], mut visit: impl FnMut(&windows::Win32::Media::Audio::ISimpleAudioVolume)) -> windows::core::Result<()> {
     use windows::core::Interface;
-    use windows::Win32::Media::Audio::{eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
+    use windows::Win32::Media::Audio::{IAudioSessionControl2, ISimpleAudioVolume};
+    sessions(|session| {
+        // SAFETY: plain calls of COM.
+        let owner = unsafe { session.cast::<IAudioSessionControl2>().and_then(|session| session.GetProcessId()) };
+        if owner.is_ok_and(|pid| pids.contains(&pid)) {
+            if let Ok(volume) = session.cast::<ISimpleAudioVolume>() {
+                visit(&volume);
+            }
+        }
+    })
+}
+
+/// Goes through everything that has ever asked to play on a speaker that is there.
+fn sessions(mut visit: impl FnMut(&windows::Win32::Media::Audio::IAudioSessionControl)) -> windows::core::Result<()> {
+    use windows::Win32::Media::Audio::{eRender, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
     unsafe {
         let ours = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
@@ -431,12 +457,8 @@ fn sounds(pids: &[u32], mut visit: impl FnMut(&windows::Win32::Media::Audio::ISi
                 let Ok(manager) = speakers.Item(i).and_then(|speaker| speaker.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)) else { continue };
                 let list = manager.GetSessionEnumerator()?;
                 for n in 0..list.GetCount()? {
-                    let Ok(session) = list.GetSession(n) else { continue };
-                    let owner = session.cast::<IAudioSessionControl2>().and_then(|session| session.GetProcessId());
-                    if owner.is_ok_and(|pid| pids.contains(&pid)) {
-                        if let Ok(volume) = session.cast::<ISimpleAudioVolume>() {
-                            visit(&volume);
-                        }
+                    if let Ok(session) = list.GetSession(n) {
+                        visit(&session);
                     }
                 }
             }
@@ -448,6 +470,23 @@ fn sounds(pids: &[u32], mut visit: impl FnMut(&windows::Win32::Media::Audio::ISi
         }
         result
     }
+}
+
+/// The processes that play something at this moment.
+pub fn sounding() -> Vec<u32> {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::{IAudioSessionControl2, AudioSessionStateActive};
+    let mut found = Vec::new();
+    let _ = sessions(|session| {
+        // SAFETY: plain calls of COM.
+        unsafe {
+            if session.GetState().is_ok_and(|state| state == AudioSessionStateActive) {
+                found.extend(session.cast::<IAudioSessionControl2>().and_then(|session| session.GetProcessId()).ok());
+            }
+        }
+    });
+    found.retain(|pid| *pid != 0);
+    found
 }
 
 /// `None`: these processes make no sound.

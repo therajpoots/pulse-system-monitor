@@ -315,6 +315,17 @@ pub struct UserSettings {
     /// Look once a day whether something is broken in Windows.
     pub windows_on: bool,
 
+    /// Take memory back from programs at rest when more than this share of it is in use.
+    pub room_auto: bool,
+    pub room_from: f32,
+    /// Programs in the background step back while the processor is busier than this, and also run at
+    /// low clocks when that is wanted.
+    pub step_on: bool,
+    pub step_from: f32,
+    pub step_saving: bool,
+    /// Programs that both leave alone.
+    pub optimize_never: Vec<String>,
+
     /// Keep a record of every game session, and the programs that are left out.
     pub fps_log: bool,
     pub fps_not: Vec<String>,
@@ -488,6 +499,12 @@ impl Default for UserSettings {
             privacy_on: true,
             signatures_on: true,
             windows_on: true,
+            room_auto: false,
+            room_from: 85.0,
+            step_on: false,
+            step_from: 80.0,
+            step_saving: false,
+            optimize_never: Vec::new(),
             known_programs: Vec::new(),
             fps_log: true,
             fps_not: Vec::new(),
@@ -865,6 +882,12 @@ impl UserSettings {
             privacy_on: b("privacy_on", d.privacy_on),
             signatures_on: b("signatures_on", d.signatures_on),
             windows_on: b("windows_on", d.windows_on),
+            room_auto: b("room_auto", d.room_auto),
+            room_from: f("room_from", d.room_from).clamp(60.0, 95.0),
+            step_on: b("step_on", d.step_on),
+            step_from: f("step_from", d.step_from).clamp(50.0, 95.0),
+            step_saving: b("step_saving", d.step_saving),
+            optimize_never: store.get("optimize_never").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             known_programs: store.get("known_programs").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             fps_log: b("fps_log", d.fps_log),
             fps_not: store.get("fps_not").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
@@ -1046,6 +1069,12 @@ impl UserSettings {
         store.set("privacy_on", flag(self.privacy_on));
         store.set("signatures_on", flag(self.signatures_on));
         store.set("windows_on", flag(self.windows_on));
+        store.set("room_auto", flag(self.room_auto));
+        store.set("room_from", format!("{:.0}", self.room_from));
+        store.set("step_on", flag(self.step_on));
+        store.set("step_from", format!("{:.0}", self.step_from));
+        store.set("step_saving", flag(self.step_saving));
+        store.set("optimize_never", one_line(&self.optimize_never.join("|")));
         store.set("known_programs", one_line(&self.known_programs.join("|")));
         store.set("fps_log", flag(self.fps_log));
         store.set("fps_not", one_line(&self.fps_not.join("|")));

@@ -106,6 +106,8 @@ mod netwindow;
 mod off_card;
 mod offscreen;
 mod offtimer;
+#[cfg(windows)]
+mod optimize;
 mod outage;
 mod overlay;
 mod owners;
@@ -144,6 +146,8 @@ mod tabs_disk;
 mod tabs_fps;
 mod tabs_history;
 mod tabs_leaks;
+#[cfg(windows)]
+mod tabs_optimize;
 mod tabs_pcs;
 mod tabs_privacy;
 mod tabs_processes;
@@ -1731,6 +1735,7 @@ fn tab_icon(tab: Tab) -> icons::Icon {
         Tab::Memory => icons::Icon::Ram,
         Tab::Storage => icons::Icon::Disk,
         Tab::Clean => icons::Icon::Clean,
+        Tab::Optimize => icons::Icon::Bolt,
         Tab::Network => icons::Icon::Globe,
         Tab::Power => icons::Icon::Battery,
         Tab::Processes => icons::Icon::List,
@@ -1770,7 +1775,10 @@ impl eframe::App for App {
         limits::finish();
         sources::command::wake(true);
         #[cfg(windows)]
-        sources::command::show_all_again();
+        {
+            optimize::finish();
+            sources::command::show_all_again();
+        }
         profiles::put_back(&self.tab_state.settings, true);
         if engine::get().is_some_and(|s| s.persist) {
             // it goes on alone and shows an icon of its own

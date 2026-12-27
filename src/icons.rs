@@ -116,8 +116,16 @@ pub fn for_title(title: &str) -> Icon {
         Icon::Clock
     } else if t == "LAST USES" {
         Icon::List
-    } else if t == "WHAT WAS FOUND" {
+    } else if t == "WHAT WAS FOUND" || t == "AT WORK IN THE BACKGROUND" {
         Icon::List
+    } else if t == "WHERE THE MEMORY IS" {
+        Icon::Ram
+    } else if t == "PROGRAMS AT REST" {
+        Icon::Moon
+    } else if t == "PACE OF THE PROCESSOR" {
+        Icon::Gauge
+    } else if t == "WHAT WAS DONE" {
+        Icon::Clock
     } else if t == "WHAT IT MEANS AND WHAT HELPS" {
         Icon::Info
     } else if t == "REPAIR" {

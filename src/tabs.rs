@@ -54,6 +54,8 @@ pub enum Tab {
     Alerts,
     Processes,
     Clean,
+    /// Memory and pace for the program in front.
+    Optimize,
     Control,
     Bench,
     System,
@@ -83,6 +85,7 @@ impl Tab {
         Tab::Alerts,
         Tab::Processes,
         Tab::Clean,
+        Tab::Optimize,
         Tab::Control,
         Tab::Bench,
         Tab::System,
@@ -108,6 +111,7 @@ impl Tab {
             Tab::Alerts => "Alerts",
             Tab::Processes => "Processes",
             Tab::Clean => "Clean",
+            Tab::Optimize => "Optimize",
             Tab::Control => "Control",
             Tab::Bench => "Benchmarks",
             Tab::System => "System",
@@ -135,6 +139,7 @@ impl Tab {
             Tab::Alerts => "alerts",
             Tab::Processes => "processes",
             Tab::Clean => "clean",
+            Tab::Optimize => "optimize",
             Tab::Control => "control",
             Tab::Bench => "bench",
             Tab::System => "system",
@@ -163,6 +168,7 @@ impl Tab {
             Tab::Alerts => "What Pulse told you, what it watches for, and how it reaches you.",
             Tab::Processes => "Every program with its CPU, GPU, memory and disk use.",
             Tab::Clean => "Junk files, the biggest folders, and cleaning on a schedule.",
+            Tab::Optimize => "Takes memory back from programs at rest, and lets the background step back while the processor is busy.",
             Tab::Control => here!("Profiles for heavy load, gaming and quiet, and what starts with Windows."),
             Tab::Bench => "Tests for CPU, memory, drive, GPU and network, compared with earlier results.",
             Tab::System => here!("Everything about the hardware and Windows."),
@@ -181,7 +187,7 @@ impl Tab {
         let here = |tab: &Tab| match tab {
             Tab::Fps => sources::etw::AVAILABLE,
             Tab::Reliability => sources::eventlog::AVAILABLE,
-            Tab::Windows => cfg!(windows),
+            Tab::Windows | Tab::Optimize => cfg!(windows),
             Tab::Screen => sources::front::possible(),
             _ => true,
         };
@@ -240,6 +246,8 @@ pub struct TabState {
     pub reliability: crate::tabs_reliability::View,
     #[cfg(windows)]
     pub windows: crate::tabs_windows::View,
+    #[cfg(windows)]
+    pub optimize: crate::tabs_optimize::View,
     pub privacy: crate::tabs_privacy::View,
     /// The leak finder, above whatever is shown.
     pub leaks: crate::tabs_leaks::View,
@@ -316,6 +324,8 @@ impl Default for TabState {
             reliability: Default::default(),
             #[cfg(windows)]
             windows: Default::default(),
+            #[cfg(windows)]
+            optimize: Default::default(),
             privacy: Default::default(),
             leaks: Default::default(),
             tune: Default::default(),
@@ -991,8 +1001,10 @@ pub fn show_tab(ui: &mut Ui, tab: Tab, cx: &TabCtx, state: &mut TabState) {
         Tab::Reliability => crate::tabs_reliability::reliability_tab(ui, cx, state),
         #[cfg(windows)]
         Tab::Windows => crate::tabs_windows::windows_tab(ui, cx, state),
+        #[cfg(windows)]
+        Tab::Optimize => crate::tabs_optimize::optimize_tab(ui, cx, state),
         #[cfg(not(windows))]
-        Tab::Windows => {}
+        Tab::Windows | Tab::Optimize => {}
         Tab::Privacy => crate::tabs_privacy::privacy_tab(ui, cx, state),
         Tab::Control => crate::tabs_control::control_tab(ui, cx, state),
         Tab::System => system_tab(ui, cx),

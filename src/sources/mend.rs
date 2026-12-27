@@ -397,8 +397,15 @@ fn listen_to(program: &Path, arguments: &[&str], stop: &dyn Fn() -> bool, mut pe
     Ok((code as u32, said))
 }
 
-/// The last "45%", "45.3%" or "45 percent" of a text, 0 to 1.
+/// The last "45%", "45.3%" or "45 percent" of a text, 0 to 1. The line that is just being written does
+/// not count: one of the tools names the share of the step first and that of the whole behind it.
 fn last_percent(text: &str) -> Option<f32> {
+    let lines: Vec<&str> = text.split(['\r', '\n']).collect();
+    let (now, before) = lines.split_last()?;
+    before.iter().rev().find_map(|line| percent_in(line)).or_else(|| percent_in(now).filter(|_| before.is_empty()))
+}
+
+fn percent_in(text: &str) -> Option<f32> {
     let signs = text.match_indices('%').map(|(at, _)| at).chain(text.match_indices(" percent").map(|(at, _)| at));
     let number = |at: usize| -> Option<f32> {
         let digits = text[..at].trim_end();
@@ -711,7 +718,8 @@ mod tests {
 
     #[test]
     fn percentages_are_read_out_of_the_talk() {
-        assert_eq!(last_percent("[==      20.0%      ] \r[====    43.7%"), Some(0.437));
+        assert_eq!(last_percent("[==      20.0%      ] \r[====    43.7%"), Some(0.2));
+        assert_eq!(last_percent("Progress: 7 of 9 done; Stage: 66%; Total: 12%; ETA: 0:01\rProgress: 8 of 9 done; Stage: 77%"), Some(0.12));
         assert_eq!(last_percent("Verification 45% complete."), Some(0.45));
         assert_eq!(last_percent("Fortschritt: 7 von 9 fertig; Phase: 12,5%"), Some(0.125));
         assert_eq!(last_percent("Stage 1: 33 percent"), Some(0.33));
@@ -735,7 +743,7 @@ mod tests {
         let (code, said) = listen("cmd.exe", &["/c", "echo 10%% & echo 20 percent & exit 3"], |share| shares.push(share)).unwrap();
         assert_eq!(code, 3);
         assert!(said.contains("20 percent"), "{said}");
-        assert_eq!(shares.last(), Some(&0.2));
+        assert_eq!(shares.last(), Some(&0.2), "{shares:?}");
         assert!(listen("no such program.exe", &[], |_| {}).is_err());
     }
 

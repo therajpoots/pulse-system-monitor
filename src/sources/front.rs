@@ -80,6 +80,11 @@ pub fn title(stem: &str, path: &str) -> String {
     }
 }
 
+/// The process in front. Costs next to nothing to ask.
+pub fn pid() -> Option<u32> {
+    window_in_front().map(|(_, pid)| pid)
+}
+
 /// The window and the process it belongs to. The frame of a store app belongs to a helper of
 /// Windows, its content to the app.
 fn window_in_front() -> Option<(isize, u32)> {
