@@ -72,7 +72,7 @@ impl View {
     fn follow(&mut self, ctx: &Context, cx: &TabCtx) {
         #[cfg(feature = "samples")]
         if !std::mem::replace(&mut self.sampled, true) {
-            samples::fill(self, cx);
+            samples::fill(self, ctx, cx);
         }
         if self.here.is_none() && self.looking.is_none() {
             let (send, receive) = mpsc::channel();
@@ -578,7 +578,8 @@ fn at_work(ui: &mut Ui, cx: &TabCtx, view: &mut View, step: Step, here: &Here, h
         _ => 150.0,
     };
     let natural = match step {
-        Step::Drives => 330.0,
+        Step::Drives if check::drives(cx.info, cx.snap).len() > 1 => 640.0,
+        Step::Drives => 450.0,
         Step::Keyboard => (ui.available_width() / crate::keyboard::width(true) * crate::keyboard::ROWS + 30.0).clamp(170.0, 330.0),
         Step::Load => 270.0,
         _ => 230.0,
@@ -786,7 +787,8 @@ pub fn score_share(ui: &Ui, check: &Check) -> f32 {
 #[cfg(feature = "samples")]
 mod samples {
     //! `PULSE_SAMPLE_CHECK` opens the page as it looks in the middle of a check: `start`, the key of a step,
-    //! `report`, `bad` for the report of a PC that nobody should buy, or `picture`.
+    //! `report`, `bad` for the report of a PC that nobody should buy, `colour3` for one of the colours in the
+    //! window (with `PULSE_EMBED`), or `colours` for the real thing over the whole screen.
 
     use super::*;
     use crate::check::Finding;
@@ -806,14 +808,15 @@ mod samples {
         }
     }
 
-    pub fn fill(view: &mut View, cx: &TabCtx) {
+    pub fn fill(view: &mut View, ctx: &Context, cx: &TabCtx) {
         let Ok(what) = std::env::var("PULSE_SAMPLE_CHECK") else { return };
         let here = here();
         let mut check = Check::new(1, &cx.info.smbios.machine(), Sold::Used, &here.steps(cx.info), when::now() - 780.0);
         check.parts = check::parts(cx.info, cx.snap, &here);
         // "colour3" is the fourth of the colours over the whole window
         let page = what.strip_prefix("colour").and_then(|page| page.parse().ok());
-        let open = if page.is_some() { Some(Step::Screen) } else { Step::from_key(&what) };
+        let whole = what == "colours";
+        let open = if page.is_some() || whole { Some(Step::Screen) } else { Step::from_key(&what) };
         let bad = what == "bad";
         for (step, done) in &mut check.steps {
             if Some(*step) == open {
@@ -850,7 +853,7 @@ mod samples {
             }
         }
         match what.as_str() {
-            "report" | "bad" | "picture" => {
+            "report" | "bad" => {
                 view.report = Some(Shown::Own);
                 view.check = Some(check);
             }
@@ -869,6 +872,9 @@ mod samples {
         view.work.sample(open);
         if let Some(page) = page {
             view.work.screen.open_at(page);
+        } else if whole {
+            // as a click on the button does it
+            view.work.screen.open(ctx);
         }
     }
 }

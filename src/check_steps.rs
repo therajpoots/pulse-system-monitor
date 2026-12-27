@@ -167,6 +167,23 @@ impl Keys {
     }
 }
 
+/// For keys that are drawn too small for their name.
+fn short_name(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Backspace" => "Back",
+        "Caps Lock" => "Caps",
+        "Enter" => "Ent",
+        "Home" => "Hm",
+        "Menu" => "Mn",
+        "Pause" => "Ps",
+        "PgDn" => "PD",
+        "PgUp" => "PU",
+        "PrtSc" => "Prt",
+        "Scroll" => "Scr",
+        _ => return None,
+    })
+}
+
 fn keyboard_board(ui: &mut Ui, rect: Rect, work: &mut Keys, color: Color32, now: f64) {
     let (iso, pad) = work.shape.unwrap_or_default();
     let caps = keyboard::caps(iso, pad);
@@ -215,7 +232,10 @@ fn keyboard_board(ui: &mut Ui, rect: Rect, work: &mut Keys, color: Color32, now:
             }
             None => {
                 let largest = if name.chars().count() <= 2 { 0.40 } else { 0.27 } * unit;
-                let (shown, font) = fit_text(painter, &name, largest.clamp(8.0, 17.0), 6.5, place.width() - 4.0, words);
+                let (mut shown, mut font) = fit_text(painter, &name, largest.clamp(8.0, 17.0), 6.5, place.width() - 3.0, words);
+                if let Some(short) = short_name(&name).filter(|_| shown != name) {
+                    (shown, font) = fit_text(painter, short, largest.clamp(7.5, 17.0), 6.0, place.width() - 2.0, words);
+                }
                 painter.text(place.center(), Align2::CENTER_CENTER, shown, font, words);
             }
         }
