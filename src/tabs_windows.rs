@@ -7,6 +7,7 @@ use std::time::Duration;
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Ui};
 
 use crate::alerts::Level;
+use crate::chart::{self, Readout};
 use crate::dashboard::panel;
 use crate::engine;
 use crate::icons::{self, Icon};
@@ -21,7 +22,7 @@ use crate::tabs_processes::nothing_to_show;
 use crate::theme::*;
 use crate::when;
 use crate::widgets::*;
-use crate::winhealth::{self, Area, Finding, Report, Step, Way};
+use crate::winhealth::{self, Area, Event, Finding, Kind, Report, Step, Way};
 use crate::{tabs_leaks, zoom};
 
 const BETWEEN: f32 = 10.0;
@@ -176,6 +177,10 @@ pub fn windows_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 section_icon(ui, Icon::Gear, REPAIR, Some(REPAIR_NOTE));
                 repair(ui, cx, state, report, &mut view);
             });
+            flow.card_pinned(false, |ui| {
+                section_icon(ui, Icon::Chart, MONTH, None);
+                month(ui, cx, report, &mut view, 150.0);
+            });
         }
     }
     state.windows = view;
@@ -187,6 +192,7 @@ pub fn windows_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
 const FOUND: &str = "WHAT WAS FOUND";
 const MEANS: &str = "WHAT IT MEANS AND WHAT HELPS";
 const REPAIR: &str = "REPAIR";
+const MONTH: &str = "THE LAST 30 DAYS";
 const REPAIR_NOTE: &str = "with the tools of Windows";
 
 fn found_note(report: &Report) -> String {
@@ -201,13 +207,23 @@ fn in_view(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, report: &Report, view
         let right = area.left() + (area.width() * to).floor() - if to < 1.0 { BETWEEN / 2.0 } else { 0.0 };
         Rect::from_min_max(pos2(left, area.top()), pos2(right, area.bottom()))
     };
-    let (found_at, means_at, repair_at) = if area.width() >= 1100.0 {
-        (column(0.0, 0.36), column(0.36, 0.7), column(0.7, 1.0))
+    let halves = |rect: Rect, share: f32| {
+        let (top, below) = rect.split_top_bottom_at_fraction(share);
+        (top.with_max_y(top.max.y - BETWEEN / 2.0), below.with_min_y(below.min.y + BETWEEN / 2.0))
+    };
+    let (found_at, (means_at, month_at), repair_at) = if area.width() >= 1100.0 {
+        (column(0.0, 0.36), halves(column(0.36, 0.7), 0.62), column(0.7, 1.0))
     } else {
-        let (top, below) = column(0.46, 1.0).split_top_bottom_at_fraction(0.5);
-        (column(0.0, 0.46), top.with_max_y(top.max.y - BETWEEN / 2.0), below.with_min_y(below.min.y + BETWEEN / 2.0))
+        // on a small screen the graph is where there is most room for it: below the list
+        let (list, month) = halves(column(0.0, 0.46), 0.7);
+        let (means, repair) = halves(column(0.46, 1.0), 0.5);
+        (list, (means, month), repair)
     };
     panel(ui, found_at, FOUND, Some(&found_note(report)), |ui| list(ui, cx, report, view));
+    panel(ui, month_at, MONTH, None, |ui| {
+        let height = ui.available_height();
+        month(ui, cx, report, view, height);
+    });
     panel(ui, means_at, MEANS, None, |ui| {
         let height = ui.available_height();
         zoom::scroll(ui, "windows_details", height, |ui| details(ui, cx, report, view));
@@ -264,7 +280,7 @@ fn hero(ui: &mut Ui, cx: &TabCtx, report: Option<&Report>, view: &mut View) {
                             Level::Info => BLUE,
                             level => level_color(level),
                         };
-                        number_tile(ui, TILE, &open_ones(report, Some(area)).to_string(), &area.label().to_lowercase(), color).on_hover_text(about(area));
+                        number_tile(ui, TILE, &open_ones(report, Some(area)).to_string(), caption(area), color).on_hover_text(about(area));
                     }
                 }
             });
@@ -288,6 +304,16 @@ fn hero(ui: &mut Ui, cx: &TabCtx, report: Option<&Report>, view: &mut View) {
             });
         });
     });
+}
+
+/// The words below a number.
+fn caption(area: Area) -> &'static str {
+    match area {
+        Area::Programs => "program errors",
+        Area::Libraries => "DLLs, system files",
+        Area::Registry => "in the registry",
+        Area::Safety => "about safety",
+    }
 }
 
 fn icon_of(area: Area) -> Icon {
@@ -524,6 +550,129 @@ fn said(ui: &mut Ui, view: &mut View) {
     });
 }
 
+// ---- the month ----------------------------------------------------------------------------
+
+fn color_of(kind: Kind) -> Color32 {
+    match kind {
+        Kind::Crash => RED,
+        Kind::Hang => AMBER,
+        Kind::Memory => PURPLE,
+        Kind::Service => BLUE,
+        Kind::Update => TEAL,
+    }
+}
+
+/// One bar for every day, in the colours of what went wrong.
+fn month(ui: &mut Ui, cx: &TabCtx, report: &Report, view: &mut View, height: f32) {
+    const DAYS: usize = winhealth::DAYS as usize;
+    const KEY_H: f32 = 18.0;
+    const AXIS_H: f32 = 16.0;
+    let today = when::day_number(cx.snap.t_unix, cx.utc_offset);
+    let first = today - DAYS as i64 + 1;
+    let mut days: Vec<Vec<&Event>> = vec![Vec::new(); DAYS];
+    for event in &report.events {
+        if let Some(day) = usize::try_from(when::day_number(event.t, cx.utc_offset) - first).ok().and_then(|at| days.get_mut(at)) {
+            day.push(event);
+        }
+    }
+    let kinds: Vec<Kind> = Kind::ALL.into_iter().filter(|kind| days.iter().flatten().any(|event| event.kind == *kind)).collect();
+    if kinds.is_empty() {
+        nothing_to_show(ui, Icon::Check, "A quiet month", "No program crashed, no service failed, and the memory was never full.");
+        return;
+    }
+    let (area, response) = ui.allocate_exact_size(vec2(ui.available_width(), (height - 2.0).max(90.0)), Sense::click());
+    zoom::pass(&response);
+    let painter = ui.painter_at(area);
+    // the key to the colours, as far as it fits
+    let mut x = area.left();
+    for kind in &kinds {
+        let count = days.iter().flatten().filter(|event| event.kind == *kind).count();
+        let galley = painter.layout_no_wrap(format!("{} {count}", kind.label()), FontId::proportional(10.0), MUTED());
+        if x + galley.size().x + 12.0 > area.right() {
+            break;
+        }
+        painter.circle_filled(pos2(x + 4.0, area.top() + KEY_H / 2.0 - 2.0), 3.0, color_of(*kind));
+        let width = galley.size().x;
+        painter.galley(pos2(x + 11.0, area.top() + KEY_H / 2.0 - 2.0 - galley.size().y / 2.0), galley, MUTED());
+        x += width + 24.0;
+    }
+    let plot = Rect::from_min_max(area.min + vec2(0.0, KEY_H), area.max - vec2(0.0, AXIS_H));
+    painter.rect_filled(plot, 6.0, chart_bg());
+    let most = days.iter().map(Vec::len).max().unwrap_or(0).max(3) as f32;
+    let step = plot.width() / DAYS as f32;
+    let hovered = zoom::pointer(ui).filter(|at| plot.contains(*at)).map(|at| (((at.x - plot.left()) / step) as usize).min(DAYS - 1));
+    for (n, events) in days.iter().enumerate() {
+        let left = plot.left() + n as f32 * step;
+        let column = Rect::from_min_max(pos2(left, plot.top()), pos2(left + step, plot.bottom()));
+        if hovered == Some(n) {
+            painter.rect_filled(column, 3.0, faint(10));
+        }
+        let mut bottom = plot.bottom() - 3.0;
+        let unit = (plot.height() - 12.0) / most;
+        for kind in &kinds {
+            let count = events.iter().filter(|event| event.kind == *kind).count();
+            if count > 0 {
+                let top = bottom - unit * count as f32;
+                painter.rect_filled(Rect::from_min_max(pos2(left + step * 0.16, top + 0.5), pos2(left + step * 0.84, bottom - 0.5)), 2.0, color_of(*kind));
+                bottom = top;
+            }
+        }
+        // a date below every fifth day, and always below today
+        if (DAYS - 1 - n) % 5 == 0 {
+            let t = cx.snap.t_unix - (DAYS - 1 - n) as f64 * 86_400.0;
+            let words = if n == DAYS - 1 { "today".to_owned() } else { when::day(t, cx.utc_offset) };
+            let galley = painter.layout_no_wrap(words, FontId::proportional(9.5), DIM());
+            let at = (column.center().x - galley.size().x / 2.0).clamp(area.left(), area.right() - galley.size().x);
+            painter.galley(pos2(at, plot.bottom() + 3.0), galley, DIM());
+        }
+    }
+    let Some(day) = hovered else { return };
+    let t = cx.snap.t_unix - (DAYS - 1 - day) as f64 * 86_400.0;
+    let mut rows = vec![Readout::plain(format!("{} {}", when::weekday(t, cx.utc_offset), when::day(t, cx.utc_offset)), TEXT())];
+    // the same thing several times is one line
+    let mut sums: Vec<(&Event, usize)> = Vec::new();
+    for event in &days[day] {
+        match sums.iter_mut().find(|(one, _)| one.kind == event.kind && one.who == event.who) {
+            Some((_, count)) => *count += 1,
+            None => sums.push((event, 1)),
+        }
+    }
+    sums.sort_by(|a, b| b.1.cmp(&a.1));
+    const MOST: usize = 8;
+    for (event, count) in sums.iter().take(MOST) {
+        let who = if event.who.is_empty() { "Windows" } else { &event.who };
+        let times = if *count > 1 { format!(", {count} times") } else { String::new() };
+        let words = match event.kind {
+            Kind::Memory => format!("The memory was full{times}"),
+            Kind::Update => format!("{who} failed{times}"),
+            kind => format!("{who}: {}{times}", kind.label()),
+        };
+        rows.push(Readout { text: words.chars().take(70).collect(), color: MUTED(), dot: Some(color_of(event.kind)) });
+    }
+    if sums.len() > MOST {
+        rows.push(Readout::plain(format!("and {} more", sums.len() - MOST), DIM()));
+    }
+    if sums.is_empty() {
+        rows.push(Readout::plain("Nothing went wrong".to_owned(), MUTED()));
+    }
+    chart::readout(ui, ui.id().with("windows_month"), plot, plot.left() + (day as f32 + 0.5) * step, &rows);
+    // a click opens what happened most on that day
+    let about = |event: &Event| {
+        report.findings.iter().find(|finding| match event.kind {
+            Kind::Memory => finding.title.starts_with("Windows ran out of memory"),
+            Kind::Update => finding.title.starts_with("Parts of Windows"),
+            _ => finding.area == Area::Programs && finding.title.contains(event.who.as_str()),
+        })
+    };
+    let meant = sums.iter().find_map(|(event, _)| about(event));
+    if let Some(finding) = meant {
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            view.area = None;
+            view.open = Some(finding.title.clone());
+        }
+    }
+}
+
 // ---- the repairs --------------------------------------------------------------------------
 
 fn name_of(tool: Tool) -> &'static str {
@@ -585,7 +734,7 @@ fn repair(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, report: &Report, view:
         let can = report.restore != Some(false);
         ui.add_enabled_ui(can, |ui| {
             let mut on = view.point && can;
-            let about = if can { "Something to go back to. Windows makes one a day at most." } else { "Restore points are switched off in Windows. The list on the left has the way to switch them on." };
+            let about = if can { "Something to go back to. Windows makes one a day at most." } else { "Restore points are switched off in Windows. The way to switch them on is among what was found about safety." };
             if switch_row(ui, &mut on, "Make a restore point first", about) && can {
                 view.point = on;
             }
@@ -695,7 +844,8 @@ fn tool_row(ui: &mut Ui, tool: Tool, on: &mut bool, busy: bool, now: Option<Opti
     let ink = if busy && now.is_none() { MUTED() } else { accent() };
     if *on {
         painter.rect_filled(tick, 4.0, ink);
-        icons::draw(&painter, tick.shrink(3.0), Icon::Check, Color32::BLACK);
+        let mark = [vec2(-3.6, 0.2), vec2(-1.0, 2.9), vec2(3.8, -2.8)].map(|part| tick.center() + part);
+        painter.add(egui::Shape::line(mark.to_vec(), stroke(1.8, Color32::BLACK)));
     } else {
         painter.rect_stroke(tick, 4.0, stroke(1.2, if near { accent() } else { MUTED() }), egui::StrokeKind::Inside);
     }

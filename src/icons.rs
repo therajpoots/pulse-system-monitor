@@ -122,6 +122,8 @@ pub fn for_title(title: &str) -> Icon {
         Icon::Info
     } else if t == "REPAIR" {
         Icon::Gear
+    } else if t == "THE LAST 30 DAYS" {
+        Icon::Chart
     } else if t == "PROGRAMS WORTH A LOOK" {
         Icon::Shield
     } else if t == "WATCHING" {

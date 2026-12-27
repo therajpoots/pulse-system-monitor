@@ -748,6 +748,41 @@ mod tests {
         assert!(can_update("KiCad 10.0") && can_update("7-Zip 24.08 (x64)") && !can_update("--all") && !can_update("a \"b\"") && !can_update(""));
     }
 
+    /// The real thing, for a PC that is thrown away afterwards: `cargo test -- --ignored on_a_throwaway_pc`.
+    #[test]
+    #[ignore = "changes the PC"]
+    fn on_a_throwaway_pc() {
+        if std::env::var_os("PULSE_THROWAWAY").is_none() {
+            return;
+        }
+        println!("addresses: {:?}", forget_names());
+        for _ in 0..2 {
+            println!("package: {:?}", fetch("Microsoft.VCRedist.2013.x64"));
+        }
+        println!("unknown: {:?}", update("No such program at all"));
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut said = String::new();
+                while !done.load(Ordering::Relaxed) {
+                    let news = progress().map(|news| format!("{:?} {:?} {}", news.tool, news.share.map(|share| (share * 10.0).floor() / 10.0), news.words)).unwrap_or_default();
+                    if news != said && !news.is_empty() {
+                        println!("    {news}");
+                    }
+                    said = news;
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            });
+            for tool in [Tool::Point, Tool::Drive, Tool::Updates, Tool::Files, Tool::Network] {
+                let begun = Instant::now();
+                let code = run(tool.key());
+                println!("{tool:?}: {:?} after {:.0} s", unpack(code), begun.elapsed().as_secs_f32());
+            }
+            done.store(true, Ordering::Relaxed);
+        });
+        assert!(progress().is_none());
+    }
+
     /// Dead entries of its own making: copied, taken out, and nothing else is touched.
     #[test]
     fn dead_entries_go_and_leave_a_copy() {

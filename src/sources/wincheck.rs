@@ -474,6 +474,8 @@ pub struct Safety {
     /// When Windows Update last found nothing wrong with looking, and last installed something, unix seconds.
     pub looked: Option<f64>,
     pub updated: Option<f64>,
+    /// When the last monthly update of Windows itself went in.
+    pub monthly: Option<f64>,
     /// Windows waits for a restart to finish an update.
     pub restart: bool,
     /// Windows makes restore points.
@@ -507,10 +509,27 @@ pub fn safety() -> Safety {
         proxy,
         looked: asked,
         updated,
+        monthly: monthly(),
         restart: restart || win::pending_reboot(),
         restore: number(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore", "RPSessionInterval").map(|on| on != 0),
         build: win::registry_string(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|text| text.trim().parse().ok()).unwrap_or(0),
     }
+}
+
+/// When the newest monthly update was installed. Every one of them is a package in Windows' own list.
+fn monthly() -> Option<f64> {
+    const PACKAGES: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages";
+    /// Replaced by a newer one, installed, or there for good.
+    const WENT_IN: [u32; 3] = [0x50, 0x70, 0x80];
+    let of = |name: String| {
+        let item = Key::read(MACHINE, &format!(r"{PACKAGES}\{name}"))?;
+        let state = item.number("CurrentState")?;
+        let time = u64::from(item.number("InstallTimeHigh")?) << 32 | u64::from(item.number("InstallTimeLow")?);
+        // steps of 100 nanoseconds since the year 1601
+        WENT_IN.contains(&state).then_some(time as f64 / 1e7 - 11_644_473_600.0)
+    };
+    let names = Key::read(MACHINE, PACKAGES)?.subkeys();
+    names.into_iter().filter(|name| name.starts_with("Package_for_RollupFix") || name.contains("Hotpatch")).filter_map(of).reduce(f64::max)
 }
 
 /// How the core of Windows checks its drivers, a set of flags.

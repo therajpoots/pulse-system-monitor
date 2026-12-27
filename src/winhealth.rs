@@ -20,7 +20,7 @@ use crate::when;
 
 const DAY_S: f64 = 86_400.0;
 /// So far back Windows' log is read.
-const DAYS: f64 = 30.0;
+pub const DAYS: f64 = 30.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Area {
@@ -136,11 +136,64 @@ fn weight(level: Level) -> u8 {
     }
 }
 
+/// What Windows wrote down on a day, for the graph.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Kind {
+    Crash,
+    Hang,
+    Memory,
+    Service,
+    Update,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 5] = [Kind::Crash, Kind::Hang, Kind::Memory, Kind::Service, Kind::Update];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Crash => "crashed",
+            Kind::Hang => "stopped answering",
+            Kind::Memory => "memory full",
+            Kind::Service => "service failed",
+            Kind::Update => "update failed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    pub t: f64,
+    pub kind: Kind,
+    /// The program, the service or the update.
+    pub who: String,
+}
+
+/// Everything the graph shows, the newest first.
+fn events(application: &[Raw], system: &[Raw]) -> Vec<Event> {
+    let read = |raw: &Raw| {
+        let (kind, who) = match (raw.source.as_str(), raw.id) {
+            ("Application Error", 1000) => (Kind::Crash, without_exe(value(raw, "AppName", 0))),
+            ("Application Hang", 1002) => (Kind::Hang, without_exe(value(raw, "AppName", 0))),
+            // 7009 only says once more that 7000 took too long
+            ("Service Control Manager", 7000 | 7023 | 7024 | 7031 | 7034) => (Kind::Service, value(raw, "param1", 0)),
+            (_, 2004) => (Kind::Memory, ""),
+            (source, 20) if source.ends_with("WindowsUpdateClient") && of_windows(raw) => (Kind::Update, raw.get("updateTitle")),
+            _ => return None,
+        };
+        Some(Event { t: raw.t, kind, who: who.to_owned() })
+    };
+    let mut all: Vec<Event> = application.iter().chain(system).filter_map(read).collect();
+    all.sort_by(|a, b| b.t.total_cmp(&a.t));
+    all
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub read_at: f64,
     /// The worst first.
     pub findings: Vec<Finding>,
+    /// What went wrong in the last 30 days, the newest first.
+    pub events: Vec<Event>,
     /// Programs whose libraries were looked for.
     pub programs: usize,
     /// Why the log could not be read.
@@ -236,7 +289,7 @@ fn check(now: f64, utc_offset: i64) -> Report {
         want("Service Control Manager", &[7000, 7009, 7023, 7024, 7031, 7034]),
         want("Microsoft-Windows-Resource-Exhaustion-Detector", &[2004]),
         want("Microsoft-Windows-Kernel-General", &[5]),
-        want("Microsoft-Windows-WindowsUpdateClient", &[20]),
+        want("Microsoft-Windows-WindowsUpdateClient", &[19, 20]),
     ];
     let application = eventlog::read("Application", &of_programs, DAYS * DAY_S, MOST);
     let system = eventlog::read("System", &of_windows, DAYS * DAY_S, MOST);
@@ -255,12 +308,13 @@ fn check(now: f64, utc_offset: i64) -> Report {
         }
     }
     findings.extend(libraries(missing, &mut finder));
-    findings.extend(system_files(&system, now));
+    let failing = failing(&system);
+    findings.extend(system_files(&failing, now, utc_offset));
     findings.extend(registry(wincheck::dead_entries(), &application, &system));
     let safe = wincheck::safety();
-    findings.extend(safety(&safe, now, utc_offset));
+    findings.extend(safety(&safe, &failing, now, utc_offset));
     in_order(&mut findings);
-    Report { read_at: now, findings, programs: programs.len(), error, restore: safe.restore }
+    Report { read_at: now, findings, events: events(&application, &system), programs: programs.len(), error, restore: safe.restore }
 }
 
 /// The worst first, and of the same kind the newest.
@@ -989,25 +1043,73 @@ pub fn for_diagnosis() -> Option<diagnostics::Finding> {
 
 // ---- Windows' own files, as they are now ---------------------------------------------------
 
+/// An update that did not go in, and has not since.
+#[derive(Clone, Debug, PartialEq)]
+struct Failing {
+    title: String,
+    code: u64,
+    times: usize,
+    first: f64,
+    last: f64,
+}
+
+/// An app of the Store waits until it is closed, and the next list of pests replaces the one before:
+/// that is no trouble.
+fn of_windows(raw: &Raw) -> bool {
+    let title = raw.get("updateTitle");
+    let from_store = title.split_once('-').is_some_and(|(id, _)| id.len() == 12 && id.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
+    !from_store && !title.contains("KB2267602")
+}
+
+/// Every update of Windows that failed and is still missing, the newest first.
+fn failing(system: &[Raw]) -> Vec<Failing> {
+    let updates = || system.iter().filter(|raw| raw.source.ends_with("WindowsUpdateClient") && of_windows(raw));
+    let mut all: Vec<Failing> = Vec::new();
+    for raw in updates().filter(|raw| raw.id == 20) {
+        let title = raw.get("updateTitle");
+        if updates().any(|other| other.id == 19 && other.t > raw.t && other.get("updateTitle") == title) {
+            continue;
+        }
+        match all.iter_mut().find(|one| one.title == title) {
+            Some(one) => {
+                one.times += 1;
+                one.first = one.first.min(raw.t);
+                if raw.t > one.last {
+                    (one.last, one.code) = (raw.t, raw.number("errorCode"));
+                }
+            }
+            None => all.push(Failing { title: title.to_owned(), code: raw.number("errorCode"), times: 1, first: raw.t, last: raw.t }),
+        }
+    }
+    all.sort_by(|a, b| b.last.total_cmp(&a.last));
+    all
+}
+
 /// Codes with which an update says that the store of Windows' parts has a gap.
 const STORE_CODES: [u64; 6] = [0x800F_0831, 0x8007_3712, 0x800F_081F, 0x800F_0922, 0x8007_3701, 0x8007_0002];
 
-fn system_files(system: &[Raw], now: f64) -> Vec<Finding> {
+fn has_gap(one: &Failing) -> bool {
+    STORE_CODES.contains(&one.code)
+}
+
+fn system_files(failing: &[Failing], now: f64, utc_offset: i64) -> Vec<Finding> {
     let last = last_run(Tool::Files);
-    let after = |t: f64| last.as_ref().is_none_or(|run| run.t < t);
-    let gap = system.iter().find(|raw| raw.source.ends_with("WindowsUpdateClient") && STORE_CODES.contains(&raw.number("errorCode")) && after(raw.t));
+    // what failed before the repair may work now
+    let gaps: Vec<&Failing> = failing.iter().filter(|one| has_gap(one) && last.as_ref().is_none_or(|run| run.t < one.last)).collect();
     let mend = step("Check and repair them", Way::Mend(Tool::Files));
-    let mut finding = if let Some(raw) = gap {
+    let mut finding = if let Some(newest) = gaps.first() {
+        let which = if gaps.len() > 1 { format!("{} updates of Windows", gaps.len()) } else { "An update of Windows".to_owned() };
         let mut finding = Finding::new(
             Area::Libraries,
             Level::Bad,
             "Parts of Windows are damaged or missing",
-            "An update could not be installed because the store in which Windows keeps copies of its own files has a gap.",
-            "The repair compares this store with Microsoft, fills the gap and then checks every file of Windows. After that try the update again.",
+            format!("{which} could not be installed because the store in which Windows keeps copies of its own files has a gap."),
+            "The repair compares this store with Microsoft, fills the gap and then checks every file of Windows. After that look for updates again.",
         )
-        .fact("Update", raw.get("updateTitle"))
-        .fact("Error", format!("0x{:08X}", raw.number("errorCode")));
-        finding.t = Some(raw.t);
+        .fact("Update", newest.title.clone())
+        .fact("Error", format!("0x{:08X}", newest.code))
+        .fact("Tried", format!("{} since {}", times(gaps.iter().map(|one| one.times).sum()), when::day(gaps.iter().map(|one| one.first).fold(now, f64::min), utc_offset)));
+        finding.t = Some(newest.last);
         finding
     } else {
         match last.as_ref().map(|run| run.outcome) {
@@ -1038,7 +1140,6 @@ fn system_files(system: &[Raw], now: f64) -> Vec<Finding> {
     if finding.t.is_none() {
         finding.t = last.map(|run| run.t);
     }
-    let _ = now;
     finding.steps.insert(0, mend);
     vec![finding]
 }
@@ -1199,7 +1300,7 @@ fn end_of_updates(build: u32, edition: &str, now: f64) -> Option<Finding> {
     })
 }
 
-fn safety(safe: &Safety, now: f64, utc_offset: i64) -> Vec<Finding> {
+fn safety(safe: &Safety, failing: &[Failing], now: f64, utc_offset: i64) -> Vec<Finding> {
     let new = |level: Level, title: &str, what: &str, advice: &str| Finding::new(Area::Safety, level, title, what, advice);
     let mut found = Vec::new();
     let scanner = open("Windows Security", "windowsdefender://threat");
@@ -1227,20 +1328,7 @@ fn safety(safe: &Safety, now: f64, utc_offset: i64) -> Vec<Finding> {
     if safe.restart {
         found.push(new(Level::Warn, "An update waits for a restart", "Windows has put new files aside. They only come into their place when the PC starts anew, not when it is shut down and switched on.", "Save your work and restart.").with([updates()]));
     }
-    if let Some(updated) = safe.updated {
-        let days = (now - updated) / DAY_S;
-        let mut finding = if days > 45.0 {
-            new(Level::Warn, "No update for a long time", &format!("Windows Update last installed something {} days ago. Microsoft closes holes every month.", days.floor()), "Look for updates now. If it only gives errors, let Pulse give it an empty store.").with([updates(), step("Repair Windows Update", Way::Mend(Tool::Updates))])
-        } else {
-            new(Level::Good, "Windows Update works", "It looks for updates and installs them.", "").with([updates()])
-        };
-        finding = finding.fact("Installed last", when::friendly(updated, now, utc_offset));
-        if let Some(looked) = safe.looked {
-            finding = finding.fact("Looked last", when::friendly(looked, now, utc_offset));
-        }
-        finding.t = Some(updated);
-        found.push(finding);
-    }
+    found.extend(monthly(safe, failing, now, utc_offset));
     let edition = win::registry_string(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "EditionID").unwrap_or_default();
     found.extend(end_of_updates(safe.build, &edition, now));
     if safe.asks == Some(false) {
@@ -1294,6 +1382,51 @@ fn safety(safe: &Safety, now: f64, utc_offset: i64) -> Vec<Finding> {
     }
     for (place, what) in wincheck::uninvited() {
         found.push(new(Level::Bad, &format!("Something foreign starts with {place}"), "This place in the registry belongs to Windows alone. Almost only pests write themselves into it.", "Let your virus scanner look through the PC, best with its offline scan.").fact("Starts", what.clone()).with([scanner_step(), step("Search the web", Way::Search(what))]));
+    }
+    found
+}
+
+/// Whether the updates that Windows gets every month arrive.
+fn monthly(safe: &Safety, failing: &[Failing], now: f64, utc_offset: i64) -> Vec<Finding> {
+    let updates = || open("Windows Update", "ms-settings:windowsupdate");
+    let empty_store = || step("Repair Windows Update", Way::Mend(Tool::Updates));
+    let mut found = Vec::new();
+    // the ones with a gap are told where the files of Windows are
+    let (gaps, others): (Vec<&Failing>, Vec<&Failing>) = failing.iter().partition(|one| has_gap(one));
+    // an edition without monthly packages at least installs something now and then
+    if let Some(last) = safe.monthly.or(safe.updated) {
+        let days = ((now - last) / DAY_S).floor();
+        let mut finding = if days > 45.0 {
+            let failed = if failing.is_empty() { String::new() } else { format!(" Since then {} failed.", if failing.len() == 1 { "one".to_owned() } else { failing.len().to_string() }) };
+            let what = format!("Every month Microsoft closes the holes that have become known. The last of these updates went in {days} days ago.{failed}");
+            let (advice, steps) = if gaps.is_empty() {
+                ("Look for updates now. If it only gives errors, let Pulse give Windows Update an empty store.", vec![updates(), empty_store()])
+            } else {
+                ("Windows' own files stand in the way. Let Pulse check and repair them first, then look for updates again.", vec![step("Check and repair them", Way::Mend(Tool::Files)), updates(), empty_store()])
+            };
+            Finding::new(Area::Safety, if days > 75.0 || !failing.is_empty() { Level::Bad } else { Level::Warn }, format!("No monthly update since {}", when::day(last, utc_offset)), what, advice).with(steps)
+        } else {
+            Finding::new(Area::Safety, Level::Good, "Windows gets its monthly updates", "The holes that became known last month are closed.", "").with([updates()])
+        };
+        finding = finding.fact("Last one", when::friendly(last, now, utc_offset));
+        if let Some(looked) = safe.looked {
+            finding = finding.fact("Looked last", when::friendly(looked, now, utc_offset));
+        }
+        finding.t = Some(last);
+        found.push(finding);
+    }
+    for one in others {
+        let mut finding = Finding::new(
+            Area::Safety,
+            if one.times > 1 { Level::Warn } else { Level::Info },
+            format!("An update fails: {}", one.title),
+            format!("Windows tried it {} and could not install it. Windows says: {}", times(one.times), win::error_text(one.code as u32)),
+            "Restart and look for updates again. If it goes on, let Pulse give Windows Update an empty store.",
+        )
+        .fact("Error", format!("0x{:08X}", one.code))
+        .with([updates(), empty_store(), step("Search the web", Way::Search(format!("{} 0x{:08x}", one.title, one.code)))]);
+        finding.t = Some(one.last);
+        found.push(finding);
     }
     found
 }
@@ -1358,6 +1491,17 @@ mod samples {
         results
     }
 
+    /// A month with a bad week in it.
+    fn events(now: f64) -> Vec<Event> {
+        const LIST: [(f64, Kind, &str); 22] = [
+            (0.2, Kind::Crash, "Blender"), (0.3, Kind::Update, "2026-12 Update (KB5143899)"), (1.2, Kind::Crash, "Blender"), (1.3, Kind::Memory, ""), (1.3, Kind::Crash, "python"), (1.31, Kind::Crash, "python"),
+            (2.1, Kind::Crash, "Blender"), (4.4, Kind::Hang, "Photo Editor"), (6.2, Kind::Service, "GameGuard"), (8.3, Kind::Crash, "Photo Editor"), (12.1, Kind::Service, "GameGuard"),
+            (12.2, Kind::Hang, "Explorer"), (13.4, Kind::Crash, "Racing Legends"), (13.5, Kind::Crash, "Racing Legends"), (13.6, Kind::Crash, "Racing Legends"), (14.2, Kind::Crash, "Racing Legends"),
+            (14.3, Kind::Memory, ""), (15.7, Kind::Hang, "Photo Editor"), (19.5, Kind::Service, "GameGuard"), (22.4, Kind::Crash, "python"), (26.6, Kind::Hang, "Explorer"), (27.0, Kind::Update, "2026-11 Update (KB5140012)"),
+        ];
+        LIST.iter().map(|(days, kind, who)| Event { t: now - days * DAY_S, kind: *kind, who: who.to_string() }).collect()
+    }
+
     pub fn runs(now: f64) -> Vec<Run> {
         let mut runs = vec![Run { t: now - 9.0 * DAY_S, tool: Tool::Drive, outcome: Outcome::Clean }, Run { t: now - 9.0 * DAY_S, tool: Tool::Network, outcome: Outcome::AfterRestart }];
         runs.extend(MENDED.lock().unwrap().iter().cloned());
@@ -1379,8 +1523,8 @@ mod samples {
         ];
         let missing = vec![Missing { program: "Racing Legends".to_owned(), path: r"D:\Games\Racing Legends\Racing Legends.exe".to_owned(), library: "msvcp120.dll".to_owned(), t: Some(now - 2.0 * 3600.0) }];
         findings.extend(libraries(missing, &mut Finder::new()));
-        let gap = Raw { t: now - 7.0 * 3600.0, source: "Microsoft-Windows-WindowsUpdateClient".to_owned(), id: 20, data: vec![("errorCode".to_owned(), "0x800f0831".to_owned()), ("updateTitle".to_owned(), "2026-12 Update (KB5143899)".to_owned())], ..Raw::default() };
-        findings.extend(system_files(&[gap], now));
+        let failing = [Failing { title: "2026-12 Update (KB5143899)".to_owned(), code: 0x800F_0831, times: 4, first: now - 6.0 * DAY_S, last: now - 7.0 * 3600.0 }];
+        findings.extend(system_files(&failing, now, 0));
         let dead = |list: List, key: &str, name: &str, gone: &str| Dead { list, key: key.to_owned(), name: name.to_owned(), gone: gone.to_owned(), certain: true };
         findings.extend(registry(
             vec![
@@ -1393,13 +1537,13 @@ mod samples {
             &[],
         ));
         let guards = vec![wincheck::Guard { name: "Microsoft Defender Antivirus".to_owned(), on: true, fresh: true }];
-        let safe = Safety { antivirus: Some(guards), firewall: vec![("private", true)], asks: Some(true), secure_boot: Some(true), core_guard: Some(false), encryption: Some(2), updated: Some(now - 6.0 * DAY_S), restart: true, restore: Some(true), build: 26_200, ..Safety::default() };
-        findings.extend(safety(&safe, now, 0));
+        let safe = Safety { antivirus: Some(guards), firewall: vec![("private", true)], asks: Some(true), secure_boot: Some(true), core_guard: Some(false), encryption: Some(2), monthly: Some(now - 17.0 * DAY_S), restart: true, restore: Some(true), build: 26_200, ..Safety::default() };
+        findings.extend(safety(&safe, &failing, now, 0));
         findings.retain(|finding| !finding.title.contains("hosts"));
         let out = OUT.lock().unwrap().clone();
         findings.retain(|finding| !finding.steps.iter().any(|step| matches!(&step.way, Way::TakeOut(entries) if entries.iter().all(|entry| out.contains(&entry.key)))));
         in_order(&mut findings);
-        Report { read_at: now, findings, programs: 148, error: None, restore: Some(true) }
+        Report { read_at: now, findings, events: events(now), programs: 148, error: None, restore: Some(true) }
     }
 }
 
@@ -1465,6 +1609,14 @@ mod tests {
     }
 
     #[test]
+    fn the_graph_counts_everything_once() {
+        let application = [crashed("game.exe", "x.dll", "c0000005", 5.0), raw("Application Hang", 1002, 9.0, &[("", "slow.exe")]), raw(".NET Runtime", 1026, 5.0, &[("", "words")])];
+        let system = [raw("Service Control Manager", 7009, 7.0, &[("param1", "30000"), ("param2", "Slow One")]), raw("Service Control Manager", 7000, 7.1, &[("param1", "Slow One"), ("param2", "%%1053")])];
+        let all = events(&application, &system);
+        assert_eq!(all.iter().map(|event| (event.kind, event.who.as_str())).collect::<Vec<_>>(), [(Kind::Hang, "slow"), (Kind::Service, "Slow One"), (Kind::Crash, "game")]);
+    }
+
+    #[test]
     fn services_are_counted() {
         let now = 50.0 * DAY_S;
         let system = [
@@ -1476,6 +1628,31 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].title, "Service does not start: Slow One");
         assert!(found[0].what.contains("twice") && found[0].what.contains("Windows says"));
+    }
+
+    #[test]
+    fn updates_that_never_arrive_are_noticed() {
+        let update = |id: u32, title: &str, code: &str, t: f64| raw("Microsoft-Windows-WindowsUpdateClient", id, t, &[("updateTitle", title), ("errorCode", code)]);
+        let now = 100.0 * DAY_S;
+        let log = [
+            update(20, "2026-12 Update (KB1)", "0x800f0831", now - 10.0),
+            update(20, "2026-12 Update (KB1)", "0x800f0831", now - DAY_S),
+            update(20, "2026-11 Update (KB2)", "0x800f0831", now - 20.0 * DAY_S),
+            update(20, "A driver", "0x80070103", now - 5.0 * DAY_S),
+            update(20, "Came later (KB3)", "0x80070643", now - 5.0 * DAY_S),
+            update(19, "Came later (KB3)", "", now - 4.0 * DAY_S),
+            update(20, "9PLM9XGG6VKS-OpenAI.Codex", "0x80073d02", now - 60.0),
+            update(20, "Security Intelligence Update - KB2267602 (Version 1)", "0x80070643", now - 60.0),
+        ];
+        let all = failing(&log);
+        assert_eq!(all.iter().map(|one| (one.title.as_str(), one.times)).collect::<Vec<_>>(), [("2026-12 Update (KB1)", 2), ("A driver", 1), ("2026-11 Update (KB2)", 1)]);
+        let safe = Safety { monthly: Some(now - 58.0 * DAY_S), ..Safety::default() };
+        let found = monthly(&safe, &all, now, 0);
+        assert_eq!((found.len(), found[0].level), (2, Level::Bad));
+        assert!(found[0].what.contains("58 days ago. Since then 3 failed") && found[0].steps[0].way == Way::Mend(Tool::Files));
+        assert!(found[1].title.contains("A driver") && found[1].level == Level::Info);
+        assert_eq!(monthly(&Safety { monthly: Some(now - 20.0 * DAY_S), ..Safety::default() }, &[], now, 0)[0].level, Level::Good);
+        assert_eq!(events(&[], &log).len(), 5);
     }
 
     #[test]
