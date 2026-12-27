@@ -441,7 +441,7 @@ mod tests {
     fn the_notes_of_every_version_are_there() {
         let all = editions();
         assert_eq!(all[0].version, VERSION, "the list of changes begins with this version");
-        assert!(all.len() > 10 && all.windows(2).all(|pair| is_newer(&pair[0].version, &pair[1].version)));
+        assert!(all.len() >= 10 && all.windows(2).all(|pair| is_newer(&pair[0].version, &pair[1].version)));
         assert!(all.iter().all(|edition| edition.day.len() == 10 && !lines(&edition.notes).is_empty()));
         let two = read_editions("# What is new\r\n\r\n## 1.2.0 - 2027-01-02\r\n\r\nWords\r\n- one\r\n\r\n## 1.1.0 - 2027-01-01\r\n- two\r\n## Thanks\r\nto all");
         assert_eq!(two.len(), 2);

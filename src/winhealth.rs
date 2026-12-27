@@ -3,13 +3,16 @@
 //! the programs need. It is read when the page is opened and once a day, on a thread of its own, and
 //! nothing is changed without a click.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::alerts::Level;
+use crate::alerts::{self, Entry, Level};
 use crate::reliability::exception;
 use crate::sources::eventlog::{self, Raw, Want};
-use crate::sources::mend::{Outcome, Tool};
+use crate::diagnostics;
+use crate::engine::{self, Services};
+use crate::sources::helper::Job;
+use crate::sources::mend::{self, Outcome, Progress, Tool};
 use crate::sources::proc::file_version_text;
 use crate::sources::wincheck::{self, Dead, Finder, List, Safety};
 use crate::sources::win;
@@ -59,6 +62,8 @@ pub enum Way {
     Show(String),
     /// A package of Microsoft.
     Fetch(&'static str),
+    /// A newer version of an installed program, by its name in "Installed apps".
+    Update(String),
     /// Dead entries leave the registry, a copy stays.
     TakeOut(Vec<Dead>),
     /// One of the repairs.
@@ -140,6 +145,8 @@ pub struct Report {
     pub programs: usize,
     /// Why the log could not be read.
     pub error: Option<String>,
+    /// Whether Windows makes restore points.
+    pub restore: Option<bool>,
 }
 
 impl Report {
@@ -151,9 +158,10 @@ impl Report {
         self.findings.iter().filter(|finding| area.is_none_or(|area| area == finding.area)).map(|finding| finding.level).max_by_key(|level| weight(*level)).unwrap_or(Level::Good)
     }
 
-    /// Every dead entry that was found, to take them out together.
+    /// The entries of programs of which nothing is left, to take them out together.
     pub fn dead(&self) -> Vec<Dead> {
-        self.findings.iter().flat_map(|finding| &finding.steps).filter_map(|step| if let Way::TakeOut(entries) = &step.way { Some(entries.clone()) } else { None }).flatten().collect()
+        let entries = |step: &Step| if let Way::TakeOut(entries) = &step.way { entries.clone() } else { Vec::new() };
+        self.findings.iter().flat_map(|finding| &finding.steps).flat_map(entries).filter(|entry| entry.certain).collect()
     }
 }
 
@@ -218,10 +226,9 @@ const fn want(source: &'static str, ids: &'static [u32]) -> Want {
 
 fn check(now: f64, utc_offset: i64) -> Report {
     #[cfg(feature = "samples")]
-    if std::env::var_os("PULSE_SAMPLE_WINDOWS").is_some() {
+    if samples::active() {
         return samples::report(now);
     }
-    let _ = utc_offset;
     const MOST: usize = 3000;
     let of_programs = [want("Application Error", &[1000]), want("Application Hang", &[1002]), want(".NET Runtime", &[1026]), want("SideBySide", &[33, 35, 59, 63]), want("Microsoft-Windows-User Profiles Service", &[1508, 1511, 1515])];
     let of_windows = [
@@ -236,7 +243,7 @@ fn check(now: f64, utc_offset: i64) -> Report {
     let error = application.as_ref().err().or(system.as_ref().err()).cloned();
     let (application, system) = (application.unwrap_or_default(), system.unwrap_or_default());
 
-    let mut findings = program_errors(&application, &system, now);
+    let mut findings = program_errors(&application, &system, &wincheck::installed(), now);
     findings.extend(services(&system, now));
     let mut finder = Finder::new();
     let programs = wincheck::programs();
@@ -250,9 +257,15 @@ fn check(now: f64, utc_offset: i64) -> Report {
     findings.extend(libraries(missing, &mut finder));
     findings.extend(system_files(&system, now));
     findings.extend(registry(wincheck::dead_entries(), &application, &system));
-    findings.extend(safety(&wincheck::safety(), now));
+    let safe = wincheck::safety();
+    findings.extend(safety(&safe, now, utc_offset));
+    in_order(&mut findings);
+    Report { read_at: now, findings, programs: programs.len(), error, restore: safe.restore }
+}
+
+/// The worst first, and of the same kind the newest.
+fn in_order(findings: &mut [Finding]) {
     findings.sort_by(|a, b| weight(b.level).cmp(&weight(a.level)).then(b.t.unwrap_or(0.0).total_cmp(&a.t.unwrap_or(0.0))));
-    Report { read_at: now, findings, programs: programs.len(), error }
 }
 
 // ---- programs ------------------------------------------------------------------------------
@@ -260,6 +273,8 @@ fn check(now: f64, utc_offset: i64) -> Report {
 /// One crash of a program as Windows wrote it down.
 struct Crash {
     t: f64,
+    /// The file of the program: two programs may have the same name.
+    path: String,
     module: String,
     module_path: String,
     code: u64,
@@ -267,7 +282,6 @@ struct Crash {
 
 struct Sick {
     file: String,
-    path: String,
     crashes: Vec<Crash>,
     hangs: Vec<f64>,
     /// What .NET said about the error.
@@ -315,8 +329,9 @@ const GRAPHICS: [&str; 22] = [
     "nvoglv", "nvwgf2", "nvd3d", "nvcuda", "nvrtx", "nvapi", "atidxx", "amdxx", "atig", "amdvlk", "amdxc", "igd10", "igd11", "igd12", "igxel", "igvk", "d3d9.", "d3d11", "d3d12", "dxgi.", "opengl32", "vulkan-1",
 ];
 
-fn cause(crash: &Crash, app: &str, folder: &str, memory: &[f64]) -> Cause {
+fn cause(crash: &Crash, app: &str, memory: &[f64]) -> Cause {
     let module = crash.module.to_ascii_lowercase();
+    let folder = crash.path.rsplit_once('\\').map_or("", |(folder, _)| folder);
     match crash.code {
         0xC000_0135 => return Cause::MissingLibrary,
         0xC000_007B => return Cause::WrongKind,
@@ -362,7 +377,7 @@ fn sick(application: &[Raw]) -> Vec<Sick> {
     let mut all: Vec<Sick> = Vec::new();
     fn of<'a>(all: &'a mut Vec<Sick>, file: &str) -> &'a mut Sick {
         let at = all.iter().position(|sick| sick.file.eq_ignore_ascii_case(file)).unwrap_or_else(|| {
-            all.push(Sick { file: file.to_owned(), path: String::new(), crashes: Vec::new(), hangs: Vec::new(), words: String::new() });
+            all.push(Sick { file: file.to_owned(), crashes: Vec::new(), hangs: Vec::new(), words: String::new() });
             all.len() - 1
         });
         &mut all[at]
@@ -370,12 +385,10 @@ fn sick(application: &[Raw]) -> Vec<Sick> {
     for raw in application {
         match (raw.source.as_str(), raw.id) {
             ("Application Error", 1000) => {
-                let entry = of(&mut all, value(raw, "AppName", 0));
-                if entry.path.is_empty() {
-                    entry.path = value(raw, "AppPath", 10).to_owned();
-                }
                 let code = u64::from_str_radix(value(raw, "ExceptionCode", 6).trim_start_matches("0x"), 16).unwrap_or(0);
-                entry.crashes.push(Crash { t: raw.t, module: value(raw, "ModuleName", 3).to_owned(), module_path: value(raw, "ModulePath", 11).to_owned(), code });
+                let text = |name: &str, place: usize| value(raw, name, place).to_owned();
+                let crash = Crash { t: raw.t, path: text("AppPath", 10), module: text("ModuleName", 3), module_path: text("ModulePath", 11), code };
+                of(&mut all, value(raw, "AppName", 0)).crashes.push(crash);
             }
             ("Application Hang", 1002) => {
                 let name = value(raw, "AppName", 0).to_owned();
@@ -411,9 +424,9 @@ fn times(n: usize) -> String {
 const REPAIR_APPS: &str = "ms-settings:appsfeatures";
 const PAGE_FILE: &str = "SystemPropertiesPerformance.exe";
 
-fn program_errors(application: &[Raw], system: &[Raw], now: f64) -> Vec<Finding> {
+fn program_errors(application: &[Raw], system: &[Raw], installed: &[(String, String)], now: f64) -> Vec<Finding> {
     let memory = memory_times(system);
-    let mut found: Vec<Finding> = sick(application).iter().map(|sick| one_program(sick, &memory, now)).collect();
+    let mut found: Vec<Finding> = sick(application).iter().map(|sick| one_program(sick, &memory, installed, now)).collect();
     if let Some(last) = memory.iter().copied().reduce(f64::max) {
         let often = memory.len();
         let mut finding = Finding::new(
@@ -430,22 +443,22 @@ fn program_errors(application: &[Raw], system: &[Raw], now: f64) -> Vec<Finding>
     found
 }
 
-fn one_program(sick: &Sick, memory: &[f64], now: f64) -> Finding {
+fn one_program(sick: &Sick, memory: &[f64], installed: &[(String, String)], now: f64) -> Finding {
     let name = without_exe(&sick.file);
     let last = sick.crashes.iter().map(|crash| crash.t).chain(sick.hangs.iter().copied()).fold(0.0, f64::max);
-    let folder = Path::new(&sick.path).parent().map(|folder| folder.display().to_string()).unwrap_or_default();
     let title = match (sick.crashes.len(), sick.hangs.len()) {
         (0, hangs) => format!("{name} stopped answering {}", times(hangs)),
         (crashes, 0) => format!("{name} crashed {}", times(crashes)),
         (crashes, hangs) => format!("{name} crashed {} and stopped answering {}", times(crashes), times(hangs)),
     };
-    let causes: Vec<Cause> = sick.crashes.iter().map(|crash| cause(crash, &sick.file, &folder, memory)).collect();
-    // the one that is there most often; of equal ones the newest
-    let mut most: Option<(&Cause, usize)> = None;
-    for one in &causes {
-        let count = causes.iter().filter(|other| *other == one).count();
-        if most.is_none_or(|(_, best)| count > best) {
-            most = Some((one, count));
+    // the newest first, so that of two causes that come equally often the newer one is told
+    let mut crashes: Vec<(&Crash, Cause)> = sick.crashes.iter().map(|crash| (crash, cause(crash, &sick.file, memory))).collect();
+    crashes.sort_by(|a, b| b.0.t.total_cmp(&a.0.t));
+    let mut most: Option<(&Crash, &Cause, usize)> = None;
+    for (crash, cause) in &crashes {
+        let count = crashes.iter().filter(|(_, other)| other == cause).count();
+        if most.is_none_or(|(.., best)| count > best) {
+            most = Some((crash, cause, count));
         }
     }
     let of_code = |code: u64| match exception(code) {
@@ -453,7 +466,11 @@ fn one_program(sick: &Sick, memory: &[f64], now: f64) -> Finding {
         words => format!(": {words}"),
     };
     let mut steps = Vec::new();
-    let (what, advice) = match most.map(|(cause, _)| cause) {
+    let path = most.map_or("", |(crash, ..)| crash.path.as_str());
+    if let Some(app) = wincheck::owner(installed, path).filter(|app| crate::sources::mend::can_update(app)) {
+        steps.push(step("Look for an update", Way::Update(app.to_owned())));
+    }
+    let (what, advice) = match most.map(|(_, cause, _)| cause) {
         None => ("Its window did not react any more and was closed.".to_owned(), "Now and then is normal. Often: update it, and see whether the drive or the memory is at its limit when it happens.".to_owned()),
         Some(Cause::Memory) => {
             steps.extend([step("Find what keeps the memory", Way::Leaks), open("Page file", PAGE_FILE)]);
@@ -478,19 +495,20 @@ fn one_program(sick: &Sick, memory: &[f64], now: f64) -> Finding {
         Some(Cause::Windows(module, code)) => (format!("It crashed inside {module}, a library of Windows that every program uses{}. The cause is mostly in the program or in one of its add-ons.", of_code(*code)), "Update the program and switch its add-ons off for a try. If many different programs crash like this, check Windows' own files and test the memory.".to_owned()),
         Some(Cause::Other(module, code)) => (format!("It crashed inside {module}{}.", of_code(*code)), "Find out what this file belongs to and update that. Then reinstall the program if it goes on.".to_owned()),
     };
-    if Path::new(&sick.path).is_file() {
-        steps.push(step("Show its file", Way::Show(sick.path.clone())));
+    if Path::new(path).is_file() {
+        steps.push(step("Show its file", Way::Show(path.to_owned())));
     }
     steps.push(open("Repair or remove it", REPAIR_APPS));
-    let newest = sick.crashes.iter().max_by(|a, b| a.t.total_cmp(&b.t));
-    if let Some(crash) = newest {
+    // the crash that is explained, not one of the others
+    let told = most.map(|(crash, ..)| crash);
+    if let Some(crash) = told {
         let module = if crash.module.eq_ignore_ascii_case(&sick.file) { "" } else { &crash.module };
         steps.push(step("Search the web", Way::Search([&sick.file, module, &format!("0x{:08x}", crash.code)].iter().filter(|word| !word.is_empty()).map(|word| word.to_string()).collect::<Vec<_>>().join(" "))));
     }
     let count = sick.crashes.len() + sick.hangs.len();
     let level = if (count >= 3 && now - last < 14.0 * DAY_S) || (!sick.crashes.is_empty() && now - last < 2.0 * DAY_S) { Level::Warn } else { Level::Info };
-    let mut finding = Finding::new(Area::Programs, level, title, what, advice).with(steps).fact("Program", sick.path.clone());
-    if let Some(crash) = newest {
+    let mut finding = Finding::new(Area::Programs, level, title, what, advice).with(steps).fact("Program", path);
+    if let Some(crash) = told {
         finding = finding.fact("Error", format!("0x{:08X}", crash.code)).fact("Happened in", if crash.module_path.is_empty() { crash.module.clone() } else { crash.module_path.clone() });
     }
     finding.t = Some(last);
@@ -610,7 +628,7 @@ struct Package {
     page: &'static str,
 }
 
-const VC_PAGE: &str = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist";
+pub const VC_PAGE: &str = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist";
 const PACKAGES: [Package; 7] = [
     Package {
         name: "Visual C++ 2015 to 2022",
@@ -717,14 +735,14 @@ pub struct Run {
     pub outcome: Outcome,
 }
 
-fn runs_file() -> std::path::PathBuf {
+fn runs_file() -> PathBuf {
     crate::settings::data_dir().join("repairs.txt")
 }
 
 /// The runs so far, the newest last.
 pub fn runs() -> Vec<Run> {
     #[cfg(feature = "samples")]
-    if std::env::var_os("PULSE_SAMPLE_WINDOWS").is_some() {
+    if samples::active() {
         return samples::runs(when::now());
     }
     read_runs(&std::fs::read_to_string(runs_file()).unwrap_or_default())
@@ -752,6 +770,224 @@ pub fn remember(results: &[(Tool, Outcome)], now: f64) {
 fn last_run(tool: Tool) -> Option<Run> {
     runs().into_iter().rev().find(|run| run.tool == tool && !matches!(run.outcome, Outcome::Stopped | Outcome::Failed))
 }
+
+/// What came out of a repair.
+pub fn words(tool: Tool, outcome: Outcome) -> &'static str {
+    match (tool, outcome) {
+        (_, Outcome::Stopped) => "stopped",
+        (Tool::Point, Outcome::Off) => "restore points are switched off in Windows",
+        (Tool::Point, Outcome::Failed) => "no restore point was made",
+        (Tool::Point, _) => "a restore point was made",
+        (_, Outcome::Failed) => "the tool of Windows did not work",
+        (_, Outcome::Off) => "switched off in Windows",
+        (Tool::Files, Outcome::Clean) => "nothing was wrong",
+        (Tool::Files, Outcome::Done) => "damaged files were repaired",
+        (Tool::Files, Outcome::AfterRestart) => "repaired after a restart",
+        (Tool::Files, Outcome::Remains) => "some files could not be repaired",
+        (Tool::Drive, Outcome::Clean) => "nothing was wrong",
+        (Tool::Drive, Outcome::Done) => "errors were found and repaired",
+        (Tool::Drive, Outcome::AfterRestart) => "Windows checks it once more at the next start",
+        (Tool::Drive, Outcome::Remains) => "errors are left",
+        (Tool::Updates, Outcome::Remains) => "a part of the store is in use, try again after a restart",
+        (Tool::Updates, _) => "it begins with an empty store",
+        (Tool::Network, _) => "as new after a restart",
+    }
+}
+
+/// The name of a tool in a sentence.
+fn called(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Point => "Restore point",
+        Tool::Files => "Windows' files",
+        Tool::Drive => "File system",
+        Tool::Updates => "Windows Update",
+        Tool::Network => "Network",
+    }
+}
+
+fn say(results: &[(Tool, Outcome)]) -> Result<String, String> {
+    let all: Vec<String> = results.iter().map(|(tool, outcome)| format!("{}: {}.", called(*tool), words(*tool, *outcome))).collect();
+    let bad = results.iter().any(|(tool, outcome)| *tool != Tool::Point && matches!(outcome, Outcome::Failed | Outcome::Remains | Outcome::Stopped));
+    if bad { Err(all.join(" ")) } else { Ok(all.join(" ")) }
+}
+
+/// The repairs on their way, whichever page is open.
+pub fn mending() -> &'static Job {
+    static JOB: OnceLock<Job> = OnceLock::new();
+    JOB.get_or_init(Job::default)
+}
+
+/// How far the repair is that runs now.
+pub fn progress() -> Option<Progress> {
+    #[cfg(feature = "samples")]
+    if samples::active() {
+        return samples::progress();
+    }
+    mend::progress()
+}
+
+/// Nothing is changed for real: a run for a picture or a test.
+pub fn dry_run() -> bool {
+    std::env::var_os("PULSE_DRY_RUN").is_some()
+}
+
+/// Runs the tools one after the other. Windows asks first.
+pub fn mend(ctx: &egui::Context, tools: &[Tool], utc_offset: i64) {
+    const BUSY: u32 = 170;
+    const FIRST: &str = "Windows asks you first, then it begins";
+    let again = ctx.clone();
+    #[cfg(feature = "samples")]
+    if samples::active() {
+        let tools = tools.to_vec();
+        return mending().run(ctx, FIRST, move || {
+            let results = samples::mend(&again, &tools);
+            look(&again, utc_offset, |_| {});
+            say(&results)
+        });
+    }
+    if dry_run() {
+        return mending().run(ctx, FIRST, || Err("Nothing was repaired: this is a dry run.".to_owned()));
+    }
+    let list = tools.iter().map(|tool| tool.key()).collect::<Vec<_>>().join(",");
+    mending().start_long(ctx, &["mend", &list], FIRST, move |ended| {
+        let results = match ended? {
+            BUSY => return Err("Another repair is still running.".to_owned()),
+            code => mend::unpack(code).ok_or_else(|| win::error_text(code))?,
+        };
+        remember(&results, when::now());
+        look(&again, utc_offset, |_| {});
+        say(&results)
+    });
+}
+
+/// Installs a package of Microsoft and looks again.
+pub fn fetch(ctx: &egui::Context, job: &Job, package: &'static str, utc_offset: i64) {
+    with_packages(ctx, job, "Fetching it from Microsoft. Windows asks before it changes anything", utc_offset, move || mend::fetch(package));
+}
+
+/// Looks for a newer version of a program and installs it.
+pub fn update(ctx: &egui::Context, job: &Job, name: &str, utc_offset: i64) {
+    let name = name.to_owned();
+    with_packages(ctx, job, &format!("Looks for a newer version of {name}"), utc_offset, move || mend::update(&name));
+}
+
+fn with_packages(ctx: &egui::Context, job: &Job, what: &str, utc_offset: i64, work: impl FnOnce() -> Result<String, String> + Send + 'static) {
+    let again = ctx.clone();
+    job.run(ctx, what, move || {
+        if dry_run() {
+            std::thread::sleep(std::time::Duration::from_millis(2500));
+            return Ok("Installed.".to_owned());
+        }
+        let result = work();
+        look(&again, utc_offset, |_| {});
+        result
+    });
+}
+
+/// Where the copies of the entries lie that were taken out.
+pub fn copies() -> PathBuf {
+    crate::settings::data_dir().join("registry copies")
+}
+
+/// Takes dead entries out of their lists. A copy of them is written first; returns its file.
+pub fn take_out(ctx: &egui::Context, job: &Job, entries: &[Dead], utc_offset: i64) -> Result<PathBuf, String> {
+    let done = match entries {
+        [one] => format!("{} was taken out.", one.name),
+        many => format!("{} entries were taken out.", many.len()),
+    };
+    let again = ctx.clone();
+    #[cfg(feature = "samples")]
+    if samples::active() {
+        samples::take_out(entries);
+        job.run(ctx, "Taking it out", move || {
+            look(&again, utc_offset, |_| {});
+            Ok(done)
+        });
+        return Ok(copies().join("20261225-140512.reg"));
+    }
+    if dry_run() {
+        return Err("Nothing was changed: this is a dry run.".to_owned());
+    }
+    let file = mend::copy(entries, &copies(), &when::stamp(when::now(), utc_offset))?;
+    let (for_all, own): (Vec<&Dead>, Vec<&Dead>) = entries.iter().partition(|entry| entry.list.needs_admin());
+    let own: Vec<(List, String)> = own.into_iter().map(|entry| (entry.list, entry.key.clone())).collect();
+    let result = mend::take_out(&own);
+    if for_all.is_empty() {
+        job.run(ctx, "Taking it out", move || {
+            look(&again, utc_offset, |_| {});
+            result.map(|()| done).map_err(win::error_text)
+        });
+    } else {
+        let args: Vec<&str> = std::iter::once("take-out").chain(for_all.iter().flat_map(|entry| [entry.list.key(), entry.key.as_str()])).collect();
+        job.start(ctx, &args, "It is set for all users, so Windows asks you first", &done, move |_| look(&again, utc_offset, |_| {}));
+    }
+    Ok(file)
+}
+
+// ---- once a day ---------------------------------------------------------------------------
+
+/// Looks some minutes after the start and then once a day, and tells when something serious is new.
+#[derive(Default)]
+pub struct Keeper {
+    begun: f64,
+    looked: f64,
+}
+
+impl Keeper {
+    pub fn tick(&mut self, services: &'static Services, on: bool, now: f64) {
+        /// The first minutes belong to the programs that start with Windows.
+        const CALM_S: f64 = 600.0;
+        if self.begun == 0.0 {
+            self.begun = now;
+        }
+        if on && now - self.begun >= CALM_S && now - self.looked >= DAY_S {
+            self.looked = now;
+            look(&services.ctx, services.utc_offset, |report| tell(services, report));
+        }
+    }
+}
+
+/// The serious ones the user knows already, one title in each line.
+fn known_file() -> PathBuf {
+    crate::settings::data_dir().join("windows known.txt")
+}
+
+fn serious(report: &Report) -> impl Iterator<Item = &Finding> {
+    report.findings.iter().filter(|finding| finding.level == Level::Bad)
+}
+
+/// The user has the page before him: nothing on it is news any more.
+pub fn seen(report: &Report) {
+    let text: String = serious(report).map(|finding| format!("{}\n", finding.title)).collect();
+    if std::fs::read_to_string(known_file()).unwrap_or_default() != text {
+        let _ = std::fs::create_dir_all(crate::settings::data_dir());
+        let _ = std::fs::write(known_file(), text);
+    }
+}
+
+fn tell(services: &Services, report: &Report) {
+    let known = std::fs::read_to_string(known_file()).unwrap_or_default();
+    let news: Vec<&Finding> = serious(report).filter(|finding| !known.lines().any(|title| title == finding.title)).collect();
+    if let Some(first) = news.first() {
+        let more = if news.len() > 1 { format!(" There is more on the page \"Windows health\": {} in all.", news.len()) } else { String::new() };
+        let entry = Entry { t: report.read_at, rule: "windows".to_owned(), level: Level::Warn, title: first.title.clone(), text: format!("{} {}{more}", first.what, first.advice), told: true };
+        alerts::push(&services.alerts, &engine::settings(), services.persist, entry);
+    }
+    seen(report);
+}
+
+/// The worst for the page with the diagnosis, from the last look.
+pub fn for_diagnosis() -> Option<diagnostics::Finding> {
+    let report = report()?;
+    let first = serious(&report).next()?;
+    let more = match serious(&report).count() {
+        1 => String::new(),
+        n => format!(" And {} more.", n - 1),
+    };
+    Some(diagnostics::Finding { severity: diagnostics::Severity::Warn, area: "System", title: "Windows needs a repair".to_owned(), detail: format!("{}: {}{more}", first.title, first.what), over_s: 0.0, more: diagnostics::More::Windows })
+}
+
+// ---- Windows' own files, as they are now ---------------------------------------------------
 
 /// Codes with which an update says that the store of Windows' parts has a gap.
 const STORE_CODES: [u64; 6] = [0x800F_0831, 0x8007_3712, 0x800F_081F, 0x800F_0922, 0x8007_3701, 0x8007_0002];
@@ -819,6 +1055,12 @@ fn registry(dead: Vec<Dead>, application: &[Raw], system: &[Raw]) -> Vec<Finding
                 format!("{} starts with Windows, but it is gone", entry.name),
                 "Windows looks for this program every time you sign in and does not find it.",
                 "Take the entry out of the list. The program is not there any more anyway.",
+            ),
+            List::InstalledUser | List::InstalledAll | List::InstalledAll32 if entry.certain => (
+                Level::Info,
+                format!("{} is gone, but still in the list of programs", entry.name),
+                "It stands in \"Installed apps\", and nothing of it is left where it was.",
+                "Take the entry out of the list.",
             ),
             List::InstalledUser | List::InstalledAll | List::InstalledAll32 => (
                 Level::Info,
@@ -957,7 +1199,7 @@ fn end_of_updates(build: u32, edition: &str, now: f64) -> Option<Finding> {
     })
 }
 
-fn safety(safe: &Safety, now: f64) -> Vec<Finding> {
+fn safety(safe: &Safety, now: f64, utc_offset: i64) -> Vec<Finding> {
     let new = |level: Level, title: &str, what: &str, advice: &str| Finding::new(Area::Safety, level, title, what, advice);
     let mut found = Vec::new();
     let scanner = open("Windows Security", "windowsdefender://threat");
@@ -973,7 +1215,9 @@ fn safety(safe: &Safety, now: f64) -> Vec<Finding> {
     if !safe.firewall.is_empty() {
         let off: Vec<&str> = safe.firewall.iter().filter(|(_, on)| !on).map(|(name, _)| *name).collect();
         let page = open("Firewall", "windowsdefender://network");
-        found.push(if off.is_empty() {
+        found.push(if let Some(other) = safe.other_firewall.as_ref().filter(|_| !off.is_empty()) {
+            new(Level::Good, "Another firewall is on", "Windows left this work to the firewall of another maker.", "").fact("Firewall", other.clone()).with([page])
+        } else if off.is_empty() {
             new(Level::Good, "The firewall is on", "Nobody in your network reaches a program on this PC that you did not allow.", "").with([page])
         } else {
             new(Level::Bad, "The firewall is off", "Every other device in this network can try the open doors of this PC.", "Switch it on again. If another firewall does this work, it should say so to Windows.").fact("Kind of network", off.join(", ")).with([page])
@@ -990,6 +1234,10 @@ fn safety(safe: &Safety, now: f64) -> Vec<Finding> {
         } else {
             new(Level::Good, "Windows Update works", "It looks for updates and installs them.", "").with([updates()])
         };
+        finding = finding.fact("Installed last", when::friendly(updated, now, utc_offset));
+        if let Some(looked) = safe.looked {
+            finding = finding.fact("Looked last", when::friendly(looked, now, utc_offset));
+        }
         finding.t = Some(updated);
         found.push(finding);
     }
@@ -1034,7 +1282,7 @@ fn safety(safe: &Safety, now: f64) -> Vec<Finding> {
         let names: Vec<String> = sent.iter().take(5).map(|(name, address)| format!("{name} to {address}")).collect();
         let more = if sent.len() > names.len() { format!(" and {} more", sent.len() - names.len()) } else { String::new() };
         found.push(
-            new(Level::Warn, "The hosts file sends names elsewhere", &format!("{} on this PC {} not to the address the internet knows, but to one that stands in this file.", if sent.len() == 1 { "One name leads".to_owned() } else { format!("{} names lead", sent.len()) }, ""), "Some people and programs do that on purpose. A pest does it, too, to lead you to a false page of your bank. Remove the lines you do not know.")
+            new(Level::Warn, "The hosts file sends names elsewhere", &format!("{} not to the address the internet knows, but to one that stands in this file.", if sent.len() == 1 { "One name leads on this PC".to_owned() } else { format!("{} names lead on this PC", sent.len()) }), "Some people and programs do that on purpose. A pest does it, too, to lead you to a false page of your bank. Remove the lines you do not know.")
                 .fact("Sent", names.join(", ") + &more)
                 .with([step("Show the file", Way::Show(hosts))]),
         );
@@ -1061,27 +1309,79 @@ fn scanner_step() -> Step {
 mod samples {
     use super::*;
 
+    /// What was repaired and taken out in this run, so that a film goes on as it would.
+    static MENDED: Mutex<Vec<Run>> = Mutex::new(Vec::new());
+    static NEWS: Mutex<Option<Progress>> = Mutex::new(None);
+    static OUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    pub fn active() -> bool {
+        std::env::var_os("PULSE_SAMPLE_WINDOWS").is_some()
+    }
+
+    pub fn progress() -> Option<Progress> {
+        NEWS.lock().unwrap().clone()
+    }
+
+    pub fn take_out(entries: &[Dead]) {
+        OUT.lock().unwrap().extend(entries.iter().map(|entry| entry.key.clone()));
+    }
+
+    /// As if the tools ran, in seconds instead of minutes.
+    pub fn mend(ctx: &egui::Context, tools: &[Tool]) -> Vec<(Tool, Outcome)> {
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        let mut results = Vec::new();
+        for tool in tools {
+            let (steps, word) = match tool {
+                Tool::Point => (12, "Makes a restore point"),
+                Tool::Files => (110, "Compares the store of Windows' parts with Microsoft"),
+                Tool::Drive => (50, "Looks through the file system"),
+                Tool::Updates => (20, "Gives Windows Update an empty store"),
+                Tool::Network => (20, "Sets the network back to how Windows brought it"),
+            };
+            for step in 0..steps {
+                let share = step as f32 / steps as f32;
+                let word = if *tool == Tool::Files && share >= 0.5 { "Checks every file of Windows" } else { word };
+                *NEWS.lock().unwrap() = Some(Progress { tool: *tool, share: matches!(tool, Tool::Files | Tool::Drive).then_some(share), words: word.to_owned() });
+                ctx.request_repaint();
+                std::thread::sleep(std::time::Duration::from_millis(55));
+            }
+            let outcome = match tool {
+                Tool::Files => Outcome::Done,
+                Tool::Drive => Outcome::Clean,
+                Tool::Network => Outcome::AfterRestart,
+                _ => Outcome::Done,
+            };
+            MENDED.lock().unwrap().push(Run { t: when::now(), tool: *tool, outcome });
+            results.push((*tool, outcome));
+        }
+        *NEWS.lock().unwrap() = None;
+        results
+    }
+
     pub fn runs(now: f64) -> Vec<Run> {
-        vec![Run { t: now - 9.0 * DAY_S, tool: Tool::Drive, outcome: Outcome::Clean }, Run { t: now - 9.0 * DAY_S, tool: Tool::Network, outcome: Outcome::AfterRestart }]
+        let mut runs = vec![Run { t: now - 9.0 * DAY_S, tool: Tool::Drive, outcome: Outcome::Clean }, Run { t: now - 9.0 * DAY_S, tool: Tool::Network, outcome: Outcome::AfterRestart }];
+        runs.extend(MENDED.lock().unwrap().iter().cloned());
+        runs
     }
 
     pub fn report(now: f64) -> Report {
         let crash = |file: &str, path: &str, module: &str, module_path: &str, code: u64, hours: &[f64]| Sick {
             file: file.to_owned(),
-            path: path.to_owned(),
-            crashes: hours.iter().map(|ago| Crash { t: now - ago * 3600.0, module: module.to_owned(), module_path: module_path.to_owned(), code }).collect(),
+            crashes: hours.iter().map(|ago| Crash { t: now - ago * 3600.0, path: path.to_owned(), module: module.to_owned(), module_path: module_path.to_owned(), code }).collect(),
             hangs: Vec::new(),
             words: String::new(),
         };
+        let installed = [("Blender", r"C:\Program Files\Blender Foundation\Blender"), ("Photo Editor", r"C:\Program Files\Photo Editor")].map(|(name, folder)| (name.to_owned(), folder.to_owned()));
         let mut findings = vec![
-            one_program(&crash("Blender.exe", r"C:\Program Files\Blender Foundation\Blender\blender.exe", "nvoglv64.dll", r"C:\Windows\System32\DriverStore\nvoglv64.dll", 0xC000_0005, &[5.0, 29.0, 50.0]), &[], now),
-            one_program(&crash("Photo Editor.exe", r"C:\Program Files\Photo Editor\Photo Editor.exe", "Photo Editor.exe", r"C:\Program Files\Photo Editor\Photo Editor.exe", 0xC000_0409, &[200.0]), &[], now),
-            one_program(&crash("python.exe", r"C:\Python313\python.exe", "ntdll.dll", r"C:\Windows\System32\ntdll.dll", 0xC000_0005, &[31.0, 31.1]), &[now - 31.0 * 3600.0], now),
+            one_program(&crash("Blender.exe", r"C:\Program Files\Blender Foundation\Blender\blender.exe", "nvoglv64.dll", r"C:\Windows\System32\DriverStore\nvoglv64.dll", 0xC000_0005, &[5.0, 29.0, 50.0]), &[], &installed, now),
+            one_program(&crash("Photo Editor.exe", r"C:\Program Files\Photo Editor\Photo Editor.exe", "Photo Editor.exe", r"C:\Program Files\Photo Editor\Photo Editor.exe", 0xC000_0409, &[200.0]), &[], &installed, now),
+            one_program(&crash("python.exe", r"C:\Python313\python.exe", "ntdll.dll", r"C:\Windows\System32\ntdll.dll", 0xC000_0005, &[31.0, 31.1]), &[now - 31.0 * 3600.0], &installed, now),
         ];
         let missing = vec![Missing { program: "Racing Legends".to_owned(), path: r"D:\Games\Racing Legends\Racing Legends.exe".to_owned(), library: "msvcp120.dll".to_owned(), t: Some(now - 2.0 * 3600.0) }];
         findings.extend(libraries(missing, &mut Finder::new()));
-        findings.extend(system_files(&[], now));
-        let dead = |list: List, key: &str, name: &str, gone: &str| Dead { list, key: key.to_owned(), name: name.to_owned(), gone: gone.to_owned() };
+        let gap = Raw { t: now - 7.0 * 3600.0, source: "Microsoft-Windows-WindowsUpdateClient".to_owned(), id: 20, data: vec![("errorCode".to_owned(), "0x800f0831".to_owned()), ("updateTitle".to_owned(), "2026-12 Update (KB5143899)".to_owned())], ..Raw::default() };
+        findings.extend(system_files(&[gap], now));
+        let dead = |list: List, key: &str, name: &str, gone: &str| Dead { list, key: key.to_owned(), name: name.to_owned(), gone: gone.to_owned(), certain: true };
         findings.extend(registry(
             vec![
                 dead(List::StartUser, "Old Launcher", "Old Launcher", r"C:\Users\demo\AppData\Local\Old Launcher\launcher.exe"),
@@ -1094,10 +1394,12 @@ mod samples {
         ));
         let guards = vec![wincheck::Guard { name: "Microsoft Defender Antivirus".to_owned(), on: true, fresh: true }];
         let safe = Safety { antivirus: Some(guards), firewall: vec![("private", true)], asks: Some(true), secure_boot: Some(true), core_guard: Some(false), encryption: Some(2), updated: Some(now - 6.0 * DAY_S), restart: true, restore: Some(true), build: 26_200, ..Safety::default() };
-        findings.extend(safety(&safe, now));
+        findings.extend(safety(&safe, now, 0));
         findings.retain(|finding| !finding.title.contains("hosts"));
-        findings.sort_by(|a, b| weight(b.level).cmp(&weight(a.level)).then(b.t.unwrap_or(0.0).total_cmp(&a.t.unwrap_or(0.0))));
-        Report { read_at: now, findings, programs: 148, error: None }
+        let out = OUT.lock().unwrap().clone();
+        findings.retain(|finding| !finding.steps.iter().any(|step| matches!(&step.way, Way::TakeOut(entries) if entries.iter().all(|entry| out.contains(&entry.key)))));
+        in_order(&mut findings);
+        Report { read_at: now, findings, programs: 148, error: None, restore: Some(true) }
     }
 }
 
@@ -1127,7 +1429,7 @@ mod tests {
             crashed("net.exe", "KERNELBASE.dll", "e0434352", now - 60.0),
         ];
         let system = [raw("Microsoft-Windows-Resource-Exhaustion-Detector", 2004, now - 3.0 * DAY_S - 60.0, &[])];
-        let found = program_errors(&log, &system, now);
+        let found = program_errors(&log, &system, &[("Tool 3".to_owned(), r"C:\Apps\tools".to_owned())], now);
         let of = |start: &str| found.iter().find(|finding| finding.title.starts_with(start)).unwrap_or_else(|| panic!("{start}: {found:#?}"));
         assert!(of("game").title.ends_with("crashed 3 times") && of("game").what.contains("graphics driver") && of("game").level == Level::Warn);
         assert!(of("tool").what.contains("overlay of Discord") && of("tool").level == Level::Info);

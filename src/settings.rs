@@ -312,6 +312,9 @@ pub struct UserSettings {
     pub signatures_on: bool,
     pub known_programs: Vec<String>,
 
+    /// Look once a day whether something is broken in Windows.
+    pub windows_on: bool,
+
     /// Keep a record of every game session, and the programs that are left out.
     pub fps_log: bool,
     pub fps_not: Vec<String>,
@@ -484,6 +487,7 @@ impl Default for UserSettings {
             screen_break_min: 0,
             privacy_on: true,
             signatures_on: true,
+            windows_on: true,
             known_programs: Vec::new(),
             fps_log: true,
             fps_not: Vec::new(),
@@ -860,6 +864,7 @@ impl UserSettings {
             screen_break_min: f("screen_break_min", 0.0).clamp(0.0, 600.0) as u32,
             privacy_on: b("privacy_on", d.privacy_on),
             signatures_on: b("signatures_on", d.signatures_on),
+            windows_on: b("windows_on", d.windows_on),
             known_programs: store.get("known_programs").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             fps_log: b("fps_log", d.fps_log),
             fps_not: store.get("fps_not").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
@@ -1040,6 +1045,7 @@ impl UserSettings {
         store.set("screen_break_min", self.screen_break_min.to_string());
         store.set("privacy_on", flag(self.privacy_on));
         store.set("signatures_on", flag(self.signatures_on));
+        store.set("windows_on", flag(self.windows_on));
         store.set("known_programs", one_line(&self.known_programs.join("|")));
         store.set("fps_log", flag(self.fps_log));
         store.set("fps_not", one_line(&self.fps_not.join("|")));

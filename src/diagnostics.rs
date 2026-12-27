@@ -32,6 +32,8 @@ pub enum More {
     Leaks,
     /// The note of a Pulse that has ended by itself.
     Fault,
+    /// The page Windows health.
+    Windows,
 }
 
 #[derive(Clone, Debug)]

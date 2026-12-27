@@ -119,14 +119,7 @@ fn ask(owner: isize, args: &[String]) -> Result<(), Failure> {
     }
 }
 
-/// The same for work that takes its time, up to three hours. Returns the code the helper ended with, or
-/// why it did not begin.
-#[cfg(windows)]
-pub fn ask_at_length(args: &[&str]) -> Result<u32, String> {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    ask_for_code(win::active_window(), &args, 3 * 3_600_000).map_err(|why| why.words)
-}
-
+/// The code the helper ended with, after `patience` milliseconds at the latest, or why it did not begin.
 #[cfg(windows)]
 fn ask_for_code(owner: isize, args: &[String], patience: u32) -> Result<u32, Failure> {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, WAIT_OBJECT_0};
@@ -247,6 +240,16 @@ impl Job {
                 state.running = None;
             }
         }
+    }
+
+    /// Work with administrator rights that takes its time, up to three hours. `after` makes the words for
+    /// it out of the code the helper ended with, or hears why it did not begin.
+    #[cfg(windows)]
+    pub fn start_long(&self, ctx: &egui::Context, args: &[&str], what: &str, after: impl FnOnce(Result<u32, String>) -> Result<String, String> + Send + 'static) {
+        // asked for here: only the thread of the window knows it
+        let owner = win::active_window();
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        self.run(ctx, what, move || after(ask_for_code(owner, &args, 3 * 3_600_000).map_err(|why| why.words)));
     }
 
     /// Anything else that takes a moment: `work` returns the words for it, whether it worked or not.

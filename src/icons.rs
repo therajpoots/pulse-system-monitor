@@ -116,6 +116,12 @@ pub fn for_title(title: &str) -> Icon {
         Icon::Clock
     } else if t == "LAST USES" {
         Icon::List
+    } else if t == "WHAT WAS FOUND" {
+        Icon::List
+    } else if t == "WHAT IT MEANS AND WHAT HELPS" {
+        Icon::Info
+    } else if t == "REPAIR" {
+        Icon::Gear
     } else if t == "PROGRAMS WORTH A LOOK" {
         Icon::Shield
     } else if t == "WATCHING" {

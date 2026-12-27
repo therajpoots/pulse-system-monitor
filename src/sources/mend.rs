@@ -2,7 +2,6 @@
 //! and runs the repairs that Windows itself has on board. What needs an administrator happens in the
 //! short run with those rights (`helper.rs`). The title of its hidden window says how far it is.
 
-use std::cell::Cell;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::ptr::null;
@@ -350,11 +349,17 @@ fn one(tool: Tool, tell: Tell) -> Outcome {
 
 /// Runs a program of Windows without a window and hands over every percentage it prints. Returns its exit
 /// code and what it said.
-fn listen(file: &str, arguments: &[&str], mut percent: impl FnMut(f32)) -> Result<(u32, String), u32> {
+fn listen(file: &str, arguments: &[&str], percent: impl FnMut(f32)) -> Result<(u32, String), u32> {
+    let program = Path::new(&windows_folder()).join("System32").join(file);
+    let (code, said) = listen_to(&program, arguments, &|| STOP.load(Ordering::Relaxed), percent)?;
+    // one of them writes two bytes for every letter
+    Ok((code, said.iter().filter(|byte| **byte != 0).map(|byte| if byte.is_ascii() { *byte as char } else { '?' }).collect()))
+}
+
+fn listen_to(program: &Path, arguments: &[&str], stop: &dyn Fn() -> bool, mut percent: impl FnMut(f32)) -> Result<(u32, Vec<u8>), u32> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const BELOW_NORMAL: u32 = 0x0000_4000;
-    let program = Path::new(&windows_folder()).join("System32").join(file);
     let mut command = std::process::Command::new(program);
     command.args(arguments).creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL);
     command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
@@ -369,18 +374,17 @@ fn listen(file: &str, arguments: &[&str], mut percent: impl FnMut(f32)) -> Resul
             }
         }
     });
-    let mut said = String::new();
+    let mut said = Vec::new();
     loop {
-        if STOP.load(Ordering::Relaxed) {
+        if stop() {
             let _ = child.kill();
             let _ = child.wait();
             return Err(STOPPED);
         }
         match pieces.recv_timeout(Duration::from_millis(300)) {
             Ok(piece) => {
-                // one of them writes two bytes for every letter
-                said.extend(piece.iter().filter(|byte| **byte != 0).map(|byte| if byte.is_ascii() { *byte as char } else { '?' }));
-                let last: String = said.chars().rev().take(160).collect::<Vec<_>>().into_iter().rev().collect();
+                said.extend(piece);
+                let last: String = said[said.len().saturating_sub(320)..].iter().filter(|byte| byte.is_ascii() && **byte != 0).map(|byte| *byte as char).collect();
                 if let Some(share) = last_percent(&last) {
                     percent(share);
                 }
@@ -463,16 +467,22 @@ fn count_mended(log: &str, since: &str) -> (usize, usize) {
     (mended.len(), rest)
 }
 
+/// Looks through the drive of Windows while it is in use. What cannot be put right that way is left to the
+/// check that Windows makes when it starts and finds the drive marked for it.
 fn drive(tell: Tell) -> Outcome {
     const WORDS: &str = "Looks through the file system";
     tell(Some(0.0), WORDS);
     let windows = windows_folder();
-    match listen("chkdsk.exe", &[windows.get(..2).unwrap_or("C:"), "/scan"], |share| tell(Some(share), WORDS)) {
-        Ok((0, _)) => Outcome::Clean,
-        Ok((1..=3, _)) => Outcome::AfterRestart,
-        Ok(_) => Outcome::Failed,
+    let drive = windows.get(..2).unwrap_or("C:");
+    match listen("chkdsk.exe", &[drive, "/scan"], |share| tell(Some(share), WORDS)) {
+        // 2 means that there was nothing but a little to tidy up
+        Ok((0 | 2, _)) => Outcome::Clean,
+        Ok((1, _)) => Outcome::Done,
         Err(STOPPED) => Outcome::Stopped,
-        Err(_) => Outcome::Failed,
+        _ => match listen("fsutil.exe", &["dirty", "set", drive], |_| {}) {
+            Ok((0, _)) => Outcome::AfterRestart,
+            _ => Outcome::Failed,
+        },
     }
 }
 
@@ -609,23 +619,71 @@ pub fn forget_names() -> Result<(), String> {
     if done { Ok(()) } else { Err("Windows did not do it.".to_owned()) }
 }
 
-thread_local! {
-    /// Only one of these windows is asked for at a time.
-    static ASKED: Cell<Option<Instant>> = const { Cell::new(None) };
+/// Installs a package of Microsoft with the installer for packages that Windows brings. Takes as long as
+/// it takes; Windows asks before the package changes anything.
+pub fn fetch(package: &str) -> Result<String, String> {
+    match winget(&["install", "--id", package, "--exact", "--source", "winget", "--accept-package-agreements"])? {
+        Answer::Done => Ok("Installed.".to_owned()),
+        Answer::Restart => Ok("Installed. A restart finishes it.".to_owned()),
+        Answer::Newest => Ok("The newest one is on this PC already.".to_owned()),
+        Answer::Unknown => Err("Microsoft's list does not have this package any more.".to_owned()),
+    }
 }
 
-/// Installs a package of Microsoft in a window of its own, where everybody sees what happens. False
-/// when Windows has no installer for packages.
-pub fn fetch(package: &str) -> bool {
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
-    if ASKED.get().is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
-        return true;
+/// Whether the name of a program can be handed on as it is.
+pub fn can_update(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || " .-_()+&'".contains(c)) && !name.starts_with('-')
+}
+
+/// Looks for a newer version of an installed program and installs it.
+pub fn update(name: &str) -> Result<String, String> {
+    if !can_update(name) {
+        return Err("Windows' installer does not know a program of this name.".to_owned());
     }
-    ASKED.set(Some(Instant::now()));
-    let arguments = format!("install --id {package} --exact --source winget --accept-source-agreements --accept-package-agreements");
-    // SAFETY: zero-terminated strings that live across the call.
-    let answer = unsafe { ShellExecuteW(0, wide("open").as_ptr(), wide("winget.exe").as_ptr(), wide(&arguments).as_ptr(), null(), SW_SHOWNORMAL) };
-    answer as isize > 32
+    match winget(&["upgrade", "--name", name, "--exact", "--source", "winget", "--accept-package-agreements"])? {
+        Answer::Done => Ok(format!("{name} is up to date now.")),
+        Answer::Restart => Ok(format!("{name} is up to date after a restart.")),
+        Answer::Newest => Ok(format!("There is no newer version of {name}.")),
+        Answer::Unknown => Err(format!("Windows' installer does not know {name}. Look for an update in the program itself or on the page of its maker.")),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Answer {
+    Done,
+    /// It is there, and nothing newer exists.
+    Newest,
+    Restart,
+    /// No package of this name.
+    Unknown,
+}
+
+fn answer(code: u32) -> Option<Answer> {
+    match code {
+        0 => Some(Answer::Done),
+        0x8A15_002B | 0x8A15_0061 | 0x8A15_010D | 0x8A15_010E => Some(Answer::Newest),
+        0x8A15_0109 | 0x8A15_010B => Some(Answer::Restart),
+        0x8A15_0014 => Some(Answer::Unknown),
+        _ => None,
+    }
+}
+
+fn winget(arguments: &[&str]) -> Result<Answer, String> {
+    const NOT_THERE: [u32; 2] = [2, 3];
+    let arguments: Vec<&str> = arguments.iter().copied().chain(["--accept-source-agreements", "--disable-interactivity"]).collect();
+    let (code, said) = listen_to(Path::new("winget.exe"), &arguments, &|| false, |_| {}).map_err(|code| {
+        if NOT_THERE.contains(&code) { "Windows' installer for packages (winget) is not on this PC. The Microsoft Store has it under the name \"App Installer\".".to_owned() } else { super::win::error_text(code) }
+    })?;
+    answer(code).ok_or_else(|| match last_words(&String::from_utf8_lossy(&said)) {
+        Some(words) => format!("It did not work: {words}"),
+        None => format!("It did not work (0x{code:08X})."),
+    })
+}
+
+/// The last thing a program said that is a sentence, not a moving bar.
+fn last_words(said: &str) -> Option<String> {
+    let is_sentence = |line: &&str| line.chars().filter(|c| c.is_alphabetic()).count() > 8 && !line.contains(['\u{2588}', '\u{2592}']);
+    said.split(['\n', '\r']).map(str::trim).filter(is_sentence).last().map(|line| line.chars().take(200).collect())
 }
 
 #[cfg(test)]
@@ -679,6 +737,15 @@ mod tests {
         assert!(said.contains("20 percent"), "{said}");
         assert_eq!(shares.last(), Some(&0.2));
         assert!(listen("no such program.exe", &[], |_| {}).is_err());
+    }
+
+    #[test]
+    fn the_installer_of_packages_is_understood() {
+        assert_eq!((answer(0), answer(0x8A15_002B), answer(0x8A15_0014), answer(1)), (Some(Answer::Done), Some(Answer::Newest), Some(Answer::Unknown), None));
+        let said = "   - \r   \\ \r  \u{2588}\u{2588}\u{2592}  1024 KB / 13 MB\r\nInstaller hash does not match.\r\n  \u{2588}\u{2588}\u{2588}  a long moving bar\r\n\r\n";
+        assert_eq!(last_words(said).as_deref(), Some("Installer hash does not match."));
+        assert_eq!(last_words(" 45% \r\n"), None);
+        assert!(can_update("KiCad 10.0") && can_update("7-Zip 24.08 (x64)") && !can_update("--all") && !can_update("a \"b\"") && !can_update(""));
     }
 
     /// Dead entries of its own making: copied, taken out, and nothing else is touched.

@@ -153,6 +153,8 @@ mod tabs_settings;
 mod tabs_starts;
 mod tabs_training;
 mod tabs_tune;
+#[cfg(windows)]
+mod tabs_windows;
 mod testinput;
 mod theme;
 mod training;
@@ -170,6 +172,8 @@ mod update_panel;
 mod vitals;
 mod when;
 mod widgets;
+#[cfg(windows)]
+mod winhealth;
 mod words;
 mod worldmap;
 mod zoom;
@@ -1736,6 +1740,7 @@ fn tab_icon(tab: Tab) -> icons::Icon {
         Tab::Training => icons::Icon::Brain,
         Tab::Alerts => icons::Icon::Bell,
         Tab::Reliability => icons::Icon::Shield,
+        Tab::Windows => icons::Icon::Windows,
         Tab::Privacy => icons::Icon::Eye,
         Tab::Control => icons::Icon::Power,
         Tab::System => icons::Icon::Gear,

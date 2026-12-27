@@ -70,11 +70,12 @@ pub const RULES: &[Rule] = &[
     Rule { key: "fps_done", group: "System", title: "Game session over", what: "After ten minutes of play or more: how long, how many frames per second, and how evenly. For the programs in the history of the FPS page." },
     Rule { key: "clean_done", group: "System", title: "Scheduled cleaning finished", what: "The planned cleaning ran; the message says how much space it freed." },
     Rule { key: "health_report", group: "System", title: "Weekly health report is ready", what: "The report about battery, SSD and temperatures was written." },
+    Rule { key: "windows", group: "System", title: "Windows needs a repair", what: "Pulse looks once a day at Windows' files, its protection and missing DLLs. You hear of something serious once, when it is new." },
 ];
 
 /// The rules that can come true on this PC: the ones about crashes live from the log of Windows.
 pub fn rules() -> impl Iterator<Item = &'static Rule> + Clone {
-    let from_log = |key: &str| matches!(key, "gpu_reset" | "hw_error" | "crash" | "health_report");
+    let from_log = |key: &str| matches!(key, "gpu_reset" | "hw_error" | "crash" | "health_report" | "windows");
     RULES.iter().filter(move |rule| eventlog::AVAILABLE || !from_log(rule.key))
 }
 

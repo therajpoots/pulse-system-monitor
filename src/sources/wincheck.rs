@@ -9,8 +9,6 @@ use super::reg::{Key, Root, MACHINE, USER};
 use super::startup::{self, expand};
 use super::win;
 
-pub const AVAILABLE: bool = true;
-
 const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 const UNINSTALL32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
 const APP_PATHS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths";
@@ -99,6 +97,8 @@ pub struct Dead {
     pub name: String,
     /// The file or folder that is gone.
     pub gone: String,
+    /// Nothing of the program is left. Else only its uninstaller is gone, and it may still be in use.
+    pub certain: bool,
 }
 
 /// The program file at the beginning of a command, also of one without quotes and with spaces.
@@ -146,7 +146,7 @@ fn is_gone(path: &str) -> bool {
 /// Whether this one is dead at this moment; None when it is not, or not there.
 pub fn dead(list: List, key: &str) -> Option<Dead> {
     let (root, base, is_value) = list.place();
-    let entry = |name: String, gone: String| Dead { list, key: key.to_owned(), name, gone };
+    let entry = |name: String, gone: String| Dead { list, key: key.to_owned(), name, gone, certain: true };
     if list == List::Task {
         return tasks::dead().into_iter().find(|task| task.key == key);
     }
@@ -176,13 +176,19 @@ pub fn dead(list: List, key: &str) -> Option<Dead> {
             }
             let command = item.text("UninstallString").unwrap_or_default();
             let place = item.text("InstallLocation").map(|place| expand(place.trim().trim_matches('"'))).unwrap_or_default();
+            let place = place.trim_end_matches('\\');
             let program = if command.is_empty() { String::new() } else { file_of(&command) };
             if is_gone(&program) {
-                return Some(entry(name, program));
+                // installers that keep a copy of themselves elsewhere say nothing about the program
+                let lower = program.to_ascii_lowercase();
+                let stored = [r"\package cache\", r"\programdata\", r"\installshield installation information\"].iter().any(|store| lower.contains(store));
+                let folder = program.rsplit_once('\\').map_or("", |(folder, _)| folder);
+                let certain = if place.is_empty() { !stored && is_gone(folder) } else { is_gone(place) };
+                return Some(Dead { certain, ..entry(name, program) });
             }
             // an uninstaller of its own that is there can still tidy up; a script that Windows runs cannot
             let own = program.contains('\\') && !program.to_ascii_lowercase().starts_with(&windows_folder().to_ascii_lowercase());
-            (!own && is_gone(place.trim_end_matches('\\'))).then(|| entry(name, place))
+            (!own && is_gone(place)).then(|| entry(name, place.to_owned()))
         }
     }
 }
@@ -201,6 +207,36 @@ pub fn dead_entries() -> Vec<Dead> {
         found.extend(names.iter().filter_map(|name| dead(list, name)));
     }
     found
+}
+
+/// Every installed program with its folder, as "Installed apps" shows them.
+pub fn installed() -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for list in [List::InstalledUser, List::InstalledAll, List::InstalledAll32] {
+        let (root, base, _) = list.place();
+        let Some(key) = Key::read(root, base) else { continue };
+        for name in key.subkeys() {
+            let Some(item) = Key::read(root, &format!(r"{base}\{name}")) else { continue };
+            let Some(shown) = item.text("DisplayName").filter(|shown| !shown.trim().is_empty() && item.number("SystemComponent") != Some(1)) else { continue };
+            let place = item.text("InstallLocation").map(|place| expand(place.trim().trim_matches('"'))).filter(|place| !place.is_empty());
+            // many name only the file with their picture, which lies beside the program
+            let beside = || item.text("DisplayIcon").and_then(|icon| expand(icon.trim_start_matches('"').split([',', '"']).next()?).rsplit_once('\\').map(|(folder, _)| folder.to_owned()));
+            if let Some(folder) = place.or_else(beside) {
+                found.push((shown, folder.trim_end_matches('\\').to_owned()));
+            }
+        }
+    }
+    found
+}
+
+/// The installed program whose folder holds this file, and the innermost of several.
+pub fn owner<'a>(installed: &'a [(String, String)], file: &str) -> Option<&'a str> {
+    let inside = |folder: &str| {
+        // "C:\Program Files" itself belongs to nobody
+        let deep = folder.matches('\\').count() >= 2 && !folder.to_ascii_lowercase().starts_with(&windows_folder().to_ascii_lowercase());
+        deep && file.len() > folder.len() && file.is_char_boundary(folder.len()) && file[..folder.len()].eq_ignore_ascii_case(folder) && file.as_bytes()[folder.len()] == b'\\'
+    };
+    installed.iter().filter(|(_, folder)| inside(folder)).max_by_key(|(_, folder)| folder.len()).map(|(name, _)| name.as_str())
 }
 
 /// Tasks of the scheduler that start a program which is gone.
@@ -271,7 +307,7 @@ pub mod tasks {
                 let files: Vec<String> = commands(&xml).iter().map(|command| startup::program_of(&expand(command))).collect();
                 if !files.is_empty() && files.iter().all(|file| is_gone(file)) {
                     let name = path.rsplit('\\').next().unwrap_or(&path).to_owned();
-                    found.push(Dead { list: List::Task, key: path, name, gone: files[0].clone() });
+                    found.push(Dead { list: List::Task, key: path, name, gone: files[0].clone(), certain: true });
                 }
             });
             Ok(())
@@ -417,6 +453,8 @@ pub struct Safety {
     pub antivirus: Option<Vec<Guard>>,
     /// The firewall of the network kinds in use: the name of the kind and whether it is on.
     pub firewall: Vec<(&'static str, bool)>,
+    /// The firewall of another maker that does this work instead.
+    pub other_firewall: Option<String>,
     /// Windows asks before a program gets the rights of an administrator.
     pub asks: Option<bool>,
     /// Only signed systems start.
@@ -456,8 +494,9 @@ pub fn safety() -> Safety {
     let (asked, updated, restart) = com::updates();
     let code = core_state();
     Safety {
-        antivirus: com::guards(),
+        antivirus: com::guards(com::VIRUSES),
         firewall: com::firewall(),
+        other_firewall: com::guards(com::DOORS).unwrap_or_default().into_iter().find(|guard| guard.on).map(|guard| guard.name),
         asks: number(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "EnableLUA").map(|on| on != 0),
         secure_boot: number(r"SYSTEM\CurrentControlSet\Control\SecureBoot\State", "UEFISecureBootEnabled").map(|on| on != 0),
         core_guard: code.map(|code| code & 0x400 != 0),
@@ -498,7 +537,7 @@ mod com {
     use windows::Win32::NetworkManagement::WindowsFirewall::{INetFwPolicy2, NetFwPolicy2, NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
     use windows::Win32::System::SecurityCenter::{
-        IWSCProductList, WSCProductList, WSC_SECURITY_PRODUCT_STATE_ON, WSC_SECURITY_PRODUCT_UP_TO_DATE, WSC_SECURITY_PROVIDER_ANTIVIRUS,
+        IWSCProductList, WSCProductList, WSC_SECURITY_PRODUCT_STATE_ON, WSC_SECURITY_PRODUCT_UP_TO_DATE, WSC_SECURITY_PROVIDER, WSC_SECURITY_PROVIDER_ANTIVIRUS, WSC_SECURITY_PROVIDER_FIREWALL,
     };
     use windows::Win32::System::UpdateAgent::{AutomaticUpdates, IAutomaticUpdates2, ISystemInformation, SystemInformation};
     use windows::Win32::UI::Shell::PropertiesSystem::{PSGetPropertyKeyFromName, PROPERTYKEY};
@@ -516,18 +555,22 @@ mod com {
         }
     }
 
-    pub fn guards() -> Option<Vec<Guard>> {
+    pub const VIRUSES: WSC_SECURITY_PROVIDER = WSC_SECURITY_PROVIDER_ANTIVIRUS;
+    pub const DOORS: WSC_SECURITY_PROVIDER = WSC_SECURITY_PROVIDER_FIREWALL;
+
+    pub fn guards(kind: WSC_SECURITY_PROVIDER) -> Option<Vec<Guard>> {
         // SAFETY: plain calls of COM.
         within(|| unsafe {
             let list: IWSCProductList = CoCreateInstance(&WSCProductList, None, CLSCTX_ALL)?;
-            list.Initialize(WSC_SECURITY_PROVIDER_ANTIVIRUS)?;
+            list.Initialize(kind)?;
             let mut found = Vec::new();
             for n in 0..list.Count()? {
                 let guard = list.get_Item(n as u32)?;
                 found.push(Guard {
                     name: guard.ProductName()?.to_string(),
                     on: guard.ProductState()? == WSC_SECURITY_PRODUCT_STATE_ON,
-                    fresh: guard.SignatureStatus()? == WSC_SECURITY_PRODUCT_UP_TO_DATE,
+                    // a firewall has no list of pests
+                    fresh: kind == DOORS || guard.SignatureStatus()? == WSC_SECURITY_PRODUCT_UP_TO_DATE,
                 });
             }
             Ok(found)
@@ -806,6 +849,15 @@ mod tests {
     }
 
     #[test]
+    fn a_file_belongs_to_the_innermost_program() {
+        let installed = [("Suite", r"C:\Program Files\Suite"), ("Part of it", r"C:\Program Files\Suite\Part"), ("Nonsense", r"C:\Program Files")].map(|(name, folder)| (name.to_owned(), folder.to_owned()));
+        assert_eq!(owner(&installed, r"c:\program files\suite\part\bin\x.exe"), Some("Part of it"));
+        assert_eq!(owner(&installed, r"C:\Program Files\Suite\x.exe"), Some("Suite"));
+        assert_eq!(owner(&installed, r"C:\Program Files\Suite 2\x.exe"), None);
+        assert_eq!(owner(&installed, ""), None);
+    }
+
+    #[test]
     fn hosts_are_sorted() {
         let (sent, blocked) = parse_hosts("# comment\n127.0.0.1 localhost\n0.0.0.0 ads.example tracker.example # two\n192.168.1.5 nas\n109.1.2.3 bank.example\n\nnonsense line\n");
         assert_eq!(sent, [("bank.example".to_owned(), "109.1.2.3".to_owned())]);
@@ -826,7 +878,7 @@ mod tests {
         let safety = safety();
         assert!(safety.build > 10_000);
         assert!(wrong_kinds().is_empty(), "{:?}", wrong_kinds());
-        println!("{entries:#?}\n{safety:#?}\n{:?}\n{:?}\n{:?}", locks(), stand_ins(), uninvited());
+        println!("{entries:#?}\n{safety:#?}\n{:?}\n{:?}\n{:?}\n{} installed", locks(), stand_ins(), uninvited(), installed().len());
         let mut finder = Finder::new();
         let programs = programs();
         for (program, more) in &programs {
