@@ -27,7 +27,7 @@ Rings for every graphics card (load, memory, temperature, power, FP32 TFLOPS), a
 
 ### Diagnosis
 
-59 rules in nine areas say what is wrong and what helps. The areas keep their place, a click shows only one of them, and a finding stays for a while after it is over so that it can be read. The number at the bottom left of every page opens the same list.
+60 rules in nine areas say what is wrong and what helps. The areas keep their place, a click shows only one of them, and a finding stays for a while after it is over so that it can be read. The number at the bottom left of every page opens the same list.
 
 ### GPU
 
@@ -83,6 +83,17 @@ What Windows wrote down: blue screens, power cuts, crashes, hung programs, drive
 
 **Starts:** how long every start of Windows took (Windows itself, signing in, your programs), which programs held it up on average, one start on a time line, and, when you ask Windows as administrator, the drivers and services that were slower than usual.
 
+### Windows health
+
+What is broken in Windows and in the programs on it, in four areas. The list has the worst first, a click says what it means and what helps, and a graph shows every crash, hang, failed service and failed update of the last 30 days.
+
+- **Program errors:** which program crashed or stopped answering, how often, and why: no memory left, a missing or wrong DLL, the graphics driver, an overlay of another program, an error of its own. Services that do not start, and times when Windows had no memory left to give. *Look for an update* asks Microsoft's list of programs for a newer version and installs it
+- **DLLs and system files:** the programs of the start menu, and those that Windows finds by their name, are asked for the DLLs they need. One that is missing is named together with the package that brings it (Visual C++ 2005 to 2022, DirectX of June 2010, a graphics driver, a part of Windows), and Microsoft's packages are installed with one click. Damaged parts of Windows show themselves in updates that fail
+- **Registry:** entries of programs, services and planned tasks whose file is gone, program names that lead nowhere, settings that lock you out of the Task Manager or the Registry Editor, file types that open the wrong way, a damaged registry. Dead entries go one by one or together, after each was looked at once more and copied. The copy, a `.reg` file, brings them back with a double click
+- **Safety:** virus scanner, firewall, age of the last monthly update, until when this version of Windows gets updates, a waiting restart, Secure Boot, memory integrity, encryption, the question before a program gets administrator rights, a password that lies open, drivers without a signature, Remote Desktop, a proxy, the hosts file, programs that start in the place of others, restore points
+- **Repairs** with the tools of Windows, after one question: its own files (`DISM` and `sfc`), the file system (`chkdsk`), an empty store for Windows Update, the network as after the installation, each with a restore point before if you like. With progress, a stop button and the last results. The memory test, restore points and other tools of Windows are one click away
+- **Once a day** Pulse looks by itself and tells when something serious is new
+
 ### Privacy
 
 Camera and microphone: which program uses them, since when and for how long, with a message the moment one starts, and a time line of the last day, week or month. Windows 10 and older versions of Windows 11 also tell who asked for the location and what happened while Pulse was closed; newer ones keep that list to themselves, and there Pulse sees every use that lasts longer than two or three seconds while it runs. The same page checks the signature of every running program and lists those worth a look: not signed, signature broken or withdrawn, started from a temporary folder, sending all the time. None of this proves anything bad, and every entry says why it is there. Programs you know can be marked as known.
@@ -106,6 +117,14 @@ All programs, one line per program or per process, with processor, graphics card
 - **Clean:** temporary files, caches of browsers and programs, shader caches, crash dumps, leftovers of Windows updates, the Recycle Bin, old installers and duplicate files. First it only counts, you see every folder, and only what is ticked goes. Files in use, files changed a moment ago, cookies, logins, passwords and sessions are never touched. Installers and duplicates go to the Recycle Bin. Windows' own tools (TRIM, component store, Disk Cleanup, Storage Sense) are one click away.
 - **Clean by itself:** every day, week or month at an hour of your choice, with the caches you choose. It waits while a game fills the screen and, if you like, while a GPU job runs. When the PC was off at that hour it happens some minutes after the next start. The last times are listed with their size.
 - **Disk map:** every folder as large as what lies in it, the biggest files, the kinds of files, what came in the last 30 days, and when the drive will be full.
+
+### Optimize
+
+- **Where the memory is:** the program in front, other programs in use, programs at rest, Windows with its drivers, cache and empty memory, and how much Windows has promised to programs
+- **Take memory back:** from programs that were not in front for five minutes and have had nothing to do for one. With one click, for all or for one, or by itself when more memory is in use than you allow (at most every ten minutes). Pulse measures what really came free, and never empties the cache, because that only slows a PC down
+- **The background steps back:** when the processor is busier than you allow, programs in the background that use 3 % or more of it get a lower priority, and if you like efficiency mode. They come forward again when it is calm, when you bring them to the front, and when Pulse closes. Their work gets everything the program in front leaves over
+- **Never touched:** the program in front with everything it has started, programs that play sound, programs with a limit of yours, the guards of games against cheating, everything in the folder of Windows, programs of other users, and whatever you leave out with the right button of the mouse
+- Everything that was done is listed with its time
 
 ### Control
 
@@ -163,6 +182,7 @@ Everything about the hardware, like CPU-Z: processor with caches and instruction
 | NVMe health log and identify data | wear, spare, errors, temperature, limits of the drive |
 | SMBIOS, CPUID, PCI | mainboard, memory modules, processor, link speeds |
 | Windows' event log | crashes, driver resets, hardware errors, updates, how long the starts took |
+| Heads of program files, lists of programs in the registry, Task Scheduler, Windows' Security Center | missing DLLs, dead entries, virus scanner and firewall |
 | Recording sessions of the sound system, Windows' reports about its cameras, and its list of permissions where programs may read it | who uses the microphone and the camera; from the list also the location and what happened before |
 | Signatures of the program files | who vouches for a program |
 | Handles and pool memory of the kernel | what is never given back, and whose it is |
@@ -180,13 +200,13 @@ Fast values are read at every step, slow ones every 2, 10 or 30 seconds. That ke
 - **Network:** line full, errors, packets sent twice, loss, unsteady ping, slow router
 - **Power:** battery critical, hot or worn, high draw, a GPU job on battery, energy saver while plugged in
 - **FPS:** stutters, uneven frames, held back by the graphics card or by the processor
-- **System:** restart pending, recent crashes, very long without a restart
+- **System:** restart pending, recent crashes, very long without a restart, the worst that Windows health has found
 
 The limits can be changed under *Settings > Warnings*.
 
 ## Alerts
 
-GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready, scheduled cleaning done, a game is over with its frame rate, planned shutdown in one minute, a program uses the camera or the microphone, a program worth a look, a new device in the network.
+GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready, scheduled cleaning done, a game is over with its frame rate, planned shutdown in one minute, a program uses the camera or the microphone, a program worth a look, a new device in the network, Windows needs a repair.
 
 As a notification of Windows, with a sound of your choice, or on the phone through ntfy, Telegram or Discord. With quiet hours, and every message can be tried. When the answer of the service gets lost, Pulse asks whether the message has arrived before it sends it once more. Before "Internet lost" a second question goes out, and a line that comes and goes makes one message instead of many.
 
@@ -194,7 +214,7 @@ The page shows how near every value is to the limit you gave it: graphics memory
 
 ## Settings
 
-- **General:** start with Windows, as administrator, what opens, what the close button does, icon next to the clock, pace (from four readings a second to one every ten seconds), movement, new versions
+- **General:** start with Windows, as administrator, what opens, what the close button does, icon next to the clock, pace (from four readings a second to one every ten seconds), movement, new versions and the release notes of all versions
 - **Look:** dark, light or like Windows, any accent colour, size of everything, columns, units
 - **Layouts:** tiles on top, arrangement of dashboard, board and bar, the widget with colour, opacity and pace
 - **Overlay:** place, lines, size, background, preview in real size
@@ -206,7 +226,7 @@ The page shows how near every value is to the limit you gave it: graphics memory
 | Option | What it does |
 |---|---|
 | `--widget`, `--board`, `--bar`, `--dashboard` | how Pulse starts |
-| `--tab <page>` | overview, diagnosis, gpu, cpu, memory, storage, network, power, fps, training, history, screen, reliability, privacy, alerts, processes, clean, control, bench, system, settings |
+| `--tab <page>` | overview, diagnosis, gpu, cpu, memory, storage, network, power, fps, training, history, screen, reliability, windows, privacy, alerts, processes, clean, optimize, control, bench, system, settings |
 | `--section <name>` | a section of a page: `Overlay` in the settings, `History` with `--tab fps`, `Starts` with `--tab reliability`, `Map` or `Devices` with `--network` |
 | `--overlay`, `--settings`, `--network`, `--pcs` | opens that as well |
 | `--share` | shows this PC to your other PCs. On Linux without a window: it prints address and code, and says who looks |
@@ -232,7 +252,7 @@ The same program for x86-64 Linux with glibc 2.28 or later, under X11 and Waylan
 - **Charge limit:** where the kernel offers it (`charge_control_end_threshold`); the change asks for the password
 - **Packages:** `.deb` for Debian, Ubuntu, Linux Mint and what comes from them, `.rpm` for Fedora, Red Hat, Rocky, AlmaLinux, CentOS and openSUSE, one for Arch, Manjaro and EndeavourOS, one for Alpine (built for musl), a flake for NixOS, and one file with an install script for all others
 - **Without a screen:** `--share` needs none of the libraries of a desktop
-- **Not there yet:** FPS with its history and the overlay, the benchmark and the best clock of the graphics card, the reliability page, the leak finder, the signatures of programs, the firewall, the traffic of each program (the world map shows the open connections), the icon in the panel. Screen time needs X11, Hyprland or Sway, and knows programs but not websites
+- **Not there yet:** FPS with its history and the overlay, the benchmark and the best clock of the graphics card, the reliability page, Windows health, Optimize, the leak finder, the signatures of programs, the firewall, the traffic of each program (the world map shows the open connections), the icon in the panel. Screen time needs X11, Hyprland or Sway, and knows programs but not websites
 
 ## Files and privacy
 
@@ -240,7 +260,7 @@ Everything lies in the folder `Pulse-data` next to the program: settings, histor
 
 There is no account and no telemetry. Pulse goes to the internet only for the ping (also of the servers on the world map while it is open), for an internet benchmark you start, for a second question when the ping stays without an answer, for messages to your phone you set up, and once a day to GitHub to look for a new version (can be switched off). In your own network it asks for the devices only after a yes, and shows this PC to your other PCs only when you switch that on.
 
-The one thing it leaves outside its folder is what you switch on yourself: the start with Windows and rules of the firewall. Both are taken back in Pulse.
+What it changes outside its folder is what you ask for yourself: the start with Windows and rules of the firewall, both of which are taken back in Pulse, and repairs of Windows. The copies of what was taken out of the registry lie in the folder too.
 
 ## What it cannot do
 
@@ -251,6 +271,8 @@ The one thing it leaves outside its folder is what you switch on yourself: the s
 - **World map:** the lists know the city of servers in clouds and of many networks, of others only the country. They are as old as this version of Pulse
 - **Overlay:** never over exclusive full screen, because that needs code inside the game
 - **Clock of the graphics card:** held only on NVIDIA cards and on Windows, while Pulse runs
+- **Repairs of Windows** use the tools that Windows has. What they cannot put right, Pulse cannot either, and it says so
+- **Crashes** are explained from what Windows wrote down. It names the file in which a program fell over, which is mostly but not always the one to blame
 - **Leak finder:** it names a driver by its marks on the memory. When a driver uses only those of Windows, it says so instead of guessing
 - **Devices of the network:** phones hide their maker, and a device that answers nothing at all stays invisible
 - **Limits, pauses and hidden windows** end when Pulse closes. The charge limit goes on. While a laptop is switched off or asleep it charges as usual

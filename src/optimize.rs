@@ -181,6 +181,24 @@ pub fn picture() -> Option<Arc<Picture>> {
     hub().lock().ok()?.picture.clone().filter(|picture| when::now() - picture.t < 30.0)
 }
 
+/// Load of the processor in percent, as the page shows it.
+pub fn load(snap: &Snapshot) -> f32 {
+    #[cfg(feature = "samples")]
+    if samples::active() {
+        return samples::load_at(when::now()) as f32;
+    }
+    snap.cpu.load.unwrap_or(0.0)
+}
+
+/// Load and memory in use over the last seconds, for a picture; None when they are measured.
+pub fn made_up_curves(_seconds: f64) -> Option<[Vec<(f64, f64)>; 2]> {
+    #[cfg(feature = "samples")]
+    if samples::active() {
+        return Some(samples::curves(_seconds));
+    }
+    None
+}
+
 /// Memory is being taken back at this moment.
 pub fn taking() -> bool {
     hub().lock().is_ok_and(|state| state.taking)
@@ -384,7 +402,9 @@ impl Keeper {
             self.read_at = snap.processes_at;
             self.follow(&snap.processes, now);
         }
-        self.pace(snap, set, front, fresh, act, now);
+        if self.pace_without_note(snap, set, front, fresh, act, now) && act {
+            note(&self.aside);
+        }
         let asked = fresh && ASKED.swap(false, Ordering::Relaxed);
         let tight = self.is_tight(snap, set, now);
         let shown = watched(now);
@@ -506,7 +526,8 @@ impl Keeper {
 
     // ---- the pace -------------------------------------------------------------------------
 
-    fn pace(&mut self, snap: &Snapshot, set: &UserSettings, front: Option<u32>, fresh: bool, act: bool, now: f64) {
+    /// True when somebody stepped back or came forward.
+    fn pace_without_note(&mut self, snap: &Snapshot, set: &UserSettings, front: Option<u32>, fresh: bool, act: bool, now: f64) -> bool {
         let load = snap.cpu.load.unwrap_or(0.0);
         let busy = set.step_on && load >= set.step_from;
         let calm = !set.step_on || load < set.step_from - CALM_BELOW;
@@ -514,7 +535,7 @@ impl Keeper {
         self.busy_since = busy.then(|| self.busy_since.unwrap_or(now));
         self.calm_since = calm.then(|| self.calm_since.unwrap_or(now));
         if self.aside.is_empty() && !(fresh && self.busy_since.is_some_and(|since| now - since >= BUSY_S)) {
-            return;
+            return false;
         }
         let family = front_family(&snap.processes, front);
         let before = self.aside.len();
@@ -530,19 +551,18 @@ impl Keeper {
         if busy && fresh && self.busy_since.is_some_and(|since| now - since >= BUSY_S) {
             self.step_back(snap, set, &family, act, now);
         }
-        if !back.is_empty() || self.aside.len() != before {
-            if act {
-                note(&self.aside);
-            }
+        let changed = !back.is_empty() || self.aside.len() != before;
+        if changed {
             if let Ok(mut state) = hub().lock() {
                 state.aside = self.aside.iter().map(|one| (one.name.clone(), one.since)).collect();
             }
         }
         if self.aside.is_empty() {
             if let Some((since, names)) = self.session.take().filter(|(since, _)| now - since >= 10.0) {
-                remember(now, Done::Pace { seconds: now - since, names }, act);
+                remember(now, Done::Pace { seconds: now - since, names }, act && !cfg!(test));
             }
         }
+        changed
     }
 
     fn step_back(&mut self, snap: &Snapshot, set: &UserSettings, family: &HashSet<u32>, act: bool, now: f64) {
@@ -737,9 +757,32 @@ mod samples {
         (gib * GIB) as u64
     }
 
+    /// A processor that has much to do since a minute and a half.
+    pub fn load_at(t: f64) -> f64 {
+        let ago = when::now() - t;
+        let wave = (t * 0.9).sin() * 4.0 + (t * 0.23).sin() * 5.0;
+        if ago < 98.0 || (260.0..330.0).contains(&ago) { 88.0 + wave * 0.7 } else { 34.0 + wave }
+    }
+
+    pub fn curves(seconds: f64) -> [Vec<(f64, f64)>; 2] {
+        let now = when::now();
+        let taken = *TAKEN.lock().unwrap();
+        let used = |t: f64| match taken {
+            Some(at) if t > at => 75.4,
+            _ => 89.3 - ((now - t) / 600.0).powf(0.8) * 21.0 + (t * 0.11).sin() * 0.8,
+        };
+        let times: Vec<f64> = (0..=300).map(|n| now - seconds + f64::from(n) * seconds / 300.0).collect();
+        [times.iter().map(|t| (*t, load_at(*t))).collect(), times.iter().map(|t| (*t, used(*t))).collect()]
+    }
+
     pub fn aside() -> Vec<(String, f64)> {
         let now = when::now();
-        vec![("python".to_owned(), now - 95.0), ("Backup".to_owned(), now - 61.0)]
+        if stepping() { vec![("python".to_owned(), now - 95.0), ("Backup".to_owned(), now - 61.0)] } else { Vec::new() }
+    }
+
+    /// The switch on the page does what it would do.
+    fn stepping() -> bool {
+        crate::engine::settings().step_on
     }
 
     pub fn log() -> Vec<(f64, Done)> {
@@ -801,8 +844,8 @@ mod samples {
         let wave = ((now * 0.7).sin() * 1.6) as f32;
         let busy = |name: &str, cpu: f32, pace: Pace| Busy { name: name.to_owned(), path: format!(r"C:\Program Files\{name}\{name}.exe"), cpu: (cpu + wave * cpu / 40.0).max(0.1), pace };
         let background = vec![
-            busy("python", 38.0, Pace::Aside(now - 95.0)),
-            busy("Backup", 11.5, Pace::Aside(now - 61.0)),
+            busy("python", 38.0, if stepping() { Pace::Aside(now - 95.0) } else { Pace::Normal }),
+            busy("Backup", 11.5, if stepping() { Pace::Aside(now - 61.0) } else { Pace::Normal }),
             busy("Music", 1.4, Pace::Sound),
             busy("MsMpEng", 1.1, Pace::Alone(Alone::Windows)),
             busy("Updater", 0.9, Pace::Limited),
@@ -853,6 +896,45 @@ mod tests {
         assert_eq!((memory.came(), Done::parse("nonsense")), (4, None));
         let aside = Aside { pid: 7, started: 100.0, name: "a\tb".to_owned(), was: Priority::Above, saves: true, since: 200.0 };
         assert_eq!(Aside::parse(aside.line().trim_end()), Some(aside));
+    }
+
+    /// The whole way with a process of its own: busy, still busy, in front, busy again, calm.
+    #[test]
+    fn a_busy_processor_makes_room() {
+        use std::os::windows::process::CommandExt;
+        let mut child = std::process::Command::new("ping.exe").args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).creation_flags(0x0800_0000).spawn().unwrap();
+        let pid = child.id();
+        proc::set_priority(pid, Priority::Normal).unwrap();
+        let started = proc::started_unix(pid).unwrap();
+        let mut keeper = Keeper::default();
+        // the program lies in the folder of Windows, which would protect it
+        keeper.kinds.insert(pid, (started, Kind { path: r"C:\Apps\ping.exe".to_owned(), alone: None }));
+        let mut set = UserSettings { step_on: true, step_from: 80.0, ..UserSettings::default() };
+        let mut at = |load: f32, now: f64, front: Option<u32>, set: &UserSettings| {
+            let mut snap = Snapshot { t_unix: now, ..Snapshot::default() };
+            snap.cpu.load = Some(load);
+            snap.processes = vec![ProcSample { name: "ping".to_owned(), pid, parent_pid: Some(1), cpu_pct: 40.0, elapsed_s: now - started, ..ProcSample::default() }];
+            keeper.pace_without_note(&snap, set, front, true, true, now);
+            proc::priority(pid)
+        };
+        let begun = when::now();
+        assert_eq!(at(95.0, begun, None, &set), Some(Priority::Normal), "a moment of work is no reason");
+        assert_eq!(at(95.0, begun + 4.0, None, &set), Some(Priority::Below));
+        assert_eq!(at(70.0, begun + 6.0, None, &set), Some(Priority::Below), "a little less is not calm");
+        assert_eq!(at(95.0, begun + 8.0, Some(pid), &set), Some(Priority::Normal), "in front it goes first");
+        assert_eq!(at(95.0, begun + 12.0, None, &set), Some(Priority::Below));
+        assert_eq!(at(20.0, begun + 14.0, None, &set), Some(Priority::Below));
+        assert_eq!(at(20.0, begun + 21.0, None, &set), Some(Priority::Normal), "calm for a while");
+        assert_eq!(at(95.0, begun + 23.0, None, &set), Some(Priority::Normal));
+        assert_eq!(at(95.0, begun + 27.0, None, &set), Some(Priority::Below));
+        set.optimize_never = vec!["ping".to_owned()];
+        assert_eq!(at(95.0, begun + 28.0, None, &set), Some(Priority::Normal), "the user said no");
+        set.optimize_never.clear();
+        assert_eq!(at(95.0, begun + 29.0, None, &set), Some(Priority::Below));
+        set.step_on = false;
+        assert_eq!(at(95.0, begun + 30.0, None, &set), Some(Priority::Normal), "switched off");
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     /// With processes of its own: one steps back, what it starts meanwhile is born low, and both come

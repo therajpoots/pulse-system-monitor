@@ -67,6 +67,9 @@ impl View {
                 let points = |key: &str| history::metric_index(key).map(|metric| crate::chart::averages(&shared.history.series(metric, level, now - SPAN_S, now))).unwrap_or_default();
                 (self.load, self.used) = (points("cpu.util"), points("mem.pct"));
             }
+            if let Some([load, used]) = optimize::made_up_curves(SPAN_S) {
+                (self.load, self.used) = (load, used);
+            }
         }
         let time = when::now();
         if (time - self.log_at).abs() > 0.5 {
@@ -192,7 +195,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 fn hero(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, picture: Option<&Picture>, view: &View) {
     let now = when::now();
     let used = picture.map_or(cx.snap.mem.load_pct / 100.0, |picture| 1.0 - picture.available as f32 / picture.total.max(1) as f32);
-    let load = cx.snap.cpu.load.unwrap_or(0.0);
+    let load = optimize::load(cx.snap);
     let aside = optimize::aside();
     let taking = optimize::taking();
     let idle = picture.map_or(0, |picture| picture.at_rest);

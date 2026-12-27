@@ -2,12 +2,14 @@
 
 ## 0.9.0 - 2026-12-27
 
-What is broken in Windows itself, and buttons that repair it.
+What is broken in Windows, with the button that repairs it, and more room for the program in front.
 
 ### New
 
-- **Windows health** on the Reliability page: programs that crash and why, missing DLLs and the package that brings them, damaged system files, dead entries in the registry, and whether the PC is protected. Every finding says what it means and has a button that helps
-- **Repairs** with one question of Windows: its own system files, the file system, Windows Update and the network, with a restore point first where Windows allows one. Before a dead entry leaves the registry, a copy is saved that puts it back with a double click
+- **Windows health**, a page of its own: programs that crash and why, missing DLLs and the package that brings them, damaged system files, updates that fail, dead entries in the registry, and whether the PC is protected. Every finding says what it means and has a button that helps, and a graph shows what went wrong in the last 30 days
+- **Repairs** after one question of Windows: its own files, the file system, Windows Update and the network, with a restore point first where Windows allows one. Before a dead entry leaves the registry, a copy is saved that brings it back with a double click
+- **Optimize**, the memory: which programs keep memory although nobody has used them for five minutes. One click takes it back and says how much really came free, and if you like it happens by itself when the memory gets tight
+- **Optimize**, the processor: while it is busy, programs in the background step back so that the one in front goes first, and they come forward again when it is calm. Sound, games' guards and Windows itself are left alone
 - **Release notes** of every version, at any time: Settings > General > Release notes
 
 ### Better

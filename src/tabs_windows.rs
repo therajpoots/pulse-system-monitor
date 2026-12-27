@@ -167,12 +167,14 @@ pub fn windows_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             let mut flow = Flow::with_fit(ui, columns, None, 43);
             flow.card_pinned(false, |ui| {
                 section_icon(ui, Icon::List, FOUND, Some(&found_note(report)));
-                list(ui, cx, report, &mut view);
+                list(ui, cx, report, &mut view, columns == 1);
             });
-            flow.card_pinned(true, |ui| {
-                section_icon(ui, Icon::Info, MEANS, None);
-                details(ui, cx, report, &mut view);
-            });
+            if columns > 1 {
+                flow.card_pinned(true, |ui| {
+                    section_icon(ui, Icon::Info, MEANS, None);
+                    details(ui, cx, report, &mut view);
+                });
+            }
             flow.card_pinned(true, |ui| {
                 section_icon(ui, Icon::Gear, REPAIR, Some(REPAIR_NOTE));
                 repair(ui, cx, state, report, &mut view);
@@ -219,7 +221,7 @@ fn in_view(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, report: &Report, view
         let (means, repair) = halves(column(0.46, 1.0), 0.5);
         (list, (means, month), repair)
     };
-    panel(ui, found_at, FOUND, Some(&found_note(report)), |ui| list(ui, cx, report, view));
+    panel(ui, found_at, FOUND, Some(&found_note(report)), |ui| list(ui, cx, report, view, false));
     panel(ui, month_at, MONTH, None, |ui| {
         let height = ui.available_height();
         month(ui, cx, report, view, height);
@@ -349,7 +351,8 @@ fn sentence(report: Option<&Report>) -> String {
 
 // ---- the list -----------------------------------------------------------------------------
 
-fn list(ui: &mut Ui, cx: &TabCtx, report: &Report, view: &mut View) {
+/// `unfold`: in a narrow window the open finding explains itself right below its line.
+fn list(ui: &mut Ui, cx: &TabCtx, report: &Report, view: &mut View, unfold: bool) {
     let shown = view.shown(report);
     let fine = if view.area.is_none() { report.findings.iter().filter(|finding| finding.level == Level::Good).count() } else { 0 };
     let total = shown.len() + usize::from(fine > 0);
@@ -382,7 +385,16 @@ fn list(ui: &mut Ui, cx: &TabCtx, report: &Report, view: &mut View) {
         zoom::rows(ui, ("windows_rows", view.area.map(Area::short)), ROW_H, total, height, 440.0, |ui, range| range.for_each(|at| row(ui, at)));
     } else {
         let most = if view.all_rows { usize::MAX } else { FIRST_ROWS };
-        (0..total.min(most)).for_each(|at| row(ui, at));
+        for at in 0..total.min(most) {
+            row(ui, at);
+            if unfold && shown.get(at).is_some_and(|finding| open.as_ref() == Some(&finding.title)) {
+                ui.indent("open_finding", |ui| {
+                    ui.add_space(4.0);
+                    explanation(ui, cx, shown[at], view);
+                    ui.add_space(8.0);
+                });
+            }
+        }
         if total > FIRST_ROWS {
             let words = if view.all_rows { "Show fewer".to_owned() } else { format!("Show all {total}") };
             if ghost_button(ui, Some(Icon::List), &words, accent()).clicked() {
@@ -454,8 +466,13 @@ fn details(ui: &mut Ui, cx: &TabCtx, report: &Report, view: &mut View) {
         nothing_to_show(ui, Icon::Check, "Nothing to explain", "Everything Pulse looked at is in order.");
         return;
     };
-    let color = level_color(finding.level);
     ui.add(egui::Label::new(RichText::new(&finding.title).size(15.0).strong().color(TEXT())).wrap());
+    explanation(ui, cx, finding, view);
+}
+
+fn explanation(ui: &mut Ui, cx: &TabCtx, finding: &Finding, view: &mut View) {
+    ui.spacing_mut().item_spacing.y = 6.0;
+    let color = level_color(finding.level);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         status_pill(ui, finding.area.label(), color, false);
@@ -477,7 +494,7 @@ fn details(ui: &mut Ui, cx: &TabCtx, report: &Report, view: &mut View) {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         for (at, step) in finding.steps.iter().enumerate() {
             let (icon, tip, changes) = look_of(&step.way);
-            let response = if at == 0 && changes { action_button(ui, Some(icon), &step.words, accent(), !busy) } else { ghost_button(ui, Some(icon), &step.words, accent()) };
+            let response = if changes && (at == 0 || busy) { action_button(ui, Some(icon), &step.words, accent(), !busy) } else { ghost_button(ui, Some(icon), &step.words, accent()) };
             if response.on_hover_text(tip).clicked() && !(changes && busy) {
                 pressed = Some(step.clone());
             }
