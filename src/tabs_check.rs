@@ -205,7 +205,11 @@ pub fn page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         }
     } else if let (Some(step), true) = (view.step, view.check.is_some()) {
         view.work.follow(ui.ctx(), step, cx, &here);
-        running(ui, cx, &mut view, step, &here);
+        if step == Step::Keyboard && view.work.keys.wants_to_go_on(ui.input(|i| i.time)) {
+            view.finish(ui.ctx(), step, Outcome::Looked, cx, &here);
+        } else {
+            running(ui, cx, &mut view, step, &here);
+        }
     } else {
         first_page(ui, cx, &mut view, &here);
     }
@@ -805,6 +809,7 @@ mod samples {
             fingers: vec!["Synaptics WBF".to_owned()],
             faces: Vec::new(),
             microphones: 1,
+            past: Some(check::Past { since: when::now() - 30.0 * 86_400.0, ..check::Past::default() }),
         }
     }
 

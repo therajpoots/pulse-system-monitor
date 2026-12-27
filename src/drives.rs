@@ -90,6 +90,11 @@ const fn m(key: &'static str, name: &'static str, year: u16, cache: bool, cells:
     Model { key, name, year, cache: Some(cache), cells }
 }
 
+/// Hard disks have no cells, and a cache that nobody asks about.
+const fn disk(key: &'static str, name: &'static str, year: u16) -> Model {
+    Model { key, name, year, cache: None, cells: "" }
+}
+
 const DRAM: bool = true;
 const LESS: bool = false;
 const EITHER: &str = "TLC or QLC";
@@ -288,6 +293,30 @@ const BOOK: &[Model] = &[
     m("SSD EX900", "HP EX900", 2018, LESS, "TLC"),
     m("SSD EX920", "HP EX920", 2018, DRAM, "TLC"),
     m("SSD EX950", "HP EX950", 2019, DRAM, "TLC"),
+    // hard disks that came with many PCs
+    disk("ST1000LM035", "Seagate Mobile HDD", 2016),
+    disk("ST1000LM048", "Seagate BarraCuda 2.5", 2016),
+    disk("ST2000LM015", "Seagate BarraCuda 2.5", 2016),
+    disk("ST1000LM024", "Seagate Spinpoint M8", 2012),
+    disk("ST1000DM003", "Seagate Desktop HDD", 2011),
+    disk("ST2000DM001", "Seagate Desktop HDD", 2011),
+    disk("ST1000DM010", "Seagate BarraCuda", 2016),
+    disk("ST2000DM006", "Seagate BarraCuda", 2016),
+    disk("ST2000DM008", "Seagate BarraCuda", 2018),
+    disk("WD10EZEX", "WD Blue", 2012),
+    disk("WD20EZRZ", "WD Blue", 2015),
+    disk("WD10JPVX", "WD Blue Mobile", 2013),
+    disk("WD10SPZX", "WD Blue Mobile", 2017),
+    disk("WD40EFRX", "WD Red", 2013),
+    disk("MQ01ABD100", "Toshiba MQ01ABD", 2012),
+    disk("MQ01ABF050", "Toshiba MQ01ABF", 2013),
+    disk("MQ04ABF100", "Toshiba L200", 2017),
+    disk("DT01ACA100", "Toshiba DT01ACA", 2012),
+    disk("DT01ACA200", "Toshiba DT01ACA", 2012),
+    disk("HTS541010A9E680", "HGST Travelstar 5K1000", 2012),
+    disk("HTS545050A7E380", "HGST Travelstar Z5K500", 2012),
+    disk("HTS721010A9E630", "HGST Travelstar 7K1000", 2013),
+    disk("HTS725050A7E630", "HGST Travelstar Z7K500", 2012),
 ];
 
 /// The model a drive belongs to: the longest entry that fits, so that a "980 PRO" is not taken for a "980".
@@ -420,7 +449,7 @@ impl About {
             firmware: health.firmware.trim().to_owned(),
             link: link(health, spec, kind),
             cache,
-            cells: known.map(|known| known.cells),
+            cells: known.map(|known| known.cells).filter(|cells| !cells.is_empty()),
             year: known.map(|known| known.year),
             hours: nvme.map(|smart| smart.power_on_hours).or_else(|| ata.and_then(|smart| smart.hours)),
             starts: nvme.map(|smart| smart.power_cycles).or_else(|| ata.and_then(|smart| smart.starts)),
@@ -517,7 +546,8 @@ mod tests {
         assert_eq!(name("CT1000P3PSSD8").unwrap().0, "Crucial P3 Plus");
         assert_eq!(name("CT500P3SSD8").unwrap().0, "Crucial P3");
         assert_eq!(name("KINGSTON SNV2S1000G").unwrap().0, "Kingston NV2");
-        assert_eq!(name("WDC WD10EZEX-08WN4A0"), None);
+        assert_eq!(name("WDC WD10EZEX-08WN4A0"), Some(("WD Blue", None)));
+        assert_eq!(name("ST3500418AS"), None);
         assert_eq!(name(""), None);
     }
 

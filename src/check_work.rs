@@ -195,12 +195,14 @@ pub struct LoadTest {
     pub moments: Vec<Moment>,
     last: u64,
     over: Option<f32>,
+    /// Nothing works: the curves are those of a picture for the guide.
+    made_up: bool,
 }
 
 impl LoadTest {
     /// `card`: the graphics card that works along.
     pub fn start(seconds: f32, card: Option<String>) -> LoadTest {
-        let test = LoadTest { seconds, began: Instant::now(), stop: Default::default(), card: Default::default(), moments: Vec::new(), last: 0, over: None };
+        let test = LoadTest { seconds, began: Instant::now(), stop: Default::default(), card: Default::default(), moments: Vec::new(), last: 0, over: None, made_up: false };
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get());
         for _ in 0..threads {
             let stop = Arc::clone(&test.stop);
@@ -240,7 +242,7 @@ impl LoadTest {
         let at = self.began.elapsed().as_secs_f32();
         if snap.seq != self.last {
             self.last = snap.seq;
-            self.moments.push(moment(at, snap));
+            self.moments.push(if self.made_up { made_up(at) } else { moment(at, snap) });
         }
         if at >= self.seconds {
             self.end();
@@ -282,6 +284,22 @@ fn calculate(mut value: f64) -> f64 {
     }
     value = lanes.iter().sum::<f64>() / 8.0;
     value.sqrt().abs() + 0.1
+}
+
+/// How a healthy laptop warms up.
+fn made_up(at: f32) -> Moment {
+    let warm = |from: f32, to: f32, pace: f32| from + (to - from) * (1.0 - (-at / pace).exp()) + 0.8 * (at * 0.9).sin();
+    Moment { at, cpu: Some(warm(52.0, 91.0, 14.0)), gpu: Some(warm(44.0, 73.0, 30.0)), pace: Some(warm(172.0, 124.0, 25.0)), gpu_slowed: Some(0.0) }
+}
+
+#[cfg(feature = "samples")]
+impl LoadTest {
+    /// In the middle of a test that never was.
+    pub fn sample() -> LoadTest {
+        const PAST_S: f32 = 64.0;
+        let began = Instant::now().checked_sub(std::time::Duration::from_secs_f32(PAST_S)).unwrap_or_else(Instant::now);
+        LoadTest { seconds: 120.0, began, stop: Default::default(), card: Default::default(), moments: (0..PAST_S as usize).map(|at| made_up(at as f32)).collect(), last: 0, over: None, made_up: true }
+    }
 }
 
 fn moment(at: f32, snap: &Snapshot) -> Moment {

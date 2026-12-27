@@ -325,7 +325,7 @@ impl Step {
         match self {
             Step::Parts => &["Compare the list with the offer.", "Compare the serial number with the label on the bottom, on the box and on the invoice."],
             Step::Owner => &["Pulse looks for the traces by itself.", "Ask for the invoice, and let the seller sign out of his accounts.", "Best is a Windows that is set up anew before your eyes. If it then asks for the account of a company, leave."],
-            Step::Keyboard => &["Press every key once.", "A key that does nothing: click it here with the pointer.", "The Windows key opens the start menu; press it again. Fn tells nobody anything: try it with the keys for sound."],
+            Step::Keyboard => &["Press every key once. One that does nothing: click it here with the pointer.", "The Windows key opens the start menu; press it again. Fn tells nobody anything: try it with the keys for sound.", "Without a pointer: hold Esc for two seconds to go on."],
             Step::Pointer => &["Move over the field until it is full.", "Press left, right and the middle, and scroll with two fingers or the wheel.", "Then take your hands off: the pointer has to stay still."],
             Step::Touch => &["Paint the whole field with one finger.", "Then put all five fingers of a hand on it at once."],
             Step::Screen => &["Wipe it, and set it to full brightness.", "Open the colours. A click marks a spot, the arrow keys go on, Esc ends."],
@@ -606,6 +606,46 @@ pub struct Here {
     pub fingers: Vec<String>,
     pub faces: Vec<String>,
     pub microphones: usize,
+    /// What Windows has written down about trouble; None where nobody writes.
+    pub past: Option<Past>,
+}
+
+/// How often something serious went wrong in the last 30 days, as far as the log of Windows goes back.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Past {
+    pub since: f64,
+    /// Blue screens, and times the PC went off without a shutdown.
+    pub crashes: usize,
+    pub graphics: usize,
+    pub hardware: usize,
+    pub drives: usize,
+}
+
+impl Past {
+    fn read() -> Option<Past> {
+        use crate::reliability::{self, Lane};
+        if !crate::sources::eventlog::AVAILABLE {
+            return None;
+        }
+        let report = reliability::read(crate::when::now(), 0);
+        let count = |lane: Lane| report.incidents.iter().filter(|incident| incident.lane == lane && incident.level == Level::Bad && !incident.ordinary).count();
+        report.error.is_none().then(|| Past { since: report.since, crashes: count(Lane::Windows), graphics: count(Lane::Graphics), hardware: count(Lane::Hardware), drives: count(Lane::Drives) })
+    }
+
+    /// "2 crashes, 1 reset of the graphics driver"
+    pub fn words(&self) -> String {
+        let of = |n: usize, one: &str, many: &str| (n > 0).then(|| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") });
+        let all: Vec<String> = [
+            of(self.crashes, "crash or sudden end", "crashes and sudden ends"),
+            of(self.graphics, "failure of the graphics driver", "failures of the graphics driver"),
+            of(self.hardware, "error of the hardware", "errors of the hardware"),
+            of(self.drives, "error of a drive", "errors of a drive"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if all.is_empty() { "nothing serious".to_owned() } else { all.join(", ") }
+    }
 }
 
 impl Here {
@@ -621,6 +661,7 @@ impl Here {
             fingers: finger::finger_sensors(),
             faces: finger::face_sensors(),
             microphones: hear::microphones().len(),
+            past: Past::read(),
         }
     }
 
@@ -796,7 +837,7 @@ pub fn of_parts(info: &StaticInfo) -> Vec<Finding> {
     if bytes > 0 && bytes < 7 << 30 {
         found.push(finding(Middle, format!("Only {} of memory", gigabytes(bytes)), "Too little for Windows today. Ask whether more can be put in, and what it costs."));
     }
-    let soldered = modules.iter().any(|module| module.form_factor.contains("chip") || module.type_name.starts_with("LP"));
+    let soldered = modules.iter().any(|module| module.form_factor.to_lowercase().contains("chip") || module.type_name.starts_with("LP"));
     if modules.len() == 1 && !soldered && info.smbios.mem_slots > 1 {
         found.push(finding(Small, "One memory module instead of two", "The memory works at half its width. A second module of the same kind makes games and the built-in graphics clearly faster."));
     }
@@ -926,6 +967,24 @@ pub fn of_load(heat: &Heat) -> Vec<Finding> {
     }
     if let Some(slowed) = heat.gpu_slowed.filter(|slowed| *slowed > 25.0) {
         found.push(finding(Middle, "The graphics card is slowed down by its heat", format!("For {slowed:.0} % of the test. Often dust in the cooler.")));
+    }
+    found
+}
+
+/// What the log of Windows says about weak parts.
+pub fn of_past(past: &Past) -> Vec<Finding> {
+    const LOOK: &str = "The page Reliability tells each of them with its reason.";
+    let mut found = Vec::new();
+    if past.hardware > 0 {
+        found.push(finding(Middle, format!("Windows has noted {}", Past { hardware: past.hardware, ..Past::default() }.words()), format!("Processor, memory or a card made mistakes. {LOOK}")));
+    }
+    if past.drives > 0 {
+        found.push(finding(Middle, format!("Windows has noted {}", Past { drives: past.drives, ..Past::default() }.words()), format!("A drive or its cable did not answer as it should. {LOOK}")));
+    }
+    let falls = past.crashes + past.graphics;
+    if falls > 0 {
+        let words = Past { crashes: past.crashes, graphics: past.graphics, ..Past::default() }.words();
+        found.push(finding(if falls > 2 { Middle } else { Small }, format!("Windows has noted {words}"), format!("Once can be bad luck, often is a weak part or a bad driver. {LOOK}")));
     }
     found
 }
@@ -1196,6 +1255,16 @@ mod tests {
         assert!(of_drive(&drive(nvme(0, 3)), Sold::New).is_empty());
         let failing = DriveHealth { model: "ST1000LM035".into(), bus_type: "SATA".into(), ata: Some(AtaSmart { failing: true, ..AtaSmart::default() }), ..DriveHealth::default() };
         assert_eq!(weights(of_drive(&drive(failing), Sold::Used)), [Weight::Stop]);
+    }
+
+    #[test]
+    fn the_past_speaks() {
+        assert!(of_past(&Past::default()).is_empty());
+        assert_eq!(Past::default().words(), "nothing serious");
+        let past = Past { crashes: 2, graphics: 1, hardware: 1, ..Past::default() };
+        assert_eq!(past.words(), "2 crashes and sudden ends, 1 failure of the graphics driver, 1 error of the hardware");
+        assert_eq!(of_past(&past).iter().map(|f| f.weight).collect::<Vec<_>>(), [Weight::Middle, Weight::Middle]);
+        assert_eq!(of_past(&Past { crashes: 1, ..Past::default() })[0].weight, Weight::Small);
     }
 
     #[test]

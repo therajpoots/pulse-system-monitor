@@ -2229,10 +2229,10 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
             if let Some(h) = &d.health {
                 ui.add_space(4.0);
                 section(ui, "DRIVE HEALTH", Some(if h.nvme.is_some() { "NVMe health log" } else if h.ata.is_some() { "SMART" } else { "nothing told" }));
-                let mut items = vec![
-                    ("Temperature".to_owned(), h.temperature_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash)),
-                    ("Warning / critical".to_owned(), format!("{} / {}", h.warning_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash), h.critical_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash))),
-                ];
+                let mut items = vec![("Temperature".to_owned(), h.temperature_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash))];
+                if h.warning_temp_c.is_some() || h.critical_temp_c.is_some() {
+                    items.push(("Warning / critical".to_owned(), format!("{} / {}", h.warning_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash), h.critical_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash))));
+                }
                 if let Some(n) = &h.nvme {
                     items.extend([
                         ("Critical warning".to_owned(), if n.critical_warning == 0 { "none".to_owned() } else { format!("0x{:02X}", n.critical_warning) }),

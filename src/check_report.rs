@@ -586,7 +586,18 @@ mod tests {
 
     fn sample() -> Check {
         let mut check = Check::new(3, "HP ZBook Power 15.6 inch G8", Sold::Used, &Step::ALL, 1_798_000_000.0);
-        check.parts = vec![("PC".into(), "HP ZBook Power 15.6 inch G8".into()), ("Processor".into(), "Intel Core i7-11850H, 16 threads, from about 2021".into()), ("Memory".into(), "32 GB DDR4-3200, 2 modules".into()), ("Drive".into(), "512 GB, Samsung PM981, NVMe SSD".into())];
+        let part = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        check.parts = vec![
+            part("PC", "HP ZBook Power 15.6 inch G8"),
+            part("Processor", "Intel Core i7-11850H, 16 threads, from about 2021"),
+            part("Memory", "32 GB DDR4-3200, 2 modules"),
+            part("Graphics", "NVIDIA T1200 Laptop GPU, 4 GB of its own memory"),
+            part("Drive", "512 GB, Samsung PM981, NVMe SSD"),
+            part("Screen", "15.5 inch, 1920 \u{d7} 1080, 60 Hz, 97 % of sRGB"),
+            part("Battery", "83 Wh when new, holds 62 % of that now"),
+            part("System", "Windows 11 Pro 26H2, with a licence stored in the PC"),
+            part("Built", "in 2021 or later, as its processor tells"),
+        ];
         for (step, done) in &mut check.steps {
             done.outcome = if *step == Step::Touch { Outcome::Skipped } else { Outcome::Looked };
         }

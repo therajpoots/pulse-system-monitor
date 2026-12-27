@@ -115,6 +115,12 @@ impl Keys {
         }
     }
 
+    /// Esc is held to go on: for a PC whose pointer cannot be moved.
+    pub fn wants_to_go_on(&self, now: f64) -> bool {
+        const ESC: u16 = 0x01;
+        self.down.get(&ESC).is_some_and(|since| now - since > 2.0)
+    }
+
     fn caps(&self) -> Vec<Cap> {
         let (iso, pad) = self.shape.unwrap_or_default();
         keyboard::caps(iso, pad)
@@ -432,7 +438,8 @@ impl Work {
         if self.recording.is_some() || sounds::playing().is_some() {
             sounds::stop();
         }
-        if let Some(recording) = &self.recording {
+        // nobody needs the voice any more once the step is left
+        if let Some(recording) = self.recording.take() {
             recording.stop();
         }
         if let Some(watch) = self.sockets.take() {
@@ -498,6 +505,10 @@ impl Work {
                 self.watch_the_rest(ctx, now);
             }
             Step::Sockets => {
+                #[cfg(feature = "samples")]
+                if self.made_up {
+                    self.plug_in(now);
+                }
                 if !self.made_up {
                     let watch = self.sockets.get_or_insert_with(|| Watch::start(ctx));
                     let seen = watch.seen();
@@ -793,7 +804,7 @@ impl Work {
     fn under_load(&self, ui: &Ui, rect: Rect, cx: &TabCtx, t: f64, color: Color32) {
         let runs = self.load.as_ref().is_some_and(LoadTest::runs);
         let latest = self.load.as_ref().and_then(|load| load.moments.last().copied());
-        let gpu = cx.snap.gpus.iter().find_map(tabs::gpu_temp);
+        let gpu = latest.and_then(|moment| moment.gpu).or_else(|| cx.snap.gpus.iter().find_map(tabs::gpu_temp));
         let cpu = latest.and_then(|moment| moment.cpu).or(cx.snap.cpu.temp_c);
         let Some(load) = self.load.as_ref().filter(|load| load.moments.len() > 1) else {
             return art::load(ui.painter(), rect, t, color, cpu, gpu, runs);
@@ -1136,7 +1147,11 @@ impl Work {
                 Some(state) if state.wrong > 0 => vec![finding(Weight::Stop, "The memory makes mistakes", format!("{} places did not keep what was written. The PC will crash and damage files. If the modules can be changed, reckon with new ones; if they are soldered, leave it.", group_thousands(state.wrong)))],
                 _ => Vec::new(),
             },
-            Step::Load => self.load.as_ref().filter(|load| !load.runs() && load.done() > 0.4).map(|load| check::of_load(&load.heat())).unwrap_or_default(),
+            Step::Load => {
+                let mut found = self.load.as_ref().filter(|load| !load.runs() && load.done() > 0.4).map(|load| check::of_load(&load.heat())).unwrap_or_default();
+                found.extend(here.past.iter().flat_map(check::of_past));
+                found
+            }
             _ => Vec::new(),
         }
     }
@@ -1287,6 +1302,9 @@ impl Work {
                     add("Pace at the end", heat.pace.map(|pace| format!("{pace:.0} % of the usual clock")).unwrap_or_default());
                     add("Lasted", format!("{:.0} seconds", heat.seconds));
                 }
+                if let Some(past) = &here.past {
+                    add("In the log of Windows", format!("{} since {}", past.words(), crate::when::day(past.since, cx.utc_offset)));
+                }
             }
         }
         facts
@@ -1327,6 +1345,16 @@ impl Work {
 
 #[cfg(feature = "samples")]
 impl Work {
+    /// In a film somebody puts a stick into the third socket after a while.
+    fn plug_in(&mut self, now: f64) {
+        use crate::sockets::{Device, Speed};
+        let mut sockets = self.seen.now.clone();
+        if let Some(third) = sockets.get_mut(2).filter(|third| now > 6.0 && third.device.is_none()) {
+            third.device = Some(Device { name: "USB Mass Storage Device".into(), speed: Speed::Fast, ..Device::default() });
+            self.seen.follow(sockets);
+        }
+    }
+
     /// What the pictures of the guide show in the step that is open.
     pub fn sample(&mut self, step: Option<Step>) {
         use crate::sockets::{Device, Socket, Speed};
@@ -1347,6 +1375,7 @@ impl Work {
                 self.fingers.most = 5;
             }
             Some(Step::Finger) => self.felt = 2,
+            Some(Step::Load) => self.load = Some(LoadTest::sample()),
             Some(Step::Sockets) => {
                 self.made_up = true;
                 let socket = |key: &str, type_c: bool, speed: Option<Speed>| Socket { key: key.into(), type_c, fast: true, device: speed.map(|speed| Device { name: "USB Mass Storage Device".into(), speed, ..Device::default() }) };
@@ -1391,7 +1420,8 @@ fn told_by_window(ctx: &Context) -> Vec<Event> {
 
 /// "USB-A 2": counted among those of its kind, from the left of the drawing.
 pub fn socket_name(seen: &Seen, key: &str, type_c: bool) -> String {
-    let kind = if type_c { "USB-C" } else { "USB-A" };
+    // Linux does not tell the shape of a socket
+    let kind = if type_c { "USB-C" } else if cfg!(windows) { "USB-A" } else { "USB" };
     let same: Vec<&str> = seen.now.iter().filter(|socket| socket.type_c == type_c).map(|socket| socket.key.as_str()).collect();
     match same.iter().position(|known| *known == key) {
         Some(at) if same.len() > 1 => format!("{kind} {}", at + 1),

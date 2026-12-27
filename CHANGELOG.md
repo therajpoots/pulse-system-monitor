@@ -1,5 +1,21 @@
 # What is new
 
+## 0.10.0 - 2026-12-27
+
+Is this laptop worth its price? A check for everybody who buys a PC, new or used, and everything there is to know about the drives.
+
+### New
+
+- **PC check**, in the row of the benchmarks: up to 17 steps with moving pictures, what to do and what to look for. Every key, touchpad and mouse, touch screen, fingerprint sensor, eleven colours and patterns over the whole screen, speakers, microphone, camera, every USB socket, Wi-Fi and Bluetooth, battery, drives, memory, two minutes of full load, and the case. Works from a USB stick without installing anything
+- **Whose is it?** The check finds out whether the PC still belongs to a company that could lock it, whether a password guards its firmware, and whether Windows is paid for
+- **Fitness report** with a score. Every point that is missing belongs to a flaw that is named, with what it means for the price. As a picture, to print or as text, and all reports stay in a list to compare several PCs
+- **Drives in full**, on the pages Storage and System: NVMe, SATA SSD or hard disk, PCIe or SATA generation, DRAM cache or none, memory cells, brand, model and the year it came out, with a moving drawing of each kind
+- **SMART data of SATA drives**: replaced and unreadable places, hours, life left, and a plain verdict
+
+### Better
+
+- The microphone watch does not announce the five seconds that you record yourself in the check
+
 ## 0.9.0 - 2026-12-27
 
 What is broken in Windows, with the button that repairs it, and more room for the program in front.
