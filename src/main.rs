@@ -11,7 +11,7 @@
 //!   pulse --network                 open the detailed network window at start
 //!   pulse --bench cpu,ram,storage,gpu,lan,web | all   start the benchmarks (opens the tab)
 //!   pulse --pi-seconds 10           seconds per π run in the CPU benchmark (10 / 30 / 60)
-//!   pulse --bench-view gpu          open the benchmarks tab on a section without running
+//!   pulse --bench-view gpu          open the benchmarks tab on a section without running (check: the check of a PC)
 //!   pulse --software                draw with the processor instead of OpenGL (troubleshooting)
 //!   pulse --wgpu                    render with DirectX 12 instead of OpenGL (troubleshooting)
 //!   pulse --fps                     switch the FPS capture on (needs administrator)
@@ -70,6 +70,11 @@ mod charge_card;
 mod charge_sign;
 mod chart;
 mod check;
+mod check_art;
+mod check_report;
+mod check_screen;
+mod check_steps;
+mod check_work;
 mod chime;
 mod clean_start;
 mod cleaner;
@@ -80,6 +85,7 @@ mod courier;
 mod crash;
 mod diagnostics;
 mod diskmap;
+mod drive_card;
 mod drives;
 mod edid;
 mod engine;
@@ -145,6 +151,7 @@ mod table;
 mod tabs;
 mod tabs_alerts;
 mod tabs_bench;
+mod tabs_check;
 mod tabs_clean;
 mod tabs_control;
 mod tabs_devices;
@@ -801,6 +808,7 @@ impl App {
             dash_tab = opts.tab;
         }
         if let Some(view) = &opts.bench_view {
+            tab_state.check.on = view == "check";
             tab_state.bench_section = benchmarks::Kind::from_key(view).map_or(0, |kind| kind.index());
             tab = Tab::Bench;
             dash_tab = Some(Tab::Bench);
@@ -1917,6 +1925,7 @@ impl eframe::App for App {
             self.save_settings();
         }
         self.run_commands(ctx, chips);
+        tabs_check::rest(ctx, &mut self.tab_state);
         self.look_after_the_keeper(ctx, &snap, &info, minimized);
         self.look_after_updates(ctx, minimized);
         // the overlay and the widget are their own windows and keep running while this one is minimised

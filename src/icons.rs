@@ -72,13 +72,25 @@ pub enum Icon {
     Gamepad,
     Bulb,
     Key,
+    Keyboard,
+    Mouse,
+    Finger,
+    Plug,
+    Wifi,
+    Laptop,
+    /// A list with a tick: a check of many things.
+    Checklist,
+    /// Only the tick, for a sign that has a ground of its own.
+    Tick,
 }
 
 /// Icon that fits a card title (first matching keyword wins).
 pub fn for_title(title: &str) -> Icon {
     let t = title.to_ascii_uppercase();
     let has = |k: &str| t.contains(k);
-    if has("SHUT DOWN") {
+    if let Some(icon) = of_check(&t) {
+        icon
+    } else if has("SHUT DOWN") {
         Icon::Power
     } else if t == "COMPONENTS" {
         Icon::Grid
@@ -248,6 +260,21 @@ pub fn for_title(title: &str) -> Icon {
         crate::layoutlog::no_icon(title);
         Icon::Dot
     }
+}
+
+/// The pages of the check of a PC: every step has its own sign.
+fn of_check(title: &str) -> Option<Icon> {
+    let step = crate::check::Step::ALL.into_iter().find(|step| step.label().eq_ignore_ascii_case(title));
+    step.map(crate::check_steps::icon_of).or(match title {
+        "BEFORE YOU PAY" | "STEPS" | "STEP BY STEP" => Some(Icon::Checklist),
+        "WHAT IS LOOKED AT" => Some(Icon::List),
+        "CHECKED SO FAR" => Some(Icon::Clock),
+        "WHAT TO LOOK FOR" => Some(Icon::Search),
+        "WHAT SPEAKS AGAINST IT" => Some(Icon::Warn),
+        "WHAT WAS MEASURED" => Some(Icon::Gauge),
+        "ABOUT THIS DRIVE" => Some(Icon::Disk),
+        _ => None,
+    })
 }
 
 pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -649,6 +676,53 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             outline.push(p(0.0, 0.44));
             painter.add(Shape::closed_line(outline, st));
             painter.circle_stroke(p(0.0, -0.12), s * 0.1, st);
+        }
+        Icon::Keyboard => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.46, -0.28), p(0.46, 0.28)), 3.0, st, egui::StrokeKind::Inside);
+            for row in 0..2 {
+                for column in 0..4 {
+                    painter.circle_filled(p(-0.28 + 0.187 * column as f32, -0.11 + 0.13 * row as f32), s * 0.045, color);
+                }
+            }
+            line(p(-0.17, 0.15), p(0.17, 0.15), st);
+        }
+        Icon::Mouse => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.26, -0.44), p(0.26, 0.44)), s * 0.26, st, egui::StrokeKind::Inside);
+            line(p(0.0, -0.44), p(0.0, -0.08), thin);
+            line(p(-0.26, -0.08), p(0.26, -0.08), thin);
+        }
+        Icon::Finger => {
+            for (radius, from, to) in [(0.42f32, 0.92f32, 2.02f32), (0.29, 0.88, 2.12), (0.16, 0.9, 2.1)] {
+                let mut lines = arc(p(0.0, 0.02), s * radius, from * PI, to * PI, 16);
+                let last = lines[lines.len() - 1];
+                lines.push(last + vec2(0.0, s * 0.18));
+                poly(lines, st);
+            }
+            line(p(0.0, 0.0), p(0.0, 0.34), st);
+        }
+        Icon::Plug => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.26, -0.18), p(0.26, 0.2)), 3.0, st, egui::StrokeKind::Inside);
+            line(p(-0.13, -0.18), p(-0.13, -0.42), Stroke::new(w * 1.2, color));
+            line(p(0.13, -0.18), p(0.13, -0.42), Stroke::new(w * 1.2, color));
+            line(p(0.0, 0.2), p(0.0, 0.46), st);
+        }
+        Icon::Wifi => {
+            for radius in [0.22f32, 0.42, 0.62] {
+                poly(arc(p(0.0, 0.32), s * radius, 1.27 * PI, 1.73 * PI, 12), st);
+            }
+            painter.circle_filled(p(0.0, 0.3), s * 0.06, color);
+        }
+        Icon::Laptop => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.34, -0.34), p(0.34, 0.16)), 2.5, st, egui::StrokeKind::Inside);
+            poly(vec![p(-0.34, 0.16), p(-0.48, 0.32), p(0.48, 0.32), p(0.34, 0.16)], st);
+        }
+        Icon::Checklist => {
+            painter.rect_stroke(Rect::from_min_max(p(-0.34, -0.34), p(0.34, 0.44)), 3.0, st, egui::StrokeKind::Inside);
+            painter.rect_filled(Rect::from_min_max(p(-0.14, -0.44), p(0.14, -0.24)), 1.5, color);
+            poly(vec![p(-0.17, 0.08), p(-0.04, 0.21), p(0.19, -0.08)], Stroke::new(w * 1.15, color));
+        }
+        Icon::Tick => {
+            poly(vec![p(-0.3, 0.02), p(-0.08, 0.26), p(0.32, -0.24)], Stroke::new((s * 0.17).max(1.4), color));
         }
         Icon::Back => {
             line(p(-0.36, 0.0), p(0.38, 0.0), st);

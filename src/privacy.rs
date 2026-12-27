@@ -347,6 +347,10 @@ fn tell(services: &Services, set: &UserSettings, used: &Use, told: &mut HashMap<
         Sense::Microphone => "microphone",
         Sense::Place => return,
     };
+    // the check of a PC records for five seconds when somebody presses "Record": written down, but no news
+    if std::env::current_exe().is_ok_and(|own| own.display().to_string().eq_ignore_ascii_case(&used.program)) {
+        return;
+    }
     let key = (used.sense, used.program.to_lowercase());
     let again = told.insert(key, now).is_some_and(|before| now - before < QUIET_S);
     let title = format!("{} on: {}", used.sense.name(), used.name);

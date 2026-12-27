@@ -16,7 +16,7 @@ use crate::theme::*;
 use crate::widgets::*;
 use crate::{offscreen, zoom};
 
-const ADDRESS: &str = "github.com/therajpoots/pulse-system-monitor";
+pub const ADDRESS: &str = "github.com/therajpoots/pulse-system-monitor";
 
 // the picture looks the same in both themes
 const BACK: Color32 = Color32::from_rgb(10, 12, 18);

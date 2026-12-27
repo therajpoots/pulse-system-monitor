@@ -226,6 +226,8 @@ pub struct TabState {
     pub bench_past: crate::bench_past::View,
     /// All results as one picture.
     pub bench_card: crate::bench_card::View,
+    /// The check of a PC before somebody buys it.
+    pub check: crate::tabs_check::View,
     pub actions: Actions,
     /// Board / dashboard layout editing.
     pub board_edit: bool,
@@ -309,6 +311,7 @@ impl Default for TabState {
             bench_stage: Default::default(),
             bench_past: Default::default(),
             bench_card: Default::default(),
+            check: Default::default(),
             actions: Actions::default(),
             board_edit: false,
             board_drag: None,
@@ -2197,6 +2200,12 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
                     _ => "PhysicalDisk",
                 }),
             );
+            let about = d.health.as_ref().map(|health| (crate::drives::About::of(health, cx.info.specs.disk(health.index)), health.index));
+            if let Some((about, index)) = &about {
+                let size = cx.info.specs.disk(*index).and_then(|spec| spec.nvme.as_ref()).map(|nvme| nvme.capacity_bytes.min(u128::from(u64::MAX)) as u64).filter(|size| *size > 0);
+                crate::drive_card::strip(ui, about, size, d.busy_pct.unwrap_or(0.0) / 100.0);
+                ui.add_space(4.0);
+            }
             ui.horizontal(|ui| {
                 let busy = d.busy_pct.map(|b| b.min(100.0));
                 let f = busy.map(|b| anim(ui, Id::new("disk_ring").with(&d.name), b / 100.0));
@@ -2219,9 +2228,7 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
             });
             if let Some(h) = &d.health {
                 ui.add_space(4.0);
-                let named = |name: &str, value: &str| if value.trim().is_empty() { String::new() } else { format!("{name}{value}") };
-                let about = together([h.model.clone(), h.bus_type.clone(), named("fw ", &h.firmware), named("S/N ", &h.serial)]);
-                section(ui, "DRIVE HEALTH", Some(&about));
+                section(ui, "DRIVE HEALTH", Some(if h.nvme.is_some() { "NVMe health log" } else if h.ata.is_some() { "SMART" } else { "nothing told" }));
                 let mut items = vec![
                     ("Temperature".to_owned(), h.temperature_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash)),
                     ("Warning / critical".to_owned(), format!("{} / {}", h.warning_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash), h.critical_temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(dash))),
@@ -2241,10 +2248,26 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
                         ("Controller busy".to_owned(), format!("{} min", group_thousands(n.controller_busy_min))),
                         ("Time over warning / critical temp".to_owned(), format!("{} / {} min", n.warning_temp_minutes, n.critical_temp_minutes)),
                     ]);
-                } else {
-                    items.push(("NVMe health log".to_owned(), "not available".to_owned()));
+                } else if let Some(a) = &h.ata {
+                    let count = |value: Option<u64>| value.map(group_thousands).unwrap_or_else(dash);
+                    items.extend([
+                        ("Expects to fail".to_owned(), if a.failing { "yes" } else { "no" }.to_owned()),
+                        ("Replaced places".to_owned(), count(a.reallocated)),
+                        ("Waiting to be replaced".to_owned(), count(a.pending)),
+                        ("Could not be read".to_owned(), count(a.uncorrectable)),
+                        ("Power-on hours".to_owned(), a.hours.map(|hours| format!("{} h", group_thousands(hours))).unwrap_or_else(dash)),
+                        ("Power cycles".to_owned(), count(a.starts)),
+                    ]);
+                    items.extend(a.left.map(|left| ("Life left".to_owned(), format!("{left}%"))));
+                    items.extend(a.written.map(|bytes| ("Data written".to_owned(), fmt_bytes(bytes))));
                 }
                 stat_grid(ui, &format!("smart_{}", d.name), 4, &items);
+            }
+            if let Some((about, _)) = &about {
+                ui.add_space(4.0);
+                section(ui, "ABOUT THIS DRIVE", None);
+                // hours and written data stand among the numbers above
+                crate::drive_card::facts(ui, about, &["Kind", "In use", "Written"]);
             }
             if single {
                 ui.add_space(4.0);

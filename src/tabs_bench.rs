@@ -11,6 +11,7 @@ use crate::benchmarks::marks::{Age, Marks};
 use crate::benchmarks::{self, Kind, Live, Test};
 use crate::snapshot::GpuSample;
 use crate::tabs::{anim, flow_salted, TabCtx, TabState};
+use crate::tabs_check;
 use crate::theme::*;
 use crate::widgets::*;
 
@@ -545,7 +546,9 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let t = ui.input(|i| i.time);
 
     // ---- section strip ----
-    let wide = ui.available_width() >= 1180.0;
+    let wide = ui.available_width() >= 1300.0;
+    let checking = state.check.on;
+    let (name, blurb) = if checking { (tabs_check::NAME, tabs_check::BLURB) } else { (name, blurb) };
     card(ui, |ui| {
         // the counters reach over the upper edge of the buttons
         ui.add_space(4.0);
@@ -553,12 +556,13 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             for (i, (k, label, _)) in SECTIONS.iter().enumerate() {
-                let selected = section == i;
+                let selected = section == i && !checking;
                 let busy = live.kind == Some(*k) && running;
                 let col = section_color(*k);
                 let (rect, resp) = ui.allocate_exact_size(vec2(118.0, 34.0), Sense::click());
                 if resp.clicked() {
                     state.bench_section = i;
+                    state.check.on = false;
                 }
                 let painter = ui.painter();
                 let fill = if selected { col.gamma_multiply(0.22) } else if resp.hovered() { faint(14) } else { faint(6) };
@@ -578,6 +582,19 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                     resp.on_hover_text(format!("New: {names}"));
                 }
             }
+            let (rect, resp) = ui.allocate_exact_size(vec2(106.0, 34.0), Sense::click());
+            let resp = named(resp, tabs_check::NAME).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let painter = ui.painter();
+            let col = tabs_check::COLOR;
+            painter.rect_filled(rect, 8.0, if checking { col.gamma_multiply(0.22) } else if resp.hovered() { faint(14) } else { faint(6) });
+            if checking {
+                painter.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, col.gamma_multiply(0.8)), egui::StrokeKind::Inside);
+            }
+            crate::icons::draw(painter, Rect::from_center_size(pos2(rect.left() + 19.0, rect.center().y), vec2(17.0, 17.0)), crate::icons::Icon::Checklist, if checking { col } else { MUTED() });
+            painter.text(pos2(rect.left() + 36.0, rect.center().y), Align2::LEFT_CENTER, tabs_check::NAME, FontId::proportional(11.5), if checking { TEXT() } else { MUTED() });
+            if resp.on_hover_text("Everything to look at before buying a laptop or PC, new or used").clicked() {
+                state.check.on = true;
+            }
             if wide {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_size_before_wrap().x, 34.0), Sense::hover());
                 let painter = ui.painter();
@@ -588,6 +605,9 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 painter.text(pos2(left, rect.bottom() - 6.0), Align2::LEFT_CENTER, words, font, MUTED());
             }
         });
+        if checking {
+            return;
+        }
         ui.add_space(6.0);
         // ---- hero: icon, title, blurb, controls ----
         ui.horizontal(|ui| {
@@ -798,6 +818,10 @@ pub fn bench_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         }
     });
 
+    if checking {
+        tabs_check::page(ui, cx, state);
+        return;
+    }
     match kind {
         Kind::Cpu => cpu_section(ui, cx, state, &results, &previous, &marks, running && live.kind == Some(Kind::Cpu), &live),
         Kind::Ram => ram_section(ui, cx, &results, &previous, &marks),
@@ -1911,7 +1935,7 @@ pub fn memory_spec_card(flow: &mut Flow, cx: &TabCtx) {
 pub fn storage_spec_card(flow: &mut Flow, cx: &TabCtx, volumes: &[benchmarks::storage::Volume]) {
     let specs = &cx.info.specs;
     flow.card(|ui| {
-        section(ui, "DRIVES", Some("NVMe identify · PCI link · SMART"));
+        section(ui, "DRIVES", Some("NVMe and SATA identify · PCI link · SMART"));
         let mut any = false;
         for d in &cx.snap.disks {
             let Some(h) = &d.health else { continue };
@@ -1920,15 +1944,17 @@ pub fn storage_spec_card(flow: &mut Flow, cx: &TabCtx, volumes: &[benchmarks::st
             let spec = index.and_then(|i| specs.disk(i));
             let vols: Vec<String> = volumes.iter().filter(|v| v.disk_index == index).map(|v| v.letter.clone()).collect();
             let suffix = if vols.is_empty() || d.name.contains(':') { String::new() } else { format!("  ·  {}", vols.join(" ")) };
-            ui.label(RichText::new(format!("{}  ·  physical disk {}{}", h.model, d.name, suffix)).size(12.0).strong());
-            let mut rows = vec![("Bus".to_owned(), {
-                    let named = |name: &str, value: &str| if value.trim().is_empty() { String::new() } else { format!("{name} {value}") };
-                    together([h.bus_type.clone(), named("firmware", &h.firmware), named("serial", &h.serial)])
-                })];
+            let about = crate::drives::About::of(h, spec);
+            let size = spec.and_then(|spec| spec.nvme.as_ref()).map(|nvme| nvme.capacity_bytes.min(u128::from(u64::MAX)) as u64).filter(|size| *size > 0);
+            small(ui, &format!("Physical disk {}{}", d.name, suffix));
+            crate::drive_card::strip(ui, &about, size, d.busy_pct.unwrap_or(0.0) / 100.0);
+            // the rows below tell the link, the hours and what was written in more detail
+            crate::drive_card::facts(ui, &about, &["Kind", "Link", "Brand", "In use", "Written"]);
+            let mut rows = Vec::new();
             if let Some(s) = spec {
                 if let Some(pci) = &s.pci {
                     let gen_text = pci.link_text();
-                    rows.push(("Interface".to_owned(), format!("{}{}", gen_text, if pci.cur_gen > 0 { " per direction = link ceiling (rated speed is not stored on the drive)" } else { "" })));
+                    rows.push(("Interface".to_owned(), format!("{}{}", gen_text, if pci.cur_gen > 0 { " in each direction" } else { "" })));
                 }
                 if let Some(n) = &s.nvme {
                     rows.push(("NVMe".to_owned(), format!("version {} · {} namespace(s) · capacity {}", n.version, n.namespaces, fmt_bytes(n.capacity_bytes as u64))));

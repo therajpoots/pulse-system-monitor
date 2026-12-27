@@ -212,7 +212,7 @@ const CASE: &[Flaw] = &[
 
 impl Step {
     pub const ALL: [Step; 17] = [
-        Step::Parts, Step::Owner, Step::Case, Step::Keyboard, Step::Pointer, Step::Touch, Step::Screen, Step::Speakers, Step::Microphone, Step::Camera, Step::Finger, Step::Sockets, Step::Radio, Step::Battery,
+        Step::Parts, Step::Owner, Step::Case, Step::Keyboard, Step::Pointer, Step::Touch, Step::Finger, Step::Screen, Step::Speakers, Step::Microphone, Step::Camera, Step::Sockets, Step::Radio, Step::Battery,
         Step::Drives, Step::Memory, Step::Load,
     ];
 
@@ -272,6 +272,29 @@ impl Step {
             Step::Screen | Step::Speakers | Step::Microphone | Step::Camera => Group::Senses,
             Step::Sockets | Step::Radio => Group::Links,
             Step::Battery | Step::Drives | Step::Memory | Step::Load => Group::Inside,
+        }
+    }
+
+    /// What is looked at, short enough for two lines of a small tile.
+    pub fn brief(self) -> &'static str {
+        match self {
+            Step::Parts => "What the PC itself reports, not what a sticker or an offer says",
+            Step::Owner => "Whether a company can still lock it, and whether Windows is paid for",
+            Step::Case => "Hinges, screws, cracks, and traces of a spilled drink",
+            Step::Keyboard => "Every key once: dead ones, sticking ones, those that write twice",
+            Step::Pointer => "Every place of the touchpad, every button, and a pointer that stands still",
+            Step::Touch => "Dead strips and false touches, with up to ten fingers at once",
+            Step::Finger => "Whether the sensor notices you. No fingerprint is read",
+            Step::Screen => "Dead dots, clouds, stripes and burnt-in pictures on full colours",
+            Step::Speakers => "Each side alone, then a slide from the deepest to the highest note",
+            Step::Microphone => "Five seconds of you, to hear as others do in a call",
+            Step::Camera => "Picture, colours, and the light that shows when it is on",
+            Step::Sockets => "A plug into every one of them. Those that answer turn green",
+            Step::Radio => "The signal beside the router, and whether Bluetooth finds your phone",
+            Step::Battery => "What it holds now, against what it held when it was new",
+            Step::Drives => "Kind, brand, age, wear and errors, as the drives tell them",
+            Step::Memory => "Patterns through the free memory. One wrong bit is one too many",
+            Step::Load => "Two minutes of real work: heat, noise and weak parts show",
         }
     }
 
@@ -1062,7 +1085,7 @@ mod tests {
         let groups: Vec<Group> = Step::ALL.map(Step::group).to_vec();
         let mut order = groups.clone();
         order.dedup();
-        assert!(order.len() <= 8, "{order:?}");
+        assert_eq!(order.len(), 6, "{order:?}");
     }
 
     #[test]
