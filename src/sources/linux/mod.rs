@@ -10,6 +10,7 @@ pub mod devices;
 pub mod dxgi;
 pub mod etw;
 pub mod front;
+pub mod hear;
 pub mod http;
 pub mod icmp;
 pub mod junk;
@@ -20,14 +21,17 @@ pub mod limit;
 pub mod net;
 pub mod pdh;
 pub mod picture;
+pub mod plugs;
 pub mod powermode;
 pub mod proc;
 pub mod rawfile;
+pub mod screens;
 pub mod sensors;
 pub mod signature;
 pub mod sleep;
 pub mod startup;
 pub mod stream;
+pub mod whose;
 pub mod win;
 
 use std::path::Path;
@@ -87,6 +91,59 @@ pub mod clocks {
     pub struct State {
         pub chosen: u16,
         pub error: u32,
+    }
+}
+
+/// The desktops have their own ways with fingerprints, and none of them is open to every program.
+pub mod finger {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+    pub enum Touch {
+        #[default]
+        Waiting,
+        #[allow(dead_code)]
+        Felt,
+        Failed(u32),
+    }
+
+    pub struct Waiting;
+
+    impl Waiting {
+        pub fn start() -> Waiting {
+            Waiting
+        }
+
+        pub fn touch(&self) -> Touch {
+            Touch::Failed(super::firmware::NOT_SUPPORTED)
+        }
+    }
+
+    pub fn finger_sensors() -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn face_sensors() -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// The window library tells of the keys here; it does not know every one of them.
+pub mod keys {
+    use crate::keyboard::Event;
+
+    pub const EXACT: bool = false;
+
+    pub fn listen(_ctx: &egui::Context, _keys: bool, _buttons: bool) {}
+
+    pub fn take() -> Vec<Event> {
+        Vec::new()
+    }
+
+    pub fn letter(place: u16) -> Option<char> {
+        crate::keyboard::plain(place)
+    }
+
+    pub fn european() -> bool {
+        false
     }
 }
 

@@ -93,6 +93,10 @@ pub struct NvmeIdentify {
     pub namespaces: u32,
     pub max_transfer_kib: u32,
     pub volatile_write_cache: bool,
+    /// Who made the controller, by its PCI number.
+    pub vendor_id: u16,
+    /// How much memory of the PC it would like to borrow, in MiB; drives with their own ask for none.
+    pub wants_mib: u32,
     /// Per power state: max power W, entry latency µs, exit latency µs.
     pub power_states: Vec<(f32, u32, u32)>,
     pub warning_temp_c: Option<f32>,
@@ -101,11 +105,59 @@ pub struct NvmeIdentify {
     pub namespace_bytes: u128,
 }
 
+/// What a drive for SATA tells about itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AtaIdentify {
+    /// Turns in a minute; 1 for an SSD, 0 when it does not say.
+    pub rpm: u16,
+    /// Generation of the link as it is now, and the most the drive can do; 0 when it does not say.
+    pub speed_now: u32,
+    pub speed_most: u32,
+    /// 0 when it does not say.
+    pub capacity_bytes: u64,
+}
+
+impl AtaIdentify {
+    /// Reads the 256 words that every such drive answers with.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn parse(bytes: &[u8]) -> Option<AtaIdentify> {
+        let word = |n: usize| bytes.get(n * 2..n * 2 + 2).map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+        // an empty answer, or one of a drive that knows nothing of this
+        if bytes.len() < 512 || bytes.iter().all(|byte| *byte == 0) {
+            return None;
+        }
+        let told = |value: u16| if value == 0xffff { 0 } else { value };
+        let can = told(word(76)?);
+        let speed_most = (1..=3).rev().find(|generation| can & (1 << generation) != 0).unwrap_or(0);
+        let speed_now = u32::from(told(word(77)?) >> 1 & 7);
+        let sectors = (100..104).rev().try_fold(0u64, |all, n| word(n).map(|part| all << 16 | u64::from(part)))?;
+        // sectors of another size than 512 bytes are told in words of two bytes
+        let large = word(106)?;
+        let sector = if large >> 14 == 1 && large & 1 << 12 != 0 { 2 * (u64::from(word(118)?) << 16 | u64::from(word(117)?)) } else { 512 };
+        let capacity_bytes = sectors.checked_mul(sector).filter(|bytes| (1 << 30..1 << 50).contains(bytes)).unwrap_or(0);
+        Some(AtaIdentify { rpm: told(word(217)?), speed_now: if speed_now <= 3 { speed_now } else { 0 }, speed_most, capacity_bytes })
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct DiskSpec {
     pub index: u32,
     pub pci: Option<PciDevice>,
     pub nvme: Option<NvmeIdentify>,
+    pub ata: Option<AtaIdentify>,
+    /// Whether something in it turns; None when nobody says.
+    pub turns: Option<bool>,
+    /// What the system says it holds, where the drive itself is not asked.
+    pub size: Option<u64>,
+}
+
+impl DiskSpec {
+    /// How much the drive holds, as it says itself.
+    pub fn bytes(&self) -> Option<u64> {
+        let nvme = self.nvme.as_ref().map(|nvme| nvme.capacity_bytes.min(u128::from(u64::MAX)) as u64);
+        let own = nvme.or(self.ata.as_ref().map(|ata| ata.capacity_bytes)).filter(|bytes| *bytes > 0);
+        own.or(self.size)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -264,4 +316,24 @@ fn cpuid() -> CpuId {
 #[cfg(not(target_arch = "x86_64"))]
 fn cpuid() -> CpuId {
     CpuId::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sata_drive_describes_itself() {
+        let mut words = [0u8; 512];
+        let mut set = |n: usize, value: u16| words[n * 2..n * 2 + 2].copy_from_slice(&value.to_le_bytes());
+        set(76, 0b1110);
+        set(77, 0b0100);
+        set(217, 5400);
+        // 1,953,525,168 sectors: 1 TB
+        set(100, 0x6db0);
+        set(101, 0x7470);
+        assert_eq!(AtaIdentify::parse(&words), Some(AtaIdentify { rpm: 5400, speed_now: 2, speed_most: 3, capacity_bytes: 1_000_204_886_016 }));
+        assert_eq!(AtaIdentify::parse(&[0; 512]), None);
+        assert_eq!(AtaIdentify::parse(&[1; 100]), None);
+    }
 }

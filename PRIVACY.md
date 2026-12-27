@@ -9,7 +9,8 @@ Everything Pulse reads stays on your PC, in one folder: `Pulse-data` next to the
 - your settings, and a history of readings such as load, temperatures, network speed and frames per second
 - alerts, records of GPU jobs and of game sessions, and results of benchmarks
 - the time you spend with programs and websites, only if you switch the screen time on. Of a website only its name is kept, such as `youtube.com`, never the page or what you search for. Programs and websites can be left out. Private windows (InPrivate, Incognito) are not counted, and as long as it is not certain that a window is a normal one, nothing is written down
-- which program used the camera or the microphone, and when; where Windows tells it, also the location. Pulse asks the system who is using them, and writes it down so that you can look it up. It never opens a camera or a microphone itself, and what they pick up is never touched
+- which program used the camera or the microphone, and when; where Windows tells it, also the location. Pulse asks the system who is using them, and writes it down so that you can look it up. What they pick up is never touched
+- the checks of PCs you made: the parts of the PC, the flaws and the measured values, so that you can go on later and compare. In the check of a PC you can press *Record*: only then Pulse listens to the microphone, for five seconds. The recording stays in the memory, is never saved or sent, and is gone as soon as you leave that step. Pulse never opens a camera itself (the check opens the camera program of the system), and of the fingerprint sensor it only learns that somebody has touched it. While the keyboard is checked Pulse sees which keys are pressed in its own window, and keeps only which of them have worked
 - the names and addresses of the devices in your own network, so that a new one is noticed
 - the signatures of the programs that ran, so that an unsigned one is noticed. The files themselves are only read, never sent
 - copies of dead entries you took out of the registry, the results of repairs, and when memory was taken back or programs stepped back
@@ -30,7 +31,7 @@ You can read, copy and delete this folder at any time. Uninstalling the version 
 | When you set up messages to your phone | the text of your alerts, to the service you chose: ntfy, Telegram, Discord or an address of your own. When the answer of ntfy gets lost, Pulse asks the same service whether the message has arrived, instead of sending it again |
 | When you press *Install it* or *Look for an update* under Windows health | the name of the package or program, to Microsoft: the installer for packages of Windows itself (winget) does this |
 | When you let Pulse check Windows' own files | Windows loads good copies from Windows Update when some are damaged |
-| When you click a button that says it opens a web page | your browser opens it; a search takes the name of the program or the error along, to Google |
+| When you click a button that says it opens a web page | your browser opens it; a search takes the name of the program or the error along, to Google. *Look up the warranty* opens the page of the maker, and you paste the serial number there yourself |
 
 Where a server stands on the world map, and which company it belongs to, is looked up in lists inside of Pulse. No service is asked about it.
 

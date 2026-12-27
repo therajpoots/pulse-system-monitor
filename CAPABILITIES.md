@@ -1,6 +1,6 @@
 # Everything Pulse can do
 
-The complete list for version 0.8. For a first look see the [README](README.md).
+The complete list for version 0.10. For a first look see the [README](README.md).
 
 Every number is read live from the system, the drivers or the hardware. Nothing is estimated or made up: what a PC does not report is shown as "not reported".
 
@@ -47,7 +47,9 @@ In use, available, commit and page file, what the memory is made of (in use, mod
 
 ### Storage
 
-Every drive with load, speed, operations, answer time and queue, health data (wear, spare, hours, starts, errors, temperature), the PCIe link, and the free space of every volume.
+Every drive with load, speed, operations, answer time and queue, health data (wear, spare, hours, starts, errors, temperature; for SATA drives also replaced and unreadable places), and the free space of every volume.
+
+**About each drive:** a moving drawing of its kind (NVMe, SATA SSD, hard disk with its speed, USB), the generation of its link and whether its slot holds it back, a DRAM cache of its own, none, or how much memory of the PC it borrows, memory cells (MLC, TLC, QLC), brand, model, the year the model came out, hours, data written, firmware, and how much of its life is left in plain words. What a drive keeps to itself comes from a list of about 170 models inside of Pulse; what nobody knows is said to be unknown.
 
 ### Network
 
@@ -150,6 +152,23 @@ The scene opens large while it is drawn, with the card's temperature, clock and 
 - **History:** 200 runs of each test on each device, with a curve, the best, the average and the first number. Only runs with the same settings are compared. On a full screen the curves stand beside the results of memory, drives and network
 - **Picture:** all results with the scenes and the hardware as a PNG file or in the clipboard, without names or addresses
 
+### PC check
+
+In the row of the benchmarks: what one should look at before buying a laptop or PC, new or used. Up to 17 steps, only those this PC has parts for, about 20 minutes, and a check can go on another day. Runs from a stick without installation.
+
+- **What is in it:** the parts as the PC itself reports them, to compare with the offer; one memory module instead of two, memory below its speed, a processor that was only a sample
+- **Whose it is:** joined to the network of a company or its cloud, managed from afar, registered for the setup of a company (Autopilot), a program against theft, passwords in the firmware, Windows activated or kept alive by a key server, the security chip
+- **Keyboard:** drawn with the letters of the language in use, with or without number pad, American or European; every key exactly, also left and right Shift, the arrows and the number pad. Finds keys that write twice and keys that do not let go
+- **Touchpad and mouse, touch screen:** a field to paint, all buttons, wheel, one click that counts twice, a pointer that moves by itself, fingers at once
+- **Screen:** maker, size, week it was made, range of colours, and eleven colours and patterns over the whole screen
+- **Speakers, microphone, camera, fingerprint:** left, right, both, a slide from 60 Hz to 14 kHz; five seconds of recording to listen to; the camera program of the system; whether the sensor notices a finger
+- **Sockets:** every USB socket that can be reached, by type, with the speed of what is in it; charger, second screen, network cable
+- **Wi-Fi and Bluetooth, battery, drives:** signal and speed, what is left of the capacity, charges, month it was made, how long it lasts without the charger, everything about the drives
+- **Memory:** six patterns through half of the free memory for about a minute, and the memory test of Windows for the rest
+- **Under load:** processor and graphics card for two minutes, with the curves of their heat and the clock that is left when everything is warm
+- **Case and hinges:** a list for the eyes, the serial number, and the page of the maker about the warranty
+- **Fitness report:** 100 points less 3, 8, 18 or 45 for every flaw, each with what it means; "good to buy", "good, with small flaws", "only at a lower price" or "better not". As a picture, as a page to print, as text. Neither your name nor the serial number is on it. All reports stay in a list, so that several PCs can be compared
+
 ### System
 
 Everything about the hardware, like CPU-Z: processor with caches and instruction sets, memory modules, mainboard, BIOS, graphics cards, drives with NVMe data and PCIe generation, battery.
@@ -179,7 +198,8 @@ Everything about the hardware, like CPU-Z: processor with caches and instruction
 | Connection tables, adapter list, WLAN API | connections with their program, addresses, Wi-Fi |
 | Lists inside the program (December 2026) | company and place of an address: registries, network operators, cloud providers, airports; the map itself from Natural Earth |
 | Battery driver, firmware | charge, rate, voltage, wear, charge limit, fan speeds |
-| NVMe health log and identify data | wear, spare, errors, temperature, limits of the drive |
+| NVMe health log and identify data, SATA identify data and SMART | wear, spare, errors, temperature, limits of the drive, its link, whether it borrows memory of the PC |
+| Descriptions of the screens (EDID), USB hubs | maker, week and colours of a screen; sockets and the speed of what is in them |
 | SMBIOS, CPUID, PCI | mainboard, memory modules, processor, link speeds |
 | Windows' event log | crashes, driver resets, hardware errors, updates, how long the starts took |
 | Heads of program files, lists of programs in the registry, Task Scheduler, Windows' Security Center | missing DLLs, dead entries, virus scanner and firewall |
@@ -233,7 +253,7 @@ The page shows how near every value is to the limit you gave it: graphics memory
 | `--edit` | starts with the arrangement of the tiles |
 | `--fps` | measures frames (administrator) |
 | `--bench cpu,ram,storage,gpu,lan,web` or `all` | starts benchmarks |
-| `--bench-view gpu`, `--pi-seconds 10` | a section of the benchmarks, length of the pi test |
+| `--bench-view gpu`, `--pi-seconds 10` | a section of the benchmarks (`check` for the check of a PC), length of the pi test |
 | `--interval 500`, `--theme dark`, `--size 1100x800`, `--maximized`, `--tray` | pace, theme, size, only the icon |
 | `--screenshot file.png --delay 10` | saves a picture and ends |
 | `--software` | the processor draws instead of the graphics card; Pulse does so by itself where OpenGL is missing |
@@ -245,7 +265,7 @@ One Pulse runs at a time: a second start brings the first one to the front.
 
 The same program for x86-64 Linux with glibc 2.28 or later, under X11 and Wayland, without root.
 
-- **As on Windows:** the pages Overview, Diagnosis, GPU, CPU, Memory, Storage, Network, Power, Load monitoring, History, Alerts, Processes, Clean, Control, Benchmarks, System and Settings, screen time, the widget, the bar, the full screen, profiles, updates
+- **As on Windows:** the pages Overview, Diagnosis, GPU, CPU, Memory, Storage, Network, Power, Load monitoring, History, Alerts, Processes, Clean, Control, Benchmarks with the check of a PC, System and Settings, screen time, the widget, the bar, the full screen, profiles, updates
 - **Graphics cards:** NVIDIA through its own library, AMD and Intel through the kernel (load, memory and programs, temperature of AMD cards)
 - **Send a command:** all 31 signals of Linux, `nice`, `ionice`, `taskset`, pauses for a while and restarts: 57 commands
 - **Limits:** processor and memory of a program, through control groups of systemd
@@ -270,6 +290,7 @@ What it changes outside its folder is what you ask for yourself: the start with 
 - **Fan speed:** read on HP laptops, set only on NVIDIA cards with a fan of their own whose driver allows it
 - **World map:** the lists know the city of servers in clouds and of many networks, of others only the country. They are as old as this version of Pulse
 - **Overlay:** never over exclusive full screen, because that needs code inside the game
+- **Check of a PC:** it cannot look into the case, and no drive tells the day it was made. The test of the memory reaches what is free; the one of Windows, for which the PC starts anew, reaches the rest. What a company has done to a PC that was wiped shows only when Windows is set up anew with the internet on
 - **Clock of the graphics card:** held only on NVIDIA cards and on Windows, while Pulse runs
 - **Repairs of Windows** use the tools that Windows has. What they cannot put right, Pulse cannot either, and it says so
 - **Crashes** are explained from what Windows wrote down. It names the file in which a program fell over, which is mostly but not always the one to blame

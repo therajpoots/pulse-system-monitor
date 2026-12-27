@@ -38,6 +38,7 @@ Pulse is a performance monitor for Windows and Linux in the place of five separa
 | Stop charging at 50 % (or any level) and run from the charger | no | yes, where the laptop's firmware allows it |
 | Shut down when a download, a render or the night is over | no | yes |
 | What is broken in Windows, and a button that repairs it | no | yes |
+| Whether a laptop is worth its price: keys, dead dots, sockets, battery, drives, a lock of its former company | no | yes, step by step, with a report |
 | Take memory back from programs nobody uses | no | yes, and it says how much came free |
 | Time spent in every program and on every website | no | yes, and it stays on your PC |
 | Which program used the camera or the microphone, and when | no | yes, with a message the moment one starts |
@@ -277,6 +278,29 @@ The repairs are those that Windows has on board: compare and replace system file
 
 ![Memory of programs at rest is taken back](docs/optimize.gif)
 
+### Check a PC before you buy it, new or used
+
+A test for buying a laptop or PC, for the shop, the flea market or the parcel that has just arrived. Put `Pulse.exe` on a USB stick, start it on the PC, and it leads you through up to 17 steps in about 20 minutes. Every step shows what to do and what to look for, and tells what each flaw means for the price.
+
+- **Under your hands:** every key once (dead ones, sticking ones, those that write twice), touchpad and mouse with all buttons, a pointer that has to stand still, touch screen, fingerprint sensor
+- **Picture and sound:** eleven colours and patterns over the whole screen for dead dots, clouds, stripes and burnt-in pictures, where a click marks a spot; each speaker alone and a slide from the deepest to the highest note; microphone with playback; camera
+- **Sockets:** plug something into every one of them, and those that answer turn green with their speed. Charger, second screen, network cable, Wi-Fi and Bluetooth, too
+- **Inside:** what the battery still holds, how far the drives are worn, patterns through the free memory, and two minutes of full load that show heat, noise and weak parts
+- **Whose it is:** a PC that is still registered for a company can be locked long after you have paid. Pulse finds that, a password on the firmware, a program against theft, and whether Windows is paid for
+- **From outside:** hinges, screws, liquid, and the serial number to compare with the label and the invoice
+
+![Keys light up, sockets answer, and the report adds up what was found](docs/pc-check.gif)
+
+At the end there is a fitness report with a score of 100 points. Every point that is missing belongs to a flaw that is named, so the list is your argument for a better price. Save it as a picture, print it, or keep it on the stick beside those of the other PCs you have looked at.
+
+![A fitness report](docs/fitness-report.png)
+
+### SSD or hard disk, which generation, with or without DRAM cache?
+
+Every drive with a picture of its kind and everything it tells: NVMe, SATA SSD or hard disk with its speed, PCIe or SATA generation and whether its slot holds it back, a DRAM cache of its own or none, memory cells (TLC, QLC), brand, model and the year it came out, hours, data written, errors, and how much of its life is left.
+
+![An NVMe drive, a SATA SSD without a DRAM cache and a hard disk with bad places](docs/drives.png)
+
 ### My PCs: all of them in one window
 
 The PC that trains, the one in the living room, the server in the cellar: click the name of your PC at the top left and add them. Load, temperatures, memory, a running GPU job with its loss and the time left, the busiest programs, and whatever Pulse finds wrong there. The PCs talk directly to each other in your own network or tunnel (Tailscale, WireGuard), sealed with a code. No account, no cloud, and another PC can only look, never change anything. Linux servers join with `pulse-system-monitor --share`.
@@ -383,7 +407,7 @@ Pulse looks for a new release on GitHub once a day and shows what is new. One cl
 
 - **Load monitoring:** follows long GPU jobs run by run (load, video memory, energy, cost, time left from the progress in the log), keeps the PC awake and can shut it down when the job is done.
 - **Alerts** on the PC or on your phone (ntfy, Telegram, Discord): a job is finished or failed, too hot, a drive is nearly full, the network is down. With quiet hours.
-- **Hardware details** like CPU-Z: caches, instruction sets, memory modules with MT/s, PCIe link, drive generation, SMART health and wear.
+- **Hardware details** like CPU-Z: caches, instruction sets, memory modules with MT/s, PCIe link, drives, SMART health and wear.
 - **Start-up programs** can be switched on and off, and programs can be kept off the internet.
 - **Heavy loads:** the programs that use most of the processor, memory and graphics card, always in view.
 - **Weekly report** about the health of the PC as a page for the browser.
@@ -409,6 +433,8 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 **Let long jobs run cooler.** *GPU > Best clock > Measure*, then choose which profile holds the clock. Windows asks once for administrator rights. Without the profile, and when Pulse closes, the card is free again.
 
 **Free some space.** *Clean > Scan the drive*, look through the list, *Clean selected*. *Disk map* shows the rest. *Clean by itself* on the same page does it on a schedule; the list below it shows what was removed and when.
+
+**Check a PC.** *Benchmarks > PC check > Begin the check*. Choose first whether it is sold as new: then hours of the drive and charges of the battery count, too. You can stop at any time; the check goes on where you left it. The microphone is only opened when you press *Record*, and the recording stays in the memory.
 
 **Repair Windows.** *Windows health*: click a finding to read what it means, and press the button that belongs to it. For a general check tick the first two tools under *Repair* and press *Check and repair*. *Settings > General > Release notes* shows what is new in Pulse itself.
 
