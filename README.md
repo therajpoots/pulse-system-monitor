@@ -21,7 +21,7 @@ free and open source, no account, no advertisements
 
 [Quick start](#quick-start) · [Install on Linux](#install-on-linux) · [Features](#features) · [Guide](#guide) · [Questions](#questions) · [All capabilities](CAPABILITIES.md) · [What is new](CHANGELOG.md)
 
-![Pulse shows GPU, processor, memory, network and processes live](docs/dashboard.gif)
+![A walk through Pulse: everything at a glance, a world map of the internet traffic, benchmarks with 3D scenes, the check of a PC, what is wrong with Windows, and the drives](docs/dashboard.gif)
 
 </div>
 

@@ -55,7 +55,7 @@ fi
 # in the menu of the desktop, with its picture
 entries() { find /usr/share/applications "$HOME/.local/share/applications" -name "$name.desktop" 2>/dev/null; }
 [ -n "$(entries)" ] || { echo 'it is not in the menu'; exit 1; }
-[ -n "$(find /usr/share/icons "$HOME/.local/share/icons" -name "$name.png" 2>/dev/null)" ] || { echo 'it has no picture'; exit 1; }
+[ -n "$(find /usr/share/icons "$HOME/.local/share/icons" \( -name "$name.png" -o -name "$name.svg" \) 2>/dev/null)" ] || { echo 'it has no picture'; exit 1; }
 
 # without a screen
 timeout 12 "$program" --share > /tmp/shared.txt 2>&1 || true

@@ -72,7 +72,8 @@ remove() {
     if there apk && apk info -e $name >/dev/null 2>&1; then
         as_root apk del $name
     fi
-    rm -f "$programs/$name" "$entry" "$icons/48x48/apps/$name.png" "$icons/128x128/apps/$name.png" "$icons/256x256/apps/$name.png"
+    rm -f "$programs/$name" "$entry" "$icons/scalable/apps/$name.svg"
+    rm -f "$icons/48x48/apps/$name.png" "$icons/128x128/apps/$name.png" "$icons/256x256/apps/$name.png"
     refresh
     say 'Pulse is gone. Its settings and its history still lie in '"$share/pulse"'; delete that folder to forget them, too.'
 }
@@ -152,6 +153,15 @@ install_it() {
     cp "$work/$file" "$programs/.$name.new"
     mv -f "$programs/.$name.new" "$programs/$name"
 
+    # its picture for the menu; the ready-made sizes are for desktops that cannot draw one from lines
+    mkdir -p "$icons/scalable/apps"
+    cat > "$icons/scalable/apps/$name.svg" <<'END'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<rect width="256" height="256" rx="60" fill="#2e374a"/>
+<rect x="8" y="8" width="240" height="240" rx="52" fill="#111620"/>
+<path d="M30 140h53l14-62 25 121 26-91 19 32h59" fill="none" stroke="#76b900" stroke-width="25" stroke-linejoin="round"/>
+</svg>
+END
     for size in 48 128 256; do
         if get "$pictures/$size.png" "$work/$size.png" 2>/dev/null; then
             mkdir -p "$icons/${size}x$size/apps"

@@ -15,6 +15,7 @@ Words that are easier to read in the light theme, and a widget that uses its who
 ### Fixed
 
 - In a flat battery tile the line below the battery lay on top of it. Now its power and the time left stand next to the percentage
+- **Linux:** Pulse has its picture in the menu after the one-line installation, also when GitHub does not hand the picture out at that moment
 
 ## 0.10.0 - 2026-12-27
 
