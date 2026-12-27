@@ -69,7 +69,7 @@ impl NvmlSource {
                     nvml_wrapper::cuda_driver_version_minor(v)
                 )
             })
-            .unwrap_or_else(|| "—".to_owned());
+            .unwrap_or_else(crate::widgets::dash);
         let mut devices = Vec::new();
         for index in 0..count {
             let Ok(device) = nvml.device_by_index(index) else {

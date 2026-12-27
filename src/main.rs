@@ -1,4 +1,4 @@
-//! Pulse — lightweight system vitals on real Windows telemetry: any GPU
+//! Pulse: lightweight system vitals on real Windows telemetry: any GPU
 //! (NVIDIA / AMD / Intel), CPU, memory, storage, network, power, thermal
 //! zones, processes, FPS, fault diagnosis and a 24 h history.
 //!
@@ -106,6 +106,8 @@ mod netwindow;
 mod off_card;
 mod offscreen;
 mod offtimer;
+#[cfg(windows)]
+mod optimize;
 mod outage;
 mod overlay;
 mod owners;
@@ -144,6 +146,8 @@ mod tabs_disk;
 mod tabs_fps;
 mod tabs_history;
 mod tabs_leaks;
+#[cfg(windows)]
+mod tabs_optimize;
 mod tabs_pcs;
 mod tabs_privacy;
 mod tabs_processes;
@@ -153,6 +157,8 @@ mod tabs_settings;
 mod tabs_starts;
 mod tabs_training;
 mod tabs_tune;
+#[cfg(windows)]
+mod tabs_windows;
 mod testinput;
 mod theme;
 mod training;
@@ -170,6 +176,8 @@ mod update_panel;
 mod vitals;
 mod when;
 mod widgets;
+#[cfg(windows)]
+mod winhealth;
 mod words;
 mod worldmap;
 mod zoom;
@@ -360,7 +368,7 @@ impl log::Log for FileLogger {
             return;
         }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("pulse-debug.log")) {
-            let _ = writeln!(f, "{} {} — {}", record.level(), record.target(), record.args());
+            let _ = writeln!(f, "{} {}: {}", record.level(), record.target(), record.args());
         }
     }
     fn flush(&self) {}
@@ -1295,6 +1303,10 @@ impl App {
             self.bring_back(ctx, chips);
             self.update.open(ctx);
         }
+        if actions.open_notes {
+            self.bring_back(ctx, chips);
+            self.update.open_notes(ctx);
+        }
         if actions.quit_now {
             self.quit(ctx);
         }
@@ -1570,7 +1582,7 @@ impl App {
             self.show_settings_window = !self.show_settings_window;
         }
         pin.on_hover_text(if self.settings().always_on_top { "Always on top: on" } else { "Always on top: off" });
-        board_btn.on_hover_text(if widget_on { "Widget window: on — click to hide it" } else { "Widget window: show your own tile layout as a separate window (its pencil arranges it)" });
+        board_btn.on_hover_text(if widget_on { "The widget is on. Click to hide it" } else { "Widget window: show your own tile layout as a separate window (its pencil arranges it)" });
         maximise.on_hover_text(if maximized { "Restore" } else { "Maximise" });
         minimise.on_hover_text("Minimise");
         close.on_hover_text("Close");
@@ -1723,6 +1735,7 @@ fn tab_icon(tab: Tab) -> icons::Icon {
         Tab::Memory => icons::Icon::Ram,
         Tab::Storage => icons::Icon::Disk,
         Tab::Clean => icons::Icon::Clean,
+        Tab::Optimize => icons::Icon::Bolt,
         Tab::Network => icons::Icon::Globe,
         Tab::Power => icons::Icon::Battery,
         Tab::Processes => icons::Icon::List,
@@ -1732,6 +1745,7 @@ fn tab_icon(tab: Tab) -> icons::Icon {
         Tab::Training => icons::Icon::Brain,
         Tab::Alerts => icons::Icon::Bell,
         Tab::Reliability => icons::Icon::Shield,
+        Tab::Windows => icons::Icon::Windows,
         Tab::Privacy => icons::Icon::Eye,
         Tab::Control => icons::Icon::Power,
         Tab::System => icons::Icon::Gear,
@@ -1761,7 +1775,10 @@ impl eframe::App for App {
         limits::finish();
         sources::command::wake(true);
         #[cfg(windows)]
-        sources::command::show_all_again();
+        {
+            optimize::finish();
+            sources::command::show_all_again();
+        }
         profiles::put_back(&self.tab_state.settings, true);
         if engine::get().is_some_and(|s| s.persist) {
             // it goes on alone and shows an icon of its own

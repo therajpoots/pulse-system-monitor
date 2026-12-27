@@ -82,7 +82,7 @@ fn frame_rates(snap: &Snapshot, set: &UserSettings) -> Vec<Row> {
     }
     match tabs_fps::target(snap, set) {
         Some(program) => vec![line("FPS", program, GREEN)],
-        None => vec![Row::new("FPS", "\u{2014}".to_owned(), FAINT)],
+        None => vec![Row::new("FPS", crate::widgets::dash(), FAINT)],
     }
 }
 
@@ -97,7 +97,7 @@ pub fn rows(snap: &Snapshot, set: &UserSettings, utc_offset: i64) -> Vec<Row> {
     }
     if set.overlay_on("lows") {
         let program = tabs_fps::target(snap, set);
-        let words = |fps: Option<f32>| fps.map_or_else(|| "\u{2014}".to_owned(), tabs_fps::rate);
+        let words = |fps: Option<f32>| fps.map_or_else(|| crate::widgets::dash(), tabs_fps::rate);
         let (one, tenth) = (program.and_then(FpsProcess::low_1pct), program.and_then(FpsProcess::low_01pct));
         let color = if program.is_some_and(|p| p.paused.is_none()) { GREEN } else { FAINT };
         rows.push(Row::new("LOWS", format!("{}  {}", words(one), words(tenth)), color));
@@ -136,7 +136,7 @@ pub fn rows(snap: &Snapshot, set: &UserSettings, utc_offset: i64) -> Vec<Row> {
                 let answer = link.last_ms.map_or_else(|| "lost".to_owned(), |ms| format!("{ms:.0}ms"));
                 Row::new("PING", format!("{answer}  {}%", link.loss_pct.round()), color)
             }
-            None => Row::new("PING", "\u{2014}".to_owned(), FAINT),
+            None => Row::new("PING", crate::widgets::dash(), FAINT),
         });
     }
     if set.overlay_on("clock") {

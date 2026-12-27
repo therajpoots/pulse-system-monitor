@@ -32,6 +32,9 @@ const AREAS: &[(&str, usize, &str)] = &[
     ("Power", 5, "Battery wear and heat, the draw on battery, and an energy saver that holds the PC back."),
     #[cfg(windows)]
     ("FPS", 4, "Stutters, uneven frames, and which part limits the frame rate. Only while the frame rate is measured."),
+    #[cfg(windows)]
+    ("System", 6, "A waiting restart, blue screens of the last month, a very long time without a restart, and the worst that Windows health has found."),
+    #[cfg(not(windows))]
     ("System", 5, "A waiting restart, blue screens of the last month, a very long time without a restart."),
 ];
 
@@ -84,6 +87,8 @@ pub fn refresh_findings(cx: &TabCtx, state: &mut TabState) {
         Some(fault) => fresh.push(fault),
         None => state.diagnosis.held.retain(|h| h.finding.more != More::Fault),
     }
+    #[cfg(windows)]
+    fresh.extend(crate::winhealth::for_diagnosis());
     hold(&mut state.diagnosis.held, fresh, now);
     state.findings = state.diagnosis.held.iter().map(|h| Finding { over_s: now.duration_since(h.last).as_secs_f32(), ..h.finding.clone() }).collect();
 }
@@ -249,6 +254,13 @@ fn block(ui: &mut Ui, cx: &TabCtx, finding: &Finding) {
         More::Leaks => {
             if ghost_button(&mut place, Some(Icon::Search), "Find out who it is", accent()).clicked() {
                 crate::tabs_leaks::ask(ui.ctx());
+            }
+        }
+        More::Windows => {
+            if ghost_button(&mut place, Some(Icon::Windows), "See what helps", accent()).clicked() {
+                if let Some(services) = crate::engine::get() {
+                    services.send(crate::engine::UiCmd::OpenTab("windows"));
+                }
             }
         }
         More::Fault => {

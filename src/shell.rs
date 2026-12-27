@@ -664,8 +664,8 @@ impl App {
         }
         let level = if self.settings().always_on_top || self.mode == Mode::Dashboard { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
         let mut windows = [
-            (self.show_settings_window, SETTINGS_WINDOW, "Pulse — settings", vec2(980.0, 780.0), vec2(420.0, 320.0)),
-            (self.show_network_window, NETWORK_WINDOW, "Pulse — network", vec2(1040.0, 860.0), vec2(520.0, 320.0)),
+            (self.show_settings_window, SETTINGS_WINDOW, "Pulse settings", vec2(980.0, 780.0), vec2(420.0, 320.0)),
+            (self.show_network_window, NETWORK_WINDOW, "Pulse network", vec2(1040.0, 860.0), vec2(520.0, 320.0)),
         ];
         for (open, id, title, size, least) in &mut windows {
             if !*open {

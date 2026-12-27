@@ -466,6 +466,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     services.save_all();
                 }
                 crate::limits::finish();
+                crate::optimize::finish();
                 crate::profiles::put_back(&engine::settings(), false);
             }
             0
@@ -725,6 +726,7 @@ const KEEP: usize = 10;
 const AFTER: usize = 20;
 const PROFILE: usize = 30;
 const PLAN: usize = 40;
+const ROOM: usize = 50;
 
 const KEEP_CHOICES: [(&str, &str); 3] = [("off", "Off"), ("training", "While a GPU job runs"), ("always", "Always")];
 const AFTER_CHOICES: [(&str, &str); 4] = [("none", "Do nothing"), ("sleep", "Sleep"), ("hibernate", "Hibernate"), ("shutdown", "Shut down")];
@@ -768,6 +770,7 @@ unsafe fn open_menu(hwnd: HWND, x: i32, y: i32) {
         }
     }
     choices(menu, "Profile", PROFILE, &PROFILE_CHOICES, crate::profiles::in_force(&set));
+    item(menu, 0, ROOM, "Take memory back");
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     let widget = services.widget_shown.load(Ordering::Relaxed);
     item(menu, if widget { MF_CHECKED } else { 0 }, WIDGET, "Widget");
@@ -794,6 +797,10 @@ unsafe fn open_menu(hwnd: HWND, x: i32, y: i32) {
         OVERLAY => Some(UiCmd::ToggleOverlay),
         ALERTS => Some(UiCmd::OpenTab("alerts")),
         UPDATE => Some(UiCmd::OpenUpdate),
+        ROOM => {
+            crate::optimize::ask_for_room();
+            Some(UiCmd::OpenTab("optimize"))
+        }
         KEEP..=12 => choice(KEEP, &KEEP_CHOICES).map(UiCmd::KeepAwake),
         AFTER..=23 => choice(AFTER, &AFTER_CHOICES).map(UiCmd::AfterFinish),
         PROFILE..=33 => choice(PROFILE, &PROFILE_CHOICES).map(|p| UiCmd::Profile(p.to_owned())),

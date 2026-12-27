@@ -108,6 +108,11 @@ impl Key {
 
     /// All values with their names, in the order Windows keeps them.
     pub fn values(&self) -> Vec<(String, Value)> {
+        self.raw_values().into_iter().map(|(name, kind, data)| (name, decode(kind, data))).collect()
+    }
+
+    /// All values with their kind and their bytes as Windows keeps them.
+    pub fn raw_values(&self) -> Vec<(String, u32, Vec<u8>)> {
         let mut out = Vec::new();
         let mut name = vec![0u16; 16_384];
         let mut data = vec![0u8; 4096];
@@ -121,8 +126,7 @@ impl Key {
             };
             match code {
                 ERROR_SUCCESS => {
-                    let value = decode(kind, data[..data_len as usize].to_vec());
-                    out.push((String::from_utf16_lossy(&name[..name_len as usize]), value));
+                    out.push((String::from_utf16_lossy(&name[..name_len as usize]), kind, data[..data_len as usize].to_vec()));
                     index += 1;
                 }
                 ERROR_MORE_DATA if data.len() < 4 << 20 => {
@@ -180,6 +184,85 @@ impl Key {
     }
 }
 
+/// Removes a key with everything below it. Returns Windows' code when it does not work.
+pub fn remove_tree(root: Root, parent: &str, name: &str) -> Result<(), u32> {
+    if name.is_empty() || name.contains('\\') {
+        return Err(87);
+    }
+    const DELETE: u32 = 0x1_0000;
+    let mut handle: HKEY = 0;
+    // SAFETY: zero-terminated names; the key is closed by `Key`.
+    unsafe {
+        let code = RegOpenKeyExW(root, wide(parent).as_ptr(), 0, DELETE | KEY_READ | KEY_SET_VALUE | KEY_WOW64_64KEY, &mut handle);
+        if code != ERROR_SUCCESS {
+            return Err(code);
+        }
+        let key = Key(handle);
+        match RegDeleteTreeW(key.0, wide(name).as_ptr()) {
+            ERROR_SUCCESS => Ok(()),
+            code => Err(code),
+        }
+    }
+}
+
+/// Removes one value. Returns Windows' code when it does not work.
+pub fn remove_value(root: Root, path: &str, name: &str) -> Result<(), u32> {
+    let mut handle: HKEY = 0;
+    // SAFETY: as above.
+    unsafe {
+        let code = RegOpenKeyExW(root, wide(path).as_ptr(), 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &mut handle);
+        if code != ERROR_SUCCESS {
+            return Err(code);
+        }
+        let key = Key(handle);
+        match RegDeleteValueW(key.0, wide(name).as_ptr()) {
+            ERROR_SUCCESS => Ok(()),
+            code => Err(code),
+        }
+    }
+}
+
+/// The first line of a file that Registry Editor reads.
+pub const HEAD: &str = "Windows Registry Editor Version 5.00\r\n";
+
+/// One value of a key, in the words of such a file.
+pub fn value_line(name: &str, kind: u32, data: &[u8]) -> String {
+    let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+    let name = if name.is_empty() { "@".to_owned() } else { quoted(name) };
+    let text = || -> Option<String> {
+        let units: Vec<u16> = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let text = String::from_utf16(units.strip_suffix(&[0])?).ok()?;
+        (data.len() % 2 == 0 && !text.contains(['\0', '\r', '\n'])).then_some(text)
+    };
+    let value = match (kind, data) {
+        (REG_SZ, _) if text().is_some() => quoted(&text().unwrap_or_default()),
+        (REG_DWORD, [a, b, c, d]) => format!("dword:{:08x}", u32::from_le_bytes([*a, *b, *c, *d])),
+        _ => {
+            let bytes: Vec<String> = data.iter().map(|byte| format!("{byte:02x}")).collect();
+            let kind = if kind == REG_BINARY { String::new() } else { format!("({kind:x})") };
+            format!("hex{kind}:{}", bytes.join(","))
+        }
+    };
+    format!("{name}={value}\r\n")
+}
+
+/// A key with everything below it, in the words of such a file.
+pub fn tree_text(root: Root, path: &str) -> Option<String> {
+    let key = Key::read(root, path)?;
+    let mut text = format!("\r\n[{}\\{path}]\r\n", root_name(root));
+    for (name, kind, data) in key.raw_values() {
+        text += &value_line(&name, kind, &data);
+    }
+    for below in key.subkeys() {
+        text += &tree_text(root, &format!("{path}\\{below}")).unwrap_or_default();
+    }
+    Some(text)
+}
+
+pub fn root_name(root: Root) -> &'static str {
+    if root == USER { "HKEY_CURRENT_USER" } else { "HKEY_LOCAL_MACHINE" }
+}
+
 fn decode(kind: u32, data: Vec<u8>) -> Value {
     match kind {
         REG_SZ | REG_EXPAND_SZ | REG_MULTI_SZ => {
@@ -227,5 +310,25 @@ mod tests {
         assert_eq!(key.get("one"), None);
         drop(key);
         unsafe { RegDeleteKeyW(USER, wide(path).as_ptr()) };
+    }
+
+    #[test]
+    fn a_key_is_written_down_and_removed() {
+        let parent = r"Software\Pulse registry tree test";
+        let key = Key::write(USER, &format!(r"{parent}\one\two")).expect("own key");
+        key.set("", &Value::Text("say \"hi\"".to_owned())).unwrap();
+        key.set("n", &Value::Number(255)).unwrap();
+        key.set("b", &Value::Bytes(vec![1, 0xab])).unwrap();
+        drop(key);
+        let text = tree_text(USER, &format!(r"{parent}\one")).unwrap();
+        let expected = format!(
+            "\r\n[HKEY_CURRENT_USER\\{parent}\\one]\r\n\r\n[HKEY_CURRENT_USER\\{parent}\\one\\two]\r\n@=\"say \\\"hi\\\"\"\r\n\"n\"=dword:000000ff\r\n\"b\"=hex:01,ab\r\n"
+        );
+        assert_eq!(text, expected);
+        assert_eq!(value_line(r"C:\x", REG_EXPAND_SZ, &[0x25, 0, 0, 0]), "\"C:\\\\x\"=hex(2):25,00,00,00\r\n");
+        remove_tree(USER, parent, "one").unwrap();
+        assert!(Key::read(USER, &format!(r"{parent}\one")).is_none());
+        assert_eq!((remove_tree(USER, parent, "one"), remove_tree(USER, parent, r"a\b")), (Err(2), Err(87)));
+        unsafe { RegDeleteKeyW(USER, wide(parent).as_ptr()) };
     }
 }

@@ -155,6 +155,10 @@ pub struct Worker {
     devices: neighbours::Watcher,
     starts: starts::Keeper,
     share: share::Keeper,
+    #[cfg(windows)]
+    windows: crate::winhealth::Keeper,
+    #[cfg(windows)]
+    optimize: crate::optimize::Keeper,
     /// The slow ones among them are asked every half a minute.
     slowly: f64,
     /// First sample seen, and whether Windows' log is being watched.
@@ -187,6 +191,8 @@ impl Worker {
             alerts::session_over(&services.alerts, &set, services.persist, &session);
         }
         crate::sources::command::wake(false);
+        #[cfg(windows)]
+        self.optimize.tick(services, snap, &set);
         if services.persist {
             self.health.tick(snap, info, services, &set);
             self.profiles.tick(services, snap, &set);
@@ -199,6 +205,8 @@ impl Worker {
             if (snap.t_unix - self.slowly).abs() >= 30.0 {
                 self.slowly = snap.t_unix;
                 self.starts.tick(snap.t_unix);
+                #[cfg(windows)]
+                self.windows.tick(services, set.windows_on, snap.t_unix);
             }
             if self.begun == 0.0 {
                 self.begun = snap.t_unix;

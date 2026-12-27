@@ -48,10 +48,14 @@ pub enum Tab {
     History,
     Screen,
     Reliability,
+    /// What is broken in Windows, and the repairs.
+    Windows,
     Privacy,
     Alerts,
     Processes,
     Clean,
+    /// Memory and pace for the program in front.
+    Optimize,
     Control,
     Bench,
     System,
@@ -76,10 +80,12 @@ impl Tab {
         Tab::History,
         Tab::Screen,
         Tab::Reliability,
+        Tab::Windows,
         Tab::Privacy,
         Tab::Alerts,
         Tab::Processes,
         Tab::Clean,
+        Tab::Optimize,
         Tab::Control,
         Tab::Bench,
         Tab::System,
@@ -100,10 +106,12 @@ impl Tab {
             Tab::History => "History",
             Tab::Screen => "Screen time",
             Tab::Reliability => "Reliability",
+            Tab::Windows => "Windows health",
             Tab::Privacy => "Privacy",
             Tab::Alerts => "Alerts",
             Tab::Processes => "Processes",
             Tab::Clean => "Clean",
+            Tab::Optimize => "Optimize",
             Tab::Control => "Control",
             Tab::Bench => "Benchmarks",
             Tab::System => "System",
@@ -126,10 +134,12 @@ impl Tab {
             Tab::History => "history",
             Tab::Screen => "screen",
             Tab::Reliability => "reliability",
+            Tab::Windows => "windows",
             Tab::Privacy => "privacy",
             Tab::Alerts => "alerts",
             Tab::Processes => "processes",
             Tab::Clean => "clean",
+            Tab::Optimize => "optimize",
             Tab::Control => "control",
             Tab::Bench => "bench",
             Tab::System => "system",
@@ -153,10 +163,12 @@ impl Tab {
             Tab::History => "Graphs of every reading, for minutes or for months.",
             Tab::Screen => "How long you used every program and every website.",
             Tab::Reliability => "Crashes, driver resets and hardware errors on a time line, and the weekly health report.",
+            Tab::Windows => "Program errors, missing DLLs, dead registry entries and holes in the protection, each with what repairs it.",
             Tab::Privacy => "Who uses the camera and the microphone, and which programs are worth a look.",
             Tab::Alerts => "What Pulse told you, what it watches for, and how it reaches you.",
             Tab::Processes => "Every program with its CPU, GPU, memory and disk use.",
             Tab::Clean => "Junk files, the biggest folders, and cleaning on a schedule.",
+            Tab::Optimize => "Takes memory back from programs at rest, and lets the background step back while the processor is busy.",
             Tab::Control => here!("Profiles for heavy load, gaming and quiet, and what starts with Windows."),
             Tab::Bench => "Tests for CPU, memory, drive, GPU and network, compared with earlier results.",
             Tab::System => here!("Everything about the hardware and Windows."),
@@ -175,6 +187,7 @@ impl Tab {
         let here = |tab: &Tab| match tab {
             Tab::Fps => sources::etw::AVAILABLE,
             Tab::Reliability => sources::eventlog::AVAILABLE,
+            Tab::Windows | Tab::Optimize => cfg!(windows),
             Tab::Screen => sources::front::possible(),
             _ => true,
         };
@@ -231,6 +244,10 @@ pub struct TabState {
     pub training: crate::tabs_training::View,
     pub alerts: crate::tabs_alerts::View,
     pub reliability: crate::tabs_reliability::View,
+    #[cfg(windows)]
+    pub windows: crate::tabs_windows::View,
+    #[cfg(windows)]
+    pub optimize: crate::tabs_optimize::View,
     pub privacy: crate::tabs_privacy::View,
     /// The leak finder, above whatever is shown.
     pub leaks: crate::tabs_leaks::View,
@@ -262,6 +279,7 @@ pub struct Actions {
     pub open_settings: bool,
     pub open_network: bool,
     pub open_update: bool,
+    pub open_notes: bool,
     pub edit_layout: bool,
     pub open_tab: Option<Tab>,
     /// Save and quit without the "close or keep the widget" question.
@@ -304,6 +322,10 @@ impl Default for TabState {
             training: Default::default(),
             alerts: Default::default(),
             reliability: Default::default(),
+            #[cfg(windows)]
+            windows: Default::default(),
+            #[cfg(windows)]
+            optimize: Default::default(),
             privacy: Default::default(),
             leaks: Default::default(),
             tune: Default::default(),
@@ -622,7 +644,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
             match (used, total) {
                 (Some(u), t) if t > 0 && dedicated => format!("{:.1}/{:.1} GiB", u as f64 / GIB, t as f64 / GIB),
                 (Some(u), _) => format!("{:.1} GiB shared", u as f64 / GIB),
-                _ => "mem —".to_owned(),
+                _ => "mem n/a".to_owned(),
             },
             temp.map(|t| fmt_temp(t, 0)).unwrap_or_else(|| if gpu.asleep { "asleep" } else { "no temp" }.to_owned())
         );
@@ -977,6 +999,12 @@ pub fn show_tab(ui: &mut Ui, tab: Tab, cx: &TabCtx, state: &mut TabState) {
         Tab::Training => crate::tabs_training::training_tab(ui, cx, state),
         Tab::Alerts => crate::tabs_alerts::alerts_tab(ui, cx, state),
         Tab::Reliability => crate::tabs_reliability::reliability_tab(ui, cx, state),
+        #[cfg(windows)]
+        Tab::Windows => crate::tabs_windows::windows_tab(ui, cx, state),
+        #[cfg(windows)]
+        Tab::Optimize => crate::tabs_optimize::optimize_tab(ui, cx, state),
+        #[cfg(not(windows))]
+        Tab::Windows | Tab::Optimize => {}
         Tab::Privacy => crate::tabs_privacy::privacy_tab(ui, cx, state),
         Tab::Control => crate::tabs_control::control_tab(ui, cx, state),
         Tab::System => system_tab(ui, cx),
@@ -1804,7 +1832,7 @@ fn cpu_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                     "per-core frequency: {}",
                     cpu.cores_perf
                         .iter()
-                        .map(|p| if p.is_nan() { "—".to_owned() } else { format!("{:.1}", p / 100.0 * cpu.base_mhz.unwrap_or(0.0) / 1000.0) })
+                        .map(|p| if p.is_nan() { dash() } else { format!("{:.1}", p / 100.0 * cpu.base_mhz.unwrap_or(0.0) / 1000.0) })
                         .collect::<Vec<_>>()
                         .join("  ")
                         + " GHz"
@@ -2455,14 +2483,14 @@ pub(crate) fn top_net_apps(ui: &mut Ui, cx: &TabCtx, n: usize, compact: bool) ->
             row(&mut cols[0], app, app.down, max_down, GREEN, "down");
         }
         if down.is_empty() {
-            cols[0].label(RichText::new("—").size(10.0).color(DIM()));
+            cols[0].label(RichText::new(NO_VALUE).size(10.0).color(DIM()));
         }
         cols[1].label(RichText::new("TOP UP").size(9.5).color(DIM()));
         for app in up.iter().take(n) {
             row(&mut cols[1], app, app.up, max_up, BLUE, "up");
         }
         if up.is_empty() {
-            cols[1].label(RichText::new("—").size(10.0).color(DIM()));
+            cols[1].label(RichText::new(NO_VALUE).size(10.0).color(DIM()));
         }
     });
     chosen
@@ -2908,7 +2936,7 @@ fn power_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Throttle").size(10.5).color(MUTED()));
                     match &n.throttle {
-                        Some(list) if list.is_empty() => tag(ui, "none — full boost", GREEN),
+                        Some(list) if list.is_empty() => tag(ui, "none, full boost", GREEN),
                         Some(list) => {
                             for (label, severity) in list {
                                 tag(ui, label, match severity { 0 => MUTED(), 1 => AMBER, _ => RED });
@@ -3030,7 +3058,7 @@ fn raw_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         })
         .collect();
     if snap.raw.is_empty() {
-        ui.label(RichText::new("collecting counters — the raw dump is only built while this tab is open").size(11.0).color(DIM()));
+        ui.label(RichText::new("Collecting the counters. The list is only made while this page is open.").size(11.0).color(DIM()));
     }
     ui.label(RichText::new(format!("{} shown", rows.len())).size(10.0).color(DIM()));
     let row_height = 16.0;

@@ -464,6 +464,16 @@ pub(super) fn guard(pid: u32, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The priority a process has now.
+pub fn priority(pid: u32) -> Option<Priority> {
+    priority_of(&open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?)
+}
+
+/// Whether a process runs in efficiency mode.
+pub fn efficiency(pid: u32) -> Option<bool> {
+    efficiency_of(&open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?)
+}
+
 pub fn set_priority(pid: u32, priority: Priority) -> Result<(), String> {
     let handle = open(pid, PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION)?;
     if unsafe { SetPriorityClass(handle.0, priority.class()) } == 0 {

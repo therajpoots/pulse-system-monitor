@@ -12,6 +12,7 @@ Everything Pulse reads stays on your PC, in one folder: `Pulse-data` next to the
 - which program used the camera or the microphone, and when; where Windows tells it, also the location. Pulse asks the system who is using them, and writes it down so that you can look it up. It never opens a camera or a microphone itself, and what they pick up is never touched
 - the names and addresses of the devices in your own network, so that a new one is noticed
 - the signatures of the programs that ran, so that an unsigned one is noticed. The files themselves are only read, never sent
+- copies of dead entries you took out of the registry, the results of repairs, and when memory was taken back or programs stepped back
 - the picture or report you save yourself, where you save it
 
 You can read, copy and delete this folder at any time. Uninstalling the version from the Microsoft Store deletes it too.
@@ -27,6 +28,8 @@ You can read, copy and delete this folder at any time. Uninstalling the version 
 | Once a day, if it is not switched off | the question for the newest version, to GitHub. The version from the Microsoft Store does not ask, the Store updates it |
 | When the ping stays without an answer | one question for a connection to the same address, to `1.1.1.1` (Cloudflare) and to `8.8.8.8` (Google), before "Internet lost" is said |
 | When you set up messages to your phone | the text of your alerts, to the service you chose: ntfy, Telegram, Discord or an address of your own. When the answer of ntfy gets lost, Pulse asks the same service whether the message has arrived, instead of sending it again |
+| When you press *Install it* or *Look for an update* under Windows health | the name of the package or program, to Microsoft: the installer for packages of Windows itself (winget) does this |
+| When you let Pulse check Windows' own files | Windows loads good copies from Windows Update when some are damaged |
 | When you click a button that says it opens a web page | your browser opens it; a search takes the name of the program or the error along, to Google |
 
 Where a server stands on the world map, and which company it belongs to, is looked up in lists inside of Pulse. No service is asked about it.
@@ -43,7 +46,7 @@ As with every connection, the other side sees the address of your internet line.
 
 ## Administrator rights
 
-Pulse runs without them. Windows asks you before it gives them to Pulse for the functions that need them, for example measuring frames, the data use of each program, the charge limit, the clock of the graphics card or a rule of the firewall for your other PCs.
+Pulse runs without them. Windows asks you before it gives them to Pulse for the functions that need them, for example measuring frames, the data use of each program, the charge limit, the clock of the graphics card, a rule of the firewall for your other PCs, or a repair of Windows.
 
 ## Questions
 

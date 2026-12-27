@@ -147,15 +147,18 @@ pub fn group_thousands(n: u64) -> String {
 }
 
 pub fn opt_pct<T: Into<f64>>(v: Option<T>) -> String {
-    v.map(|v| format!("{:.0}%", v.into())).unwrap_or_else(|| "—".to_owned())
+    v.map(|v| format!("{:.0}%", v.into())).unwrap_or_else(dash)
 }
 
 pub fn opt_f(v: Option<f32>, decimals: usize, unit: &str) -> String {
-    v.map(|v| format!("{v:.*}{unit}", decimals)).unwrap_or_else(|| "—".to_owned())
+    v.map(|v| format!("{v:.*}{unit}", decimals)).unwrap_or_else(dash)
 }
 
+/// What stands where nothing is known.
+pub const NO_VALUE: &str = "-";
+
 pub fn dash() -> String {
-    "—".to_owned()
+    NO_VALUE.to_owned()
 }
 
 /// A value that costs something to find out: made once and kept for so many seconds.
@@ -505,7 +508,7 @@ pub fn stat_rows(ui: &mut Ui, id: &str, columns: usize, items: &[(String, String
     const GAP: egui::Vec2 = vec2(14.0, 8.0);
     // what a dash stands for on Windows comes with the next reading or with more rights; Linux
     // never tells it
-    let known = |(_, value): &&(String, String)| cfg!(windows) || !value.chars().all(|c| matches!(c, '\u{2014}' | '/' | ' '));
+    let known = |(_, value): &&(String, String)| cfg!(windows) || !value.chars().all(|c| matches!(c, '-' | '/' | ' '));
     let items: Vec<&(String, String)> = items.iter().filter(known).collect();
     if items.is_empty() || most_rows == 0 {
         return;
@@ -1481,7 +1484,7 @@ pub struct FlowLink {
     pub from: usize,
     pub to: usize,
     pub label: String,
-    /// 0..1 — drives glow intensity and particle speed; None = not measured (dim, no particles).
+    /// 0..1: drives glow intensity and particle speed; None = not measured (dim, no particles).
     pub intensity: Option<f32>,
     pub color: Color32,
 }

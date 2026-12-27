@@ -482,6 +482,8 @@ pub struct Snapshot {
     pub fan_turns: Option<[u16; 2]>,
     pub thermal: Vec<ThermalZone>,
     pub processes: Vec<ProcSample>,
+    /// When the processes were read; between two readings the list stays the same.
+    pub processes_at: f64,
     pub system: SystemCounters,
     /// Every counter the sampler read, as "\\Set(instance)\\Counter" -> value.
     pub raw: Vec<(String, f64)>,

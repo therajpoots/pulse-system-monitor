@@ -1,4 +1,4 @@
-//! CPU benchmark: hexadecimal digits of π with the Bailey–Borwein–Plouffe
+//! CPU benchmark: hexadecimal digits of π with the Bailey-Borwein-Plouffe
 //! digit-extraction formula (every digit is computed independently, so the
 //! same work runs on one thread and on all of them), plus the FP32 FMA
 //! throughput of one core and of all cores.

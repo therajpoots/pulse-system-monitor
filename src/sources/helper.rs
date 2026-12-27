@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 #[cfg(windows)]
-use super::command;
+use super::{command, mend, wincheck};
 use super::{charge, firewall, firmware, keeper, startup, win};
 
 /// What the helper does, straight from its command line. Returns the exit code: 0 or the
@@ -42,6 +42,15 @@ fn task(args: &[String]) -> Result<(), u32> {
         }
         ["charge", "release"] => charge::release(),
         ["starts"] => crate::starts::write_slow(),
+        // dead entries of the registry, each as its list and its name
+        #[cfg(windows)]
+        ["take-out", ref entries @ ..] if !entries.is_empty() && entries.len() % 2 == 0 => {
+            let read = |pair: &[&str]| wincheck::List::from_key(pair[0]).map(|list| (list, pair[1].to_owned()));
+            mend::take_out(&entries.chunks_exact(2).map(read).collect::<Option<Vec<_>>>().ok_or(INVALID)?)
+        }
+        // the repairs that Windows has on board; the exit code carries their results
+        #[cfg(windows)]
+        ["mend", tools] => Err(mend::run(tools)),
         // needs no rights, but a process of its own: it sits down in the terminal of the program
         #[cfg(windows)]
         ["signal", pid, which] => command::signal_from_here(pid.parse().map_err(|_| INVALID)?, command::Signal::from_key(which).ok_or(INVALID)?),
@@ -104,6 +113,15 @@ fn ask(_owner: isize, args: &[String]) -> Result<(), Failure> {
 /// rights. Blocks until it is answered. `owner` is the window the question belongs to.
 #[cfg(windows)]
 fn ask(owner: isize, args: &[String]) -> Result<(), Failure> {
+    match ask_for_code(owner, args, 60_000)? {
+        0 => Ok(()),
+        code => Err(failure(args, code)),
+    }
+}
+
+/// The code the helper ended with, after `patience` milliseconds at the latest, or why it did not begin.
+#[cfg(windows)]
+fn ask_for_code(owner: isize, args: &[String], patience: u32) -> Result<u32, Failure> {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
@@ -111,7 +129,7 @@ fn ask(owner: isize, args: &[String]) -> Result<(), Failure> {
     /// Windows' code for "the user said no".
     const CANCELLED: u32 = 1223;
     if may(args) {
-        return task(args).map_err(|code| failure(args, code));
+        return Ok(task(args).err().unwrap_or(0));
     }
     let exe = std::env::current_exe().map_err(|e| Failure::words(&e.to_string()))?;
     let line: Vec<String> = std::iter::once("--helper").chain(args.iter().map(String::as_str)).map(quote).collect();
@@ -138,15 +156,11 @@ fn ask(owner: isize, args: &[String]) -> Result<(), Failure> {
         if run.hProcess == 0 {
             return Err(Failure::words("Windows did not say how it went."));
         }
-        let ended = WaitForSingleObject(run.hProcess, 60_000) == WAIT_OBJECT_0;
+        let ended = WaitForSingleObject(run.hProcess, patience) == WAIT_OBJECT_0;
         let mut code = 0u32;
         GetExitCodeProcess(run.hProcess, &mut code);
         CloseHandle(run.hProcess);
-        match (ended, code) {
-            (true, 0) => Ok(()),
-            (true, code) => Err(failure(args, code)),
-            _ => Err(Failure::words("The helper did not finish within a minute.")),
-        }
+        if ended { Ok(code) } else { Err(Failure::words("The helper did not finish in time.")) }
     }
 }
 
@@ -226,6 +240,16 @@ impl Job {
                 state.running = None;
             }
         }
+    }
+
+    /// Work with administrator rights that takes its time, up to three hours. `after` makes the words for
+    /// it out of the code the helper ended with, or hears why it did not begin.
+    #[cfg(windows)]
+    pub fn start_long(&self, ctx: &egui::Context, args: &[&str], what: &str, after: impl FnOnce(Result<u32, String>) -> Result<String, String> + Send + 'static) {
+        // asked for here: only the thread of the window knows it
+        let owner = win::active_window();
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        self.run(ctx, what, move || after(ask_for_code(owner, &args, 3 * 3_600_000).map_err(|why| why.words)));
     }
 
     /// Anything else that takes a moment: `work` returns the words for it, whether it worked or not.
@@ -329,5 +353,8 @@ mod tests {
         assert_eq!(run(&["charge", "more"]), INVALID as i32);
         assert_eq!(run(&["signal", "x", "interrupt"]), INVALID as i32);
         assert_eq!(run(&["signal", "12", "kill"]), INVALID as i32);
+        assert_eq!(run(&["take-out", "nowhere", "x"]), INVALID as i32);
+        assert_eq!(run(&["take-out", "start-user"]), INVALID as i32);
+        assert_eq!(run(&["mend", "everything"]), INVALID as i32);
     }
 }

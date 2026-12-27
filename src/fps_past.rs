@@ -434,7 +434,7 @@ fn details(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, data
     let (icon, color, text) = verdict(s, &before);
     notice(ui, icon, color, &text);
 
-    let form = |v: Option<f32>| v.map_or("\u{2014}".to_owned(), rate);
+    let form = |v: Option<f32>| v.map_or(crate::widgets::dash(), rate);
     let late = s.stutters_per_min();
     let tiles = [
         (form(s.average()), "average fps", GREEN, "All frames of the session by the time it drew.".to_owned()),

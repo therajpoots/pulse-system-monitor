@@ -974,7 +974,7 @@ fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
                 ui.label(RichText::new("measuring…").size(10.5).color(DIM()));
             }
             None => {
-                ui.add(egui::Label::new(RichText::new("The test computes hexadecimal digits of π one by one (Bailey–Borwein–Plouffe): first on one thread, then on every thread, each for the chosen time. Later digits cost more series terms, so the term rate is the score that scales with cores.").size(10.5).color(DIM())).wrap());
+                ui.add(egui::Label::new(RichText::new("The test computes hexadecimal digits of π one by one (Bailey-Borwein-Plouffe): first on one thread, then on every thread, each for the chosen time. Later digits cost more series terms, so the term rate is the score that scales with cores.").size(10.5).color(DIM())).wrap());
             }
         }
     });
@@ -1035,7 +1035,7 @@ fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
                 result_bar(ui, "cpu_conv", "convolution", conv, max, &format!("{conv:.0} GFLOPS"), GREEN, px("ai_conv_gflops"), ages.of(Test::CpuAi));
                 if peak > 0.0 {
                     result_bar(ui, "cpu_aipeak", "FMA peak · all cores", peak, max, &format!("{peak:.0} GFLOPS"), DIM(), None, None);
-                    ui.label(RichText::new(format!("the matrix multiply reaches {:.0} % of the FMA peak — the rest is memory traffic, the usual gap between a kernel and the peak", 100.0 * gemm / peak)).size(10.0).color(MUTED()));
+                    ui.label(RichText::new(format!("the matrix multiply reaches {:.0} % of the FMA peak. The rest is memory traffic, the usual gap between a real program and the peak", 100.0 * gemm / peak)).size(10.0).color(MUTED()));
                 }
             }
             _ => idle_card(ui, Kind::Cpu, "", "The kernels behind training and inference: a 512×512×512 FP32 matrix multiply, a 3×3 convolution layer and an MLP forward pass (batch 64), all threads."),
@@ -1084,7 +1084,7 @@ fn cpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
                 let amax = an.max(a1).max(1.0);
                 result_bar(ui, "cpu_audio1", "audio · 2048-FFT band coder · 1 thread", a1, amax, &format!("×{a1:.0} realtime"), PURPLE, px("audio_single_x"), ages.of(Test::CpuAudio));
                 result_bar(ui, "cpu_audion", "audio · all threads", an, amax, &format!("×{an:.0} realtime"), PINK, px("audio_multi_x"), ages.of(Test::CpuAudio));
-                ui.label(RichText::new("These are the compute-heavy stages of an encoder (colour conversion, DCT, quantisation / windowed FFT and bit allocation) written here in Rust — comparable between machines, not the speed of a specific codec.").size(10.0).color(DIM()));
+                ui.label(RichText::new("These are the compute-heavy stages of an encoder (colour conversion, DCT, quantisation / windowed FFT and bit allocation) written here in Rust. They compare one PC with another; they are not the speed of a certain codec.").size(10.0).color(DIM()));
             }
             _ => idle_card(ui, Kind::Cpu, "", "The transform stages of a video encoder on 1920×1080 frames and of a transform audio coder on 48 kHz stereo, written in plain Rust: how fast this CPU would encode in software."),
         }
@@ -1633,7 +1633,7 @@ fn web_section(ui: &mut Ui, cx: &TabCtx, results: &benchmarks::Results, previous
                 tag_row(ui, &[verdict, (&format!("server {}", r.server), DIM())]);
             }
             None => {
-                ui.label(RichText::new("Ping, jitter and loss to 1.1.1.1, the time the system resolver needs for a lookup, and the time to the first byte of an HTTPS response — the numbers behind \"the internet feels slow\" when the speed itself is fine.").size(10.5).color(DIM()));
+                ui.label(RichText::new("Ping, jitter and loss to 1.1.1.1, the time the system resolver needs for a lookup, and the time to the first byte of an HTTPS response: the numbers behind \"the internet feels slow\" when the speed itself is fine.").size(10.5).color(DIM()));
             }
         }
     });
@@ -1877,7 +1877,7 @@ pub fn memory_spec_card(flow: &mut Flow, cx: &TabCtx) {
                     v.push(format!("{:.2} V", m.configured_mv as f32 / 1000.0));
                 }
                 if m.min_mv > 0 || m.max_mv > 0 {
-                    v.push(format!("({:.2}–{:.2} V)", m.min_mv as f32 / 1000.0, m.max_mv as f32 / 1000.0));
+                    v.push(format!("({:.2} to {:.2} V)", m.min_mv as f32 / 1000.0, m.max_mv as f32 / 1000.0));
                 }
                 v.join(" ")
             };

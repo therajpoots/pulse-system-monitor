@@ -62,7 +62,7 @@ pub fn space_before(unit: &str) -> &'static str {
 
 pub fn format_value(v: f32, unit: &str, decimals: usize) -> String {
     if v.is_nan() {
-        return "—".to_owned();
+        return crate::widgets::dash();
     }
     // nobody wants to read "-0.00"
     let v = if v.abs() < 0.5 * 0.1f32.powi(decimals as i32) { 0.0 } else { v };

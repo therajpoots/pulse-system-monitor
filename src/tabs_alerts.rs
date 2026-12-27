@@ -122,6 +122,7 @@ fn tab_of(rule: &str) -> Option<(Tab, &'static str)> {
         "net_down" | "lan_new" => (Tab::Network, "Network"),
         "camera" | "microphone" | "suspect" => (Tab::Privacy, "Privacy"),
         "gpu_reset" | "hw_error" | "crash" | "health_report" => (Tab::Reliability, "Reliability"),
+        "windows" => (Tab::Windows, "Windows health"),
         _ => return None,
     })
 }

@@ -106,7 +106,11 @@ fn heading(ui: &mut Ui, text: &str) {
 fn general(flow: &mut Flow, cx: &TabCtx, state: &mut TabState, view: &mut View) {
     let limit = tray::AVAILABLE && crate::charge_card::offered(cx, state);
     flow.card(|ui| start_and_close(ui, &mut state.settings, view, limit));
-    flow.card(|ui| state.actions.open_update |= update_panel::card(ui, &mut state.settings));
+    flow.card(|ui| match update_panel::card(ui, &mut state.settings) {
+        Some(update_panel::Wish::Update) => state.actions.open_update = true,
+        Some(update_panel::Wish::Notes) => state.actions.open_notes = true,
+        None => {}
+    });
     flow.card(|ui| {
         let st = &mut state.settings;
         section_icon(ui, Icon::Pulse, "READINGS AND MOVEMENT", None);

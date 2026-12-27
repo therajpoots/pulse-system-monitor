@@ -32,6 +32,8 @@ pub enum More {
     Leaks,
     /// The note of a Pulse that has ended by itself.
     Fault,
+    /// The page Windows health.
+    Windows,
 }
 
 #[derive(Clone, Debug)]
@@ -103,7 +105,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
             let util = n.gpu_util.unwrap_or(0) as f32;
             if let (Some(temp), Some(limit)) = (n.temp, n.temp_slowdown) {
                 if temp + 3 >= limit {
-                    r.push(Severity::Crit, "GPU", format!("{short}: at thermal slowdown"), format!("{temp} °C vs slowdown threshold {limit} °C — clocks are being cut; check airflow / dust / fan."));
+                    r.push(Severity::Crit, "GPU", format!("{short}: at thermal slowdown"), format!("{temp} °C, and it slows down at {limit} °C. The clocks are being cut: look at airflow, dust and the fan."));
                 } else if temp as f32 >= t.gpu_hot_c {
                     r.push(Severity::Warn, "GPU", format!("{short}: running hot"), format!("{temp} °C (slowdown at {limit} °C, warning threshold {:.0} °C).", t.gpu_hot_c));
                 }
@@ -111,7 +113,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
             if let Some(list) = &n.throttle {
                 for (label, severity) in list {
                     match *severity {
-                        2 => r.push(Severity::Crit, "GPU", format!("{short}: hardware throttle — {label}"), format!("Driver reports {label}; clocks {}/{} MHz.", n.clk_graphics.unwrap_or(0), n.max_clk_graphics.unwrap_or(0))),
+                        2 => r.push(Severity::Crit, "GPU", format!("{short}: hardware throttle, {label}"), format!("Driver reports {label}; clocks {}/{} MHz.", n.clk_graphics.unwrap_or(0), n.max_clk_graphics.unwrap_or(0))),
                         1 if util >= 60.0 => r.push(
                             Severity::Warn,
                             "GPU",
@@ -139,7 +141,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
                 if total > 0 {
                     let frac = used as f64 / total as f64;
                     if frac >= 0.97 {
-                        r.push(Severity::Crit, "GPU", format!("{short}: VRAM full"), format!("{} of {} used ({:.0}%) — CUDA out-of-memory imminent; reduce batch size / model size.", fmt_gib(used), fmt_gib(total), frac * 100.0));
+                        r.push(Severity::Crit, "GPU", format!("{short}: VRAM full"), format!("{} of {} used ({:.0}%). CUDA will soon run out of memory: use a smaller batch or a smaller model.", fmt_gib(used), fmt_gib(total), frac * 100.0));
                     } else if frac >= t.gpu_vram_warn_pct as f64 / 100.0 {
                         r.push(Severity::Warn, "GPU", format!("{short}: VRAM nearly full"), format!("{} of {} used ({:.0}%).", fmt_gib(used), fmt_gib(total), frac * 100.0));
                     }
@@ -149,27 +151,27 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
             if !cuda_procs.is_empty() {
                 let cpu_util = cpu.load.unwrap_or(0.0);
                 if util < t.gpu_starved_util_pct && cpu_util >= 80.0 {
-                    r.push(Severity::Warn, "GPU", format!("{short}: GPU starved — CPU-bound pipeline"), format!("CUDA process attached but kernels active only {util:.0}% while CPU is at {cpu_util:.0}% — data loading / preprocessing is the bottleneck (more DataLoader workers, pinned memory, pre-tokenise)."));
+                    r.push(Severity::Warn, "GPU", format!("{short}: the GPU waits for the processor"), format!("CUDA process attached but kernels active only {util:.0}% while the CPU is at {cpu_util:.0}%. Loading and preparing the data is the bottleneck (more DataLoader workers, pinned memory, tokenise beforehand)."));
                 } else if util < 25.0 {
                     let disk = snap.disks.iter().find(|d| d.name == "_Total");
                     let disk_busy = disk.and_then(|d| d.busy_pct).unwrap_or(0.0);
-                    let hint = if disk_busy > 60.0 { "disk is busy — the input pipeline is I/O bound" } else { "waiting on host sync, small batches, or an idle session" };
+                    let hint = if disk_busy > 60.0 { "the drive is busy, the data does not come fast enough" } else { "waiting on host sync, small batches, or an idle session" };
                     r.push(Severity::Info, "GPU", format!("{short}: CUDA process idle-ish"), format!("Kernels active {util:.0}% with {} CUDA process(es); {hint}.", cuda_procs.len()));
                 }
                 if let Some(m) = n.mem_util {
                     if m >= 90 && util >= 85.0 {
-                        r.push(Severity::Info, "GPU", format!("{short}: memory-bandwidth bound"), format!("Memory controller {m}% busy with kernels {util:.0}% active — larger batches won't help; use mixed precision / fused ops."));
+                        r.push(Severity::Info, "GPU", format!("{short}: memory-bandwidth bound"), format!("Memory controller {m}% busy with kernels {util:.0}% active. Larger batches will not help; mixed precision and fused operations do."));
                     }
                 }
             }
             if let (Some(g), Some(w), Some(mg), Some(mw)) = (n.pcie_gen, n.pcie_width, n.pcie_max_gen, n.pcie_max_width) {
                 if (g < mg || w < mw) && util >= 50.0 {
-                    r.push(Severity::Info, "GPU", format!("{short}: PCIe link below maximum"), format!("Running Gen{g} x{w} (max Gen{mg} x{mw}) under load — normal power saving unless host-GPU copies dominate."));
+                    r.push(Severity::Info, "GPU", format!("{short}: PCIe link below maximum"), format!("Running Gen{g} x{w} (max Gen{mg} x{mw}) under load. This is normal power saving, unless copies between memory and GPU dominate."));
                 }
             }
             if let Some(v) = n.violation_reliability_pct {
                 if v >= 1.0 {
-                    r.push(Severity::Warn, "GPU", format!("{short}: reliability clock limit active"), format!("Reliability performance policy limited clocks {v:.0}% of the interval — the driver is protecting the silicon."));
+                    r.push(Severity::Warn, "GPU", format!("{short}: reliability clock limit active"), format!("Reliability performance policy limited the clocks {v:.0}% of the time: the driver protects the chip."));
                 }
             }
         } else if let Some(load) = gpu.load {
@@ -182,13 +184,13 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
     // ---- CPU ----
     if let Some(u) = cpu.load {
         if u >= t.cpu_saturated_pct {
-            let top = snap.processes.first().map(|p| format!(" — top: {} {:.0}%", p.name, p.cpu_pct)).unwrap_or_default();
+            let top = snap.processes.first().map(|p| format!(". Most of it: {} {:.0}%", p.name, p.cpu_pct)).unwrap_or_default();
             r.push(Severity::Warn, "CPU", "CPU saturated", format!("The cores are busy {u:.0}% of the time{top}."));
         }
     }
     if let (Some(irq), Some(dpc)) = (cpu.interrupt, cpu.dpc) {
         if irq + dpc >= t.cpu_irq_dpc_pct {
-            r.push(Severity::Warn, "CPU", "High interrupt / DPC time", format!("Interrupt {irq:.1}% + DPC {dpc:.1}% of CPU time — a driver (network, audio, GPU) is misbehaving; check with LatencyMon."));
+            r.push(Severity::Warn, "CPU", "High interrupt / DPC time", format!("Interrupt {irq:.1}% + DPC {dpc:.1}% of CPU time. A driver (network, audio, GPU) is misbehaving; LatencyMon shows which."));
         }
     }
     if let (Some(clock), Some(base), Some(load)) = (cpu.freq_mhz, cpu.base_mhz, cpu.load) {
@@ -222,7 +224,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
     for z in &snap.thermal {
         if let Some(p) = z.passive_limit {
             if p < 100.0 {
-                r.push(Severity::Warn, "Thermal", format!("Passive cooling active on zone {}", z.name), format!("{} zone at {} with passive limit {p:.0}% — firmware is throttling to cool down.", z.friendly, z.temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(|| "?".to_owned())));
+                r.push(Severity::Warn, "Thermal", format!("Passive cooling active on zone {}", z.name), format!("{} zone at {} with passive limit {p:.0}%. The firmware slows the PC down to cool it.", z.friendly, z.temp_c.map(|t| format!("{t:.0} °C")).unwrap_or_else(|| "?".to_owned())));
             }
         }
         if let Some(temp) = z.temp_c {
@@ -250,18 +252,18 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
     if mem.commit_limit > 0 {
         let frac = mem.commit_total as f64 / mem.commit_limit as f64;
         if frac >= t.commit_warn_pct as f64 / 100.0 {
-            r.push(Severity::Warn, "Memory", "Commit charge near limit", format!("{} of {} committed ({:.0}%) — allocations will start failing; enlarge the pagefile or close apps.", fmt_gib(mem.commit_total), fmt_gib(mem.commit_limit), frac * 100.0));
+            r.push(Severity::Warn, "Memory", "Commit charge near limit", format!("{} of {} promised to programs ({:.0}%). At 100 % programs fail: close some, or allow Windows a larger page file.", fmt_gib(mem.commit_total), fmt_gib(mem.commit_limit), frac * 100.0));
         }
     }
     if let Some(h) = mem.hard_faults_ps {
         if h >= t.hard_faults_ps {
-            r.push(Severity::Warn, "Memory", "Heavy paging", format!("{h:.0} hard page faults/s — the working set does not fit in RAM."));
+            r.push(Severity::Warn, "Memory", "Heavy paging", format!("{h:.0} hard page faults/s: what the programs use does not fit into the memory."));
         }
     }
     for p in &snap.processes {
         if let Some(g) = p.private_growth {
             if g as f32 > t.leak_mb_per_10min * 1_048_576.0 && p.growth_span_s >= 120.0 {
-                r.push(Severity::Info, "Memory", format!("{} is growing", p.name), format!("+{} private bytes in {} (now {}) — possible leak or a still-loading workload.", fmt_bytes(g as u64), fmt_duration(p.growth_span_s as f64), fmt_bytes(p.private_bytes)));
+                r.push(Severity::Info, "Memory", format!("{} is growing", p.name), format!("+{} private bytes in {} (now {}). Either a leak, or it is still loading.", fmt_bytes(g as u64), fmt_duration(p.growth_span_s as f64), fmt_bytes(p.private_bytes)));
             }
         }
         if p.handles >= 100_000 {
@@ -288,7 +290,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
         };
         if let Some(l) = latency {
             if l >= t.disk_latency_ms * 3.0 && d.name != "_Total" {
-                r.push(Severity::Crit, "Storage", format!("{label}: very slow I/O"), format!("{l:.0} ms average request time — failing drive, USB disk, or saturated queue ({:.1}).", d.queue.unwrap_or(0.0)));
+                r.push(Severity::Crit, "Storage", format!("{label}: very slow I/O"), format!("{l:.0} ms per request on average: a failing drive, a USB drive, or a full queue ({:.1}).", d.queue.unwrap_or(0.0)));
             } else if l >= t.disk_latency_ms && d.name != "_Total" {
                 r.push(Severity::Warn, "Storage", format!("{label}: high latency"), format!("{l:.1} ms average request time, queue {:.1}.", d.queue.unwrap_or(0.0)));
             }
@@ -367,7 +369,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
     }
     if let (Some(seg), Some(re)) = (snap.system.tcp_segments_ps, snap.system.tcp_retransmits_ps) {
         if seg > 50.0 && re / seg >= 0.05 {
-            r.push(Severity::Warn, "Network", "TCP retransmissions high", format!("{re:.1} of {seg:.0} segments/s retransmitted ({:.0}%) — lossy link.", re / seg * 100.0));
+            r.push(Severity::Warn, "Network", "TCP retransmissions high", format!("{re:.1} of {seg:.0} segments/s sent again ({:.0}%): the connection loses data.", re / seg * 100.0));
         }
     }
 
@@ -379,7 +381,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
         }
         if let Some(rate) = b.rate_mw {
             if rate < -45_000 {
-                r.push(Severity::Info, "Power", "High system draw on battery", format!("{:.1} W — expect short runtime; GPU work on battery is also clock-limited.", -rate as f32 / 1000.0));
+                r.push(Severity::Info, "Power", "High system draw on battery", format!("{:.1} W. The battery will not last long, and the GPU runs with lower clocks on battery.", -rate as f32 / 1000.0));
             }
         }
         if let Some(temp) = b.temperature_c {
@@ -452,7 +454,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
     // ---- system ----
     if let Some(up) = snap.system.uptime_s {
         if up >= 30.0 * 86_400.0 {
-            r.push(Severity::Info, "System", "Long uptime", format!("Up {} — a reboot clears driver/kernel fragmentation and applies pending updates.", fmt_duration(up)));
+            r.push(Severity::Info, "System", "Long uptime", format!("Up {}. A restart tidies up the memory of Windows and its drivers and finishes waiting updates.", fmt_duration(up)));
         }
     }
     if crate::theme::drawn_by_cpu() {
@@ -464,7 +466,7 @@ pub fn diagnose(snap: &Snapshot, info: &StaticInfo, t: &Thresholds) -> Vec<Findi
     }
     let recent_dumps: Vec<&(String, f64)> = info.minidumps.iter().filter(|(_, t)| snap.t_unix - t < 30.0 * 86_400.0).collect();
     if !recent_dumps.is_empty() {
-        r.push(Severity::Warn, "System", format!("{} crash dump(s) in the last 30 days", recent_dumps.len()), format!("Latest: {} ({} ago) in %SystemRoot%\\Minidump — open with WinDbg (!analyze -v) to find the faulting driver.", recent_dumps[0].0, fmt_duration(snap.t_unix - recent_dumps[0].1)));
+        r.push(Severity::Warn, "System", format!("{} crash dump(s) in the last 30 days", recent_dumps.len()), format!("Latest: {} ({} ago) in %SystemRoot%\\Minidump. WinDbg (!analyze -v) finds the driver behind it.", recent_dumps[0].0, fmt_duration(snap.t_unix - recent_dumps[0].1)));
     } else if !info.minidumps.is_empty() {
         r.push(Severity::Info, "System", format!("{} older crash dump(s) on disk", info.minidumps.len()), format!("Latest {} ago.", fmt_duration(snap.t_unix - info.minidumps[0].1)));
     }

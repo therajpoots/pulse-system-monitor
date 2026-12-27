@@ -50,6 +50,8 @@ pub mod lan;
 #[cfg(windows)]
 pub mod limit;
 #[cfg(windows)]
+pub mod mend;
+#[cfg(windows)]
 pub mod net;
 #[cfg(windows)]
 pub mod osd;
@@ -79,6 +81,8 @@ pub mod startup;
 pub mod stream;
 #[cfg(windows)]
 pub mod win;
+#[cfg(windows)]
+pub mod wincheck;
 
 #[cfg(not(windows))]
 pub mod linux;

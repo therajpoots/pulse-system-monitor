@@ -511,7 +511,11 @@ fn run(shared: Arc<Mutex<Shared>>, interval_ms: Arc<AtomicU64>, ctx: egui::Conte
         let interval_now = interval_ms.load(Ordering::Relaxed);
         let lean = flags.lean.load(Ordering::Relaxed);
         // in the background and in widget-only mode the expensive tiers are read far less often
-        let heavy_every = ((if lean { lean_heavy_ms } else { 2000 }) / interval_now.max(250)).max(1);
+        #[cfg(windows)]
+        let hurry = crate::optimize::needs_processes();
+        #[cfg(not(windows))]
+        let hurry = false;
+        let heavy_every = ((if lean && !hurry { lean_heavy_ms } else { 2000 }) / interval_now.max(250)).max(1);
         let slow_every = ((if lean { 30_000 } else { 10_000 }) / interval_now.max(250)).max(1);
         let heavy = first || seq % heavy_every == 0;
         let slow = first || seq % slow_every == 0;
@@ -765,6 +769,8 @@ fn read_frames(
 #[derive(Default)]
 struct HeavyCache {
     processes: HashMap<String, ProcSample>,
+    /// When they were read, as the snapshots have it.
+    processes_at: f64,
     raw: Vec<(String, f64)>,
     /// Physical drive index -> health (refreshed every ~30 s).
     drive_health: HashMap<u32, Option<DriveHealth>>,
@@ -1086,6 +1092,7 @@ fn build_snapshot(
             heavy_cache.proc_prev.insert(r.pid, r);
         }
         heavy_cache.proc_table_at = Some(now_wall);
+        heavy_cache.processes_at = snap.t_unix;
         let mut used = HashMap::new();
         heavy_cache.thread_pct.clear();
         for (pid, thread, time) in win::thread_times(&heavy_cache.proc_buffer, &heavy_cache.drawing) {
@@ -1359,6 +1366,7 @@ fn build_snapshot(
     }
     processes.sort_by(|a, b| b.cpu_pct.partial_cmp(&a.cpu_pct).unwrap().then(b.ws_private.cmp(&a.ws_private)));
     snap.processes = processes;
+    snap.processes_at = heavy_cache.processes_at;
 
     stage("gpu-merge", &mut clock);
     // ---- power ----

@@ -95,16 +95,16 @@ pub(crate) fn tile(snap: &Snapshot, settings: &UserSettings) -> (String, String,
     let fps = &snap.fps;
     if !fps.running {
         return if fps.needs_admin {
-            words("\u{2014}", "needs administrator", "FPS tab - relaunch")
+            words(crate::widgets::NO_VALUE, "needs administrator", "FPS tab - relaunch")
         } else {
             words("off", "FPS capture off", "enable in FPS tab")
         };
     }
     let Some(main) = target(snap, settings) else {
         return if fps.heard {
-            words("\u{2014}", "nothing draws now", "start a game")
+            words(crate::widgets::NO_VALUE, "nothing draws now", "start a game")
         } else {
-            words("\u{2014}", "no frame reported", "still listening")
+            words(crate::widgets::NO_VALUE, "no frame reported", "still listening")
         };
     };
     let first = match main.low_1pct() {
@@ -686,7 +686,7 @@ fn hero(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, rows: &
             let paused = main.is_some_and(|p| p.paused.is_some());
             let ring = main.and_then(|p| view.color(&state.settings, &p.name)).filter(|_| !paused);
             let ring = ring.unwrap_or(if paused { MUTED() } else { GREEN });
-            let value = main.map_or("\u{2014}".to_owned(), |p| rate(p.fps));
+            let value = main.map_or(crate::widgets::dash(), |p| rate(p.fps));
             progress_ring(ui, 84.0, share, ring, &value, if paused { "paused" } else { "fps" });
             ui.add_space(6.0);
         }
@@ -1029,7 +1029,7 @@ fn details(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, row:
     notice(ui, icon, color, &text);
 
     let minute = &program.minute;
-    let number = |value: Option<f32>, form: &dyn Fn(f32) -> String| value.map_or("\u{2014}".to_owned(), form);
+    let number = |value: Option<f32>, form: &dyn Fn(f32) -> String| value.map_or(crate::widgets::dash(), form);
     let steady = program.steady();
     let color = row.color.unwrap_or(accent());
     // green is even, amber is what the eye notices

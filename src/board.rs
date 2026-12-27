@@ -256,7 +256,7 @@ fn overlaps(a: &Tile, b: &Tile) -> bool {
 /// Display arrangement for `cols` columns: tiles that do not fit the width wrap
 /// into the first free slot (like text), overlapping tiles are pushed down in
 /// reading order and everything floats up as far as it goes. `pinned` keeps
-/// that tile exactly where it is — the one being dragged — so the others flow
+/// that tile exactly where it is, the one being dragged, so the others flow
 /// around it. The saved layout itself is never changed by this.
 pub fn arrange(tiles: &mut [Tile], cols: usize, pinned: Option<usize>) {
     let cols = cols.max(1);
@@ -550,7 +550,7 @@ pub fn show(ui: &mut Ui, rect: Rect, kind: BoardKind, cx: &TabCtx, state: &mut T
         if editing {
             edited = edit_layer(ui, &grid, kind, &mut tiles, state, &mut remove);
         } else if tiles.is_empty() {
-            ui.painter().text(area.center(), Align2::CENTER_CENTER, "empty board — press the edit-layout button (pencil) to add tiles", FontId::proportional(13.0), MUTED());
+            ui.painter().text(area.center(), Align2::CENTER_CENTER, "This board is empty. Press the pencil to add tiles.", FontId::proportional(13.0), MUTED());
         }
     };
     // the dashboard never scrolls as a whole (its rows shrink to fit); the other

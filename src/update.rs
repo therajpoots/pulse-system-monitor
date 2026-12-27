@@ -357,6 +357,30 @@ pub fn start_new(args: &[String]) -> Result<(), String> {
     std::process::Command::new(exe).args(args).args(["--takeover", &std::process::id().to_string()]).spawn().map(|_| ()).map_err(|e| format!("The new version did not start: {e}"))
 }
 
+/// What one version brought, out of the list of changes that is built into the program.
+pub struct Edition {
+    pub version: String,
+    /// "2026-12-25"
+    pub day: String,
+    pub notes: String,
+}
+
+/// Every version up to this one, the newest first. Needs no internet.
+pub fn editions() -> &'static [Edition] {
+    static ALL: std::sync::OnceLock<Vec<Edition>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| read_editions(include_str!("../CHANGELOG.md")))
+}
+
+fn read_editions(text: &str) -> Vec<Edition> {
+    let part = |part: &str| {
+        let (head, notes) = part.split_once('\n').unwrap_or((part, ""));
+        let (version, day) = head.split_once(" - ").unwrap_or((head, ""));
+        numbers(version)?;
+        Some(Edition { version: version.trim().to_owned(), day: day.trim().to_owned(), notes: notes.trim().to_owned() })
+    };
+    text.split("\n## ").skip(1).filter_map(part).collect()
+}
+
 /// A line of the notes as it is shown: its rank and the words without marks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Line {
@@ -411,6 +435,17 @@ mod tests {
         }
         // this copy was not installed by a package manager
         assert_eq!(package_line(), None);
+    }
+
+    #[test]
+    fn the_notes_of_every_version_are_there() {
+        let all = editions();
+        assert_eq!(all[0].version, VERSION, "the list of changes begins with this version");
+        assert!(all.len() >= 10 && all.windows(2).all(|pair| is_newer(&pair[0].version, &pair[1].version)));
+        assert!(all.iter().all(|edition| edition.day.len() == 10 && !lines(&edition.notes).is_empty()));
+        let two = read_editions("# What is new\r\n\r\n## 1.2.0 - 2027-01-02\r\n\r\nWords\r\n- one\r\n\r\n## 1.1.0 - 2027-01-01\r\n- two\r\n## Thanks\r\nto all");
+        assert_eq!(two.len(), 2);
+        assert_eq!((two[0].version.as_str(), two[0].day.as_str(), two[0].notes.as_str()), ("1.2.0", "2027-01-02", "Words\r\n- one"));
     }
 
     #[test]

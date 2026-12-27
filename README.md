@@ -37,6 +37,8 @@ Pulse is a performance monitor for Windows and Linux in the place of five separa
 | How a game ran yesterday or last week | no | yes, every session with its curve |
 | Stop charging at 50 % (or any level) and run from the charger | no | yes, where the laptop's firmware allows it |
 | Shut down when a download, a render or the night is over | no | yes |
+| What is broken in Windows, and a button that repairs it | no | yes |
+| Take memory back from programs nobody uses | no | yes, and it says how much came free |
 | Time spent in every program and on every website | no | yes, and it stays on your PC |
 | Which program used the camera or the microphone, and when | no | yes, with a message the moment one starts |
 | Your other PCs and servers in the same window | no | yes, directly in your own network, without a cloud |
@@ -189,7 +191,7 @@ sudo apt install ./pulse-linux-amd64.deb
 
 It runs on x86-64 distributions since about 2018 (glibc 2.28 or later) under X11 and Wayland, and needs no root. The pages are the same as on Windows: graphics card, processor, memory, drives, network, history, load monitoring, alerts, processes, screen time, disk map, cleaner, profiles and benchmarks. NVIDIA cards need NVIDIA's own driver; load and temperature of AMD cards come from the kernel.
 
-What Linux does not have yet: FPS and the overlay, the benchmark and the best clock of the graphics card, the reliability page, the leak finder, signatures of programs, blocking a program from the internet and the traffic of each program. Limits work for processor and memory, through systemd. Screen time needs X11, Hyprland or Sway, because other Wayland desktops do not tell which window is in front.
+What Linux does not have yet: FPS and the overlay, the benchmark and the best clock of the graphics card, the reliability page, Windows health and Optimize, the leak finder, signatures of programs, blocking a program from the internet and the traffic of each program. Limits work for processor and memory, through systemd. Screen time needs X11, Hyprland or Sway, because other Wayland desktops do not tell which window is in front.
 
 Settings and history lie in `~/.local/share/pulse`, or in a folder `Pulse-data` next to the program if you make one there.
 
@@ -259,6 +261,22 @@ A line from your PC to every place in the world it talks to. Green light is data
 
 ![Lines from the PC to servers all over the world](docs/world-map.gif)
 
+### Windows health: what is broken, and the button that repairs it
+
+Which programs crash and why, which DLL is missing and which package of Microsoft brings it, whether Windows' own files are whole, which updates fail, what in the registry points to programs that are gone, and whether virus scanner, firewall, updates and encryption are on. Every finding says in plain words what it means and what helps, and most of them have the button for it.
+
+The repairs are those that Windows has on board: compare and replace system files, check the file system, begin Windows Update with an empty store, set the network back. Windows asks once, a restore point comes first, and you can go on working. Before a dead entry leaves the registry, a copy is saved that brings it back with a double click.
+
+![Findings with what helps, a repair of Windows' files, and dead entries that are taken out](docs/windows-health.gif)
+
+### Optimize: room and pace for the program in front
+
+**Memory:** Pulse shows which programs hold memory although you have not used them for five minutes. One click takes it back, and Pulse measures how much really came free. If you like, it does that by itself when the memory gets tight.
+
+**Processor:** while it is busy, programs in the background step back, so that the game or the program in front goes first. When it is calm they come forward again. Programs that play sound, the guards of games and Windows itself are never touched.
+
+![Memory of programs at rest is taken back](docs/optimize.gif)
+
 ### My PCs: all of them in one window
 
 The PC that trains, the one in the living room, the server in the cellar: click the name of your PC at the top left and add them. Load, temperatures, memory, a running GPU job with its loss and the time left, the busiest programs, and whatever Pulse finds wrong there. The PCs talk directly to each other in your own network or tunnel (Tailscale, WireGuard), sealed with a code. No account, no cloud, and another PC can only look, never change anything. Linux servers join with `pulse-system-monitor --share`.
@@ -319,7 +337,7 @@ Every value, second by second at first and minute by minute for a whole day, and
 
 ### Diagnosis: what is wrong with this PC
 
-59 rules look at heat, throttling, memory, drives, drivers, network and battery, and say in plain words what they found and what to do. The *Reliability* page reads what Windows wrote down about crashes, blue screens and failed updates.
+60 rules look at heat, throttling, memory, drives, drivers, network and battery, and say in plain words what they found and what to do. The *Reliability* page reads what Windows wrote down about crashes, blue screens and failed updates.
 
 ![Findings with their explanation](docs/diagnosis.gif)
 
@@ -392,6 +410,10 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 
 **Free some space.** *Clean > Scan the drive*, look through the list, *Clean selected*. *Disk map* shows the rest. *Clean by itself* on the same page does it on a schedule; the list below it shows what was removed and when.
 
+**Repair Windows.** *Windows health*: click a finding to read what it means, and press the button that belongs to it. For a general check tick the first two tools under *Repair* and press *Check and repair*. *Settings > General > Release notes* shows what is new in Pulse itself.
+
+**Give a game or a render more room.** *Optimize*: press *Take ... back*, or switch both *by itself* on. The right button of the mouse on a program makes Pulse leave it alone.
+
 **Make it yours.** The pencil in the title bar moves, resizes, adds and removes tiles. *Settings > Look* has the theme, colours and size.
 
 **Keep only the widget.** Close the window and choose *Keep the widget*: Pulse then reads much less and needs even less of the PC.
@@ -411,7 +433,7 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 | Option | What it does |
 |---|---|
 | `--widget`, `--board`, `--bar`, `--dashboard` | how Pulse starts |
-| `--tab gpu` | opens a page: overview, diagnosis, gpu, cpu, memory, storage, network, power, fps, training, history, screen, reliability, privacy, alerts, processes, clean, control, bench, system, settings |
+| `--tab gpu` | opens a page: overview, diagnosis, gpu, cpu, memory, storage, network, power, fps, training, history, screen, reliability, windows, privacy, alerts, processes, clean, optimize, control, bench, system, settings |
 | `--overlay`, `--settings`, `--network`, `--pcs` | opens that as well |
 | `--share` | shows this PC to your other PCs; on Linux without any window, for servers |
 | `--bench cpu,gpu` or `--bench all` | starts benchmarks: cpu, ram, storage, gpu, lan, web |
@@ -441,6 +463,10 @@ No. There is no account and no telemetry. Pulse uses the internet only for what 
 ### Does cleaning log me out of websites or programs?
 
 No. Only caches are removed. Cookies, logins, passwords, bookmarks and history are left alone.
+
+### Does a tidy registry or free memory make the PC faster?
+
+A tidy registry does not, whatever other programs promise. Pulse takes out entries that point to programs which are gone, because they cause error messages and slow sign-ins, and it says which ones. Memory helps only when it is tight: then the program in front no longer waits for the page file. With plenty of free memory there is nothing to gain, and Pulse says so.
 
 ### How much of my PC does Pulse need itself?
 

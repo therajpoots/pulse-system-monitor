@@ -13,9 +13,21 @@ use crate::widgets::*;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// What a click on the card in the settings asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wish {
+    /// The page with the new version.
+    Update,
+    /// What every version has brought.
+    Notes,
+}
+
 #[derive(Default)]
 pub struct Panel {
     popup: Popup,
+    notes: Popup,
+    /// The version whose notes are open; none is the newest one.
+    edition: Option<String>,
     /// The version that was offered since the start: it comes up by itself only once.
     offered: Option<String>,
     /// The same for the notification while no window is open.
@@ -48,7 +60,27 @@ impl Panel {
         None
     }
 
+    /// The notes of every version, whenever somebody wants to read them.
+    pub fn open_notes(&mut self, ctx: &egui::Context) {
+        self.edition = None;
+        self.notes.open(ctx);
+    }
+
+    fn show_notes(&mut self, ctx: &egui::Context) {
+        if !self.notes.is_open() {
+            return;
+        }
+        let edition = &mut self.edition;
+        let mut to_update = false;
+        self.notes.show(ctx, "release_notes_of_all", vec2(780.0, 600.0), false, |ui| to_update = notes_page(ui, edition));
+        if to_update {
+            self.notes.close();
+            self.popup.open(ctx);
+        }
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, set: &mut UserSettings) {
+        self.show_notes(ctx);
         if !self.popup.is_open() {
             return;
         }
@@ -179,6 +211,85 @@ fn page(ui: &mut Ui, set: &mut UserSettings, release: &Release, stage: &Stage) -
     over
 }
 
+/// All versions on the left, what the chosen one brought on the right. Returns true when the new version is
+/// wanted.
+fn notes_page(ui: &mut Ui, edition: &mut Option<String>) -> bool {
+    /// One line of the list on the left.
+    struct Row<'a> {
+        version: &'a str,
+        day: &'a str,
+        notes: &'a str,
+        sign: Option<(&'static str, Color32)>,
+    }
+    const LIST: f32 = 138.0;
+    const ROW: f32 = 40.0;
+    const FOOT: f32 = 34.0;
+    let newer = update::newer();
+    let fresh = newer.iter().map(|release| Row { version: &release.version, day: &release.day, notes: &release.notes, sign: Some(("new", AMBER)) });
+    let known = update::editions().iter().map(|edition| Row {
+        version: &edition.version,
+        day: &edition.day,
+        notes: &edition.notes,
+        sign: (edition.version == VERSION).then_some(("yours", GREEN)),
+    });
+    let rows: Vec<Row> = fresh.chain(known).collect();
+    let open = edition.as_ref().and_then(|wanted| rows.iter().position(|row| row.version == wanted)).unwrap_or(0);
+    ui.spacing_mut().item_spacing.y = 6.0;
+    ui.add_space(4.0);
+    section_icon(ui, Icon::Doc, "RELEASE NOTES", Some(&format!("you have {VERSION}")));
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), (ui.available_height() - FOOT).max(80.0)), Sense::hover());
+    let (list, text) = area.split_left_right_at_x(area.left() + LIST);
+
+    let mut left = ui.new_child(egui::UiBuilder::new().max_rect(list));
+    egui::ScrollArea::vertical().id_salt("versions").auto_shrink([false, false]).show(&mut left, |ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        for (n, row) in rows.iter().enumerate() {
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width() - 8.0, ROW), Sense::click());
+            let painter = ui.painter();
+            let back = if n == open { accent().gamma_multiply(0.16) } else if response.hovered() { HOVER() } else { faint(4) };
+            painter.rect_filled(rect, 7.0, back);
+            if n == open {
+                painter.rect_stroke(rect, 7.0, stroke(1.0, accent().gamma_multiply(0.7)), egui::StrokeKind::Inside);
+            }
+            painter.text(pos2(rect.left() + 10.0, rect.top() + 13.5), Align2::LEFT_CENTER, row.version, FontId::proportional(13.0), TEXT());
+            painter.text(pos2(rect.left() + 10.0, rect.top() + 28.5), Align2::LEFT_CENTER, row.day, FontId::proportional(10.0), DIM());
+            if let Some((sign, color)) = row.sign {
+                let words = painter.layout_no_wrap(sign.to_owned(), FontId::proportional(9.5), color);
+                let pill = Rect::from_min_size(pos2(rect.right() - words.size().x - 18.0, rect.top() + 6.0), vec2(words.size().x + 12.0, 15.0));
+                painter.rect_filled(pill, 7.5, color.gamma_multiply(0.15));
+                painter.galley(pos2(pill.left() + 6.0, pill.center().y - words.size().y / 2.0), words, color);
+            }
+            if named(response, &format!("Version {}", row.version)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                *edition = Some(row.version.to_owned());
+            }
+        }
+    });
+
+    let mut right = ui.new_child(egui::UiBuilder::new().max_rect(text.with_min_x(text.left() + 12.0)));
+    let row = &rows[open];
+    // every version begins at its first line
+    egui::ScrollArea::vertical().id_salt(("notes_of", row.version)).auto_shrink([false, false]).show(&mut right, |ui| {
+        ui.spacing_mut().item_spacing.y = 5.0;
+        for (rank, words) in update::lines(row.notes) {
+            note(ui, rank, &words);
+        }
+        ui.add_space(8.0);
+    });
+
+    let mut wanted = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
+        if newer.is_some() && action_button(ui, Some(Icon::Refresh), "Get the new version", accent(), true).clicked() {
+            wanted = true;
+        }
+        let page = format!("https://github.com/{}/releases", update::REPOSITORY);
+        if ghost_button(ui, Some(Icon::Globe), "On GitHub", accent()).on_hover_text(&page).clicked() {
+            win::shell_open(&page);
+        }
+    });
+    wanted
+}
+
 fn note(ui: &mut Ui, rank: Line, words: &str) {
     let (size, color, indent) = match rank {
         Line::Title => (12.5, TEXT(), 0.0),
@@ -208,9 +319,11 @@ pub fn title_pill(ui: &Ui, at: egui::Pos2, release: &Release) -> (f32, bool) {
     (rect.width(), response.clicked())
 }
 
-/// The card in the settings. Returns true when the page with the new version is wanted.
-pub fn card(ui: &mut Ui, set: &mut UserSettings) -> bool {
-    let mut open = false;
+/// The card in the settings.
+pub fn card(ui: &mut Ui, set: &mut UserSettings) -> Option<Wish> {
+    const NOTES: &str = "Release notes";
+    const WHAT: &str = "What this version and every one before it have brought";
+    let mut wish = None;
     let stage = update::stage();
     section_icon(ui, Icon::Refresh, "VERSION", Some(&format!("Pulse {VERSION}")));
     if package::from_store() {
@@ -218,12 +331,15 @@ pub fn card(ui: &mut Ui, set: &mut UserSettings) -> bool {
             ui.set_row_height(26.0);
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             status_pill(ui, "From the Microsoft Store", GREEN, false);
+            if ghost_button(ui, Some(Icon::Doc), NOTES, accent()).on_hover_text(WHAT).clicked() {
+                wish = Some(Wish::Notes);
+            }
             if ghost_button(ui, Some(Icon::Globe), "Open its page", accent()).clicked() {
                 win::shell_open(&package::store_page());
             }
         });
         small(ui, "The Store brings new versions by itself.");
-        return false;
+        return wish;
     }
     let newer = update::newer();
     let (words, color, alive) = match (&stage, &newer) {
@@ -241,15 +357,18 @@ pub fn card(ui: &mut Ui, set: &mut UserSettings) -> bool {
         if newer.is_some() {
             if action_button(ui, Some(Icon::Refresh), "See what is new\u{2026}", accent(), true).clicked() {
                 set.update_skip.clear();
-                open = true;
+                wish = Some(Wish::Update);
             }
         } else if ghost_button(ui, Some(Icon::Refresh), "Look now", accent()).clicked() {
             update::look(ui.ctx(), true);
+        }
+        if ghost_button(ui, Some(Icon::Doc), NOTES, accent()).on_hover_text(WHAT).clicked() {
+            wish = Some(Wish::Notes);
         }
     });
     if let (Stage::Failed(why), None) = (&stage, &newer) {
         notice(ui, Icon::Warn, AMBER, why);
     }
     switch_row(ui, &mut set.update_check, "Look for new versions", "Asks GitHub once a day for the newest release. Nothing about you or this PC is sent, and nothing is installed without your click.");
-    open
+    wish
 }
