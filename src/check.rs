@@ -729,8 +729,7 @@ pub fn drives(info: &StaticInfo, snap: &Snapshot) -> Vec<(About, Option<u64>)> {
         }
         seen.push(health.index);
         let spec = info.specs.disk(health.index);
-        let size = spec.and_then(|spec| spec.nvme.as_ref()).map(|nvme| nvme.capacity_bytes.min(u128::from(u64::MAX)) as u64).filter(|size| *size > 0);
-        drives.push((About::of(health, spec), size));
+        drives.push((About::of(health, spec), spec.and_then(|spec| spec.bytes())));
     }
     // a PC that only has such drives still shows them
     if drives.iter().any(|(about, _)| own(about)) {
@@ -757,7 +756,7 @@ pub fn parts(info: &StaticInfo, snap: &Snapshot, here: &Here) -> Vec<(String, St
         add("Graphics", format!("{}{own}", without_marks(&gpu.name)));
     }
     for (about, size) in drives(info, snap) {
-        let size = size.map(|size| format!("{:.0} GB, ", size as f64 / 1e9)).unwrap_or_default();
+        let size = size.map(|size| format!("{}, ", crate::drive_card::size_words(size))).unwrap_or_default();
         add("Drive", format!("{size}{}, {}", about.name, about.kind.label()));
     }
     for panel in here.panels.iter().filter(|panel| panel.link == Link::Inside) {

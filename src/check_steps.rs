@@ -1265,7 +1265,7 @@ impl Work {
             }
             Step::Drives => {
                 for (about, size) in check::drives(cx.info, cx.snap) {
-                    let size = size.map(|size| format!("{:.0} GB, ", size as f64 / 1e9)).unwrap_or_default();
+                    let size = size.map(|size| format!("{}, ", drive_card::size_words(size))).unwrap_or_default();
                     add(&about.name, format!("{size}{}; {}", about.signs().join(", "), about.verdict.words));
                     if let Some(hours) = about.hours {
                         add("In use", format!("{} hours", group_thousands(hours)));

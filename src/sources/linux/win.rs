@@ -186,6 +186,7 @@ impl Battery {
             full_charged_mwh: Self::energy(&folder, "full").filter(|v| *v > 0),
             cycle_count: number(folder.join("cycle_count")).map(|c| c as u32).filter(|c| *c > 0),
             relative_units: false,
+            made: Option::zip(number(folder.join("manufacture_year")), number(folder.join("manufacture_month"))).map(|(year, month)| (year as u16, month as u8)).filter(|(year, month)| *year > 2004 && (1..=12).contains(month)),
         };
         Some(Battery { folder, info })
     }
@@ -439,7 +440,9 @@ pub fn drive_health(index: u32) -> Option<DriveHealth> {
         temperature_c: sensor(&device, "temp1_input").filter(|t| *t > 0.0),
         warning_temp_c: limit("temp1_max"),
         critical_temp_c: limit("temp1_crit"),
+        // what a drive has counted is for root only
         nvme: None,
+        ata: None,
     })
 }
 

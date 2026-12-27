@@ -113,6 +113,8 @@ pub struct AtaIdentify {
     /// Generation of the link as it is now, and the most the drive can do; 0 when it does not say.
     pub speed_now: u32,
     pub speed_most: u32,
+    /// 0 when it does not say.
+    pub capacity_bytes: u64,
 }
 
 impl AtaIdentify {
@@ -128,7 +130,12 @@ impl AtaIdentify {
         let can = told(word(76)?);
         let speed_most = (1..=3).rev().find(|generation| can & (1 << generation) != 0).unwrap_or(0);
         let speed_now = u32::from(told(word(77)?) >> 1 & 7);
-        Some(AtaIdentify { rpm: told(word(217)?), speed_now: if speed_now <= 3 { speed_now } else { 0 }, speed_most })
+        let sectors = (100..104).rev().try_fold(0u64, |all, n| word(n).map(|part| all << 16 | u64::from(part)))?;
+        // sectors of another size than 512 bytes are told in words of two bytes
+        let large = word(106)?;
+        let sector = if large >> 14 == 1 && large & 1 << 12 != 0 { 2 * (u64::from(word(118)?) << 16 | u64::from(word(117)?)) } else { 512 };
+        let capacity_bytes = sectors.checked_mul(sector).filter(|bytes| (1 << 30..1 << 50).contains(bytes)).unwrap_or(0);
+        Some(AtaIdentify { rpm: told(word(217)?), speed_now: if speed_now <= 3 { speed_now } else { 0 }, speed_most, capacity_bytes })
     }
 }
 
@@ -140,6 +147,17 @@ pub struct DiskSpec {
     pub ata: Option<AtaIdentify>,
     /// Whether something in it turns; None when nobody says.
     pub turns: Option<bool>,
+    /// What the system says it holds, where the drive itself is not asked.
+    pub size: Option<u64>,
+}
+
+impl DiskSpec {
+    /// How much the drive holds, as it says itself.
+    pub fn bytes(&self) -> Option<u64> {
+        let nvme = self.nvme.as_ref().map(|nvme| nvme.capacity_bytes.min(u128::from(u64::MAX)) as u64);
+        let own = nvme.or(self.ata.as_ref().map(|ata| ata.capacity_bytes)).filter(|bytes| *bytes > 0);
+        own.or(self.size)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -311,7 +329,10 @@ mod tests {
         set(76, 0b1110);
         set(77, 0b0100);
         set(217, 5400);
-        assert_eq!(AtaIdentify::parse(&words), Some(AtaIdentify { rpm: 5400, speed_now: 2, speed_most: 3 }));
+        // 1,953,525,168 sectors: 1 TB
+        set(100, 0x6db0);
+        set(101, 0x7470);
+        assert_eq!(AtaIdentify::parse(&words), Some(AtaIdentify { rpm: 5400, speed_now: 2, speed_most: 3, capacity_bytes: 1_000_204_886_016 }));
         assert_eq!(AtaIdentify::parse(&[0; 512]), None);
         assert_eq!(AtaIdentify::parse(&[1; 100]), None);
     }

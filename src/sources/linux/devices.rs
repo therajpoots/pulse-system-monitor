@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::specs::{CacheLevel, DiskSpec, PciDevice, Topology};
+use crate::specs::{AtaIdentify, CacheLevel, DiskSpec, PciDevice, Topology};
 
 use super::{names, number, read, win};
 
@@ -127,7 +127,29 @@ fn parent_of(drive: &str) -> Option<String> {
 /// What a controller tells about itself is for root only, so that part stays empty.
 pub fn disk_specs(pci: &[PciDevice]) -> Vec<DiskSpec> {
     let find = |address: String| pci.iter().find(|device| device.instance_id == address).cloned();
-    win::drives().iter().enumerate().map(|(index, drive)| DiskSpec { index: index as u32, pci: parent_of(drive).and_then(find), turns: Some(turns(drive)), ..DiskSpec::default() }).collect()
+    let spec = |(index, drive): (usize, &String)| {
+        let turns = turns(drive);
+        let sata = sata_link(drive).map(|speed| AtaIdentify { rpm: if turns { 0 } else { 1 }, speed_now: speed, ..AtaIdentify::default() });
+        let size = number(format!("/sys/block/{drive}/size")).map(|sectors| sectors as u64 * 512);
+        DiskSpec { index: index as u32, pci: parent_of(drive).and_then(find), ata: sata, turns: Some(turns), size, ..DiskSpec::default() }
+    };
+    win::drives().iter().enumerate().map(spec).collect()
+}
+
+/// The generation of the link of a drive for SATA: its real path names the plug, ".../ata3/host2/...".
+fn sata_link(drive: &str) -> Option<u32> {
+    let real = std::fs::canonicalize(format!("/sys/block/{drive}")).ok()?.display().to_string();
+    let plug: u32 = real.split('/').find_map(|part| part.strip_prefix("ata")?.parse().ok())?;
+    Some(sata_generation(&read(format!("/sys/class/ata_link/link{plug}/sata_spd"))?))
+}
+
+fn sata_generation(speed: &str) -> u32 {
+    match speed.split_whitespace().next() {
+        Some("1.5") => 1,
+        Some("3.0") => 2,
+        Some("6.0") => 3,
+        _ => 0,
+    }
 }
 
 /// Whether a drive turns.
@@ -143,6 +165,7 @@ mod tests {
     fn lists_and_sizes_are_read() {
         assert_eq!((count_of("0-3,8"), count_of("5"), count_of("")), (5, 1, 0));
         assert_eq!((size_of("48K"), size_of("8192K"), size_of("16M"), size_of("")), (49_152, 8 << 20, 16 << 20, 0));
+        assert_eq!((sata_generation("6.0 Gbps"), sata_generation("<unknown>")), (3, 0));
         assert_eq!((generation("8.0 GT/s PCIe"), generation("16.0 GT/s PCIe"), generation("Unknown"), generation("")), (3, 4, 0, 0));
     }
 

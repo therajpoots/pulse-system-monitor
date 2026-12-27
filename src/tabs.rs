@@ -2202,7 +2202,7 @@ fn storage_tab(ui: &mut Ui, cx: &TabCtx) {
             );
             let about = d.health.as_ref().map(|health| (crate::drives::About::of(health, cx.info.specs.disk(health.index)), health.index));
             if let Some((about, index)) = &about {
-                let size = cx.info.specs.disk(*index).and_then(|spec| spec.nvme.as_ref()).map(|nvme| nvme.capacity_bytes.min(u128::from(u64::MAX)) as u64).filter(|size| *size > 0);
+                let size = cx.info.specs.disk(*index).and_then(|spec| spec.bytes());
                 crate::drive_card::strip(ui, about, size, d.busy_pct.unwrap_or(0.0) / 100.0);
                 ui.add_space(4.0);
             }

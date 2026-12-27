@@ -1945,7 +1945,7 @@ pub fn storage_spec_card(flow: &mut Flow, cx: &TabCtx, volumes: &[benchmarks::st
             let vols: Vec<String> = volumes.iter().filter(|v| v.disk_index == index).map(|v| v.letter.clone()).collect();
             let suffix = if vols.is_empty() || d.name.contains(':') { String::new() } else { format!("  ·  {}", vols.join(" ")) };
             let about = crate::drives::About::of(h, spec);
-            let size = spec.and_then(|spec| spec.nvme.as_ref()).map(|nvme| nvme.capacity_bytes.min(u128::from(u64::MAX)) as u64).filter(|size| *size > 0);
+            let size = spec.and_then(|spec| spec.bytes());
             small(ui, &format!("Physical disk {}{}", d.name, suffix));
             crate::drive_card::strip(ui, &about, size, d.busy_pct.unwrap_or(0.0) / 100.0);
             // the rows below tell the link, the hours and what was written in more detail

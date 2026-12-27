@@ -22,6 +22,53 @@ pub fn info(info: &mut StaticInfo) {
     for module in &mut info.smbios.memory {
         module.serial = "2F41A0C7".to_owned();
     }
+    if made_up_drives() {
+        use crate::specs::{AtaIdentify, DiskSpec, NvmeIdentify, PciDevice};
+        let pci = PciDevice { vendor_id: 0x144d, cur_gen: 4, cur_lanes: 4, max_gen: 4, max_lanes: 4, ..PciDevice::default() };
+        let nvme = NvmeIdentify { version: "2.0".to_owned(), capacity_bytes: 2_000_398_934_016, namespaces: 1, max_transfer_kib: 2048, volatile_write_cache: true, vendor_id: 0x144d, lba_bytes: 512, ..NvmeIdentify::default() };
+        let sata = |rpm, capacity_bytes| Some(AtaIdentify { rpm, speed_now: 3, speed_most: 3, capacity_bytes });
+        info.specs.disks = vec![
+            DiskSpec { index: 0, pci: Some(pci), nvme: Some(nvme), turns: Some(false), ..DiskSpec::default() },
+            DiskSpec { index: 1, ata: sata(1, 1_000_204_886_016), turns: Some(false), ..DiskSpec::default() },
+            DiskSpec { index: 2, ata: sata(7200, 2_000_398_934_016), turns: Some(true), ..DiskSpec::default() },
+        ];
+    }
+}
+
+/// `PULSE_SAMPLE_DRIVES`: one drive of every kind, for the picture of them.
+fn made_up_drives() -> bool {
+    std::env::var_os("PULSE_SAMPLE_DRIVES").is_some()
+}
+
+fn drives(t: f64) -> Vec<crate::snapshot::DiskSample> {
+    use crate::snapshot::{AtaSmart, DiskSample, DriveHealth, NvmeSmart};
+    let wave = |pace: f64, high: f64| high * (0.55 + 0.45 * (t * pace).sin());
+    let disk = |name: &str, model: &str, bus: &str, firmware: &str, celsius: f32, busy: f64, speed: f64| DiskSample {
+        name: name.to_owned(),
+        health: Some(DriveHealth { model: model.to_owned(), bus_type: bus.to_owned(), firmware: firmware.to_owned(), temperature_c: Some(celsius), ..DriveHealth::default() }),
+        busy_pct: Some(busy as f32),
+        idle_pct: Some(100.0 - busy as f32),
+        read_bps: Some(speed),
+        write_bps: Some(speed * 0.4),
+        reads_ps: Some((speed / 131_072.0) as f32),
+        writes_ps: Some((speed / 262_144.0) as f32),
+        queue: Some(busy as f32 / 60.0),
+        read_latency_ms: Some(0.08),
+        write_latency_ms: Some(0.03),
+    };
+    let mut fast = disk("0 C:", "Samsung SSD 990 PRO 2TB", "NVMe", "4B2QJXD7", 44.0, wave(0.7, 46.0), wave(0.7, 2.1e9));
+    let mut plain = disk("1 D:", "CT1000BX500SSD1", "SATA", "M6CR061", 35.0, wave(0.5, 22.0), wave(0.5, 1.4e8));
+    let mut old = disk("2 E:", "ST2000DM008-2FR102", "SATA", "0001", 38.0, wave(0.9, 60.0), wave(0.9, 9.0e7));
+    let set = |disk: &mut DiskSample, index: u32, nvme: Option<NvmeSmart>, ata: Option<AtaSmart>| {
+        if let Some(health) = &mut disk.health {
+            (health.index, health.nvme, health.ata) = (index, nvme, ata);
+        }
+    };
+    let smart = NvmeSmart { available_spare: 100, spare_threshold: 10, percentage_used: 3, data_read_bytes: 34 << 40, data_written_bytes: 21 << 40, controller_busy_min: 1840, power_cycles: 412, power_on_hours: 2140, unsafe_shutdowns: 9, ..NvmeSmart::default() };
+    set(&mut fast, 0, Some(smart), None);
+    set(&mut plain, 1, None, Some(AtaSmart { hours: Some(9120), starts: Some(1730), reallocated: Some(0), pending: Some(0), uncorrectable: Some(0), left: Some(81), written: Some(38 << 40), ..AtaSmart::default() }));
+    set(&mut old, 2, None, Some(AtaSmart { hours: Some(21_340), starts: Some(3055), reallocated: Some(8), pending: Some(0), uncorrectable: Some(0), ..AtaSmart::default() }));
+    vec![fast, plain, old]
 }
 
 const PROGRAMS: [&str; 16] = [
@@ -161,6 +208,9 @@ pub fn snapshot(snap: &mut Snapshot) {
     // whether this PC saves energy just now says nothing about Pulse
     snap.power.energy_saver = false;
     (snap.power.overlay_mode, snap.power.mode_chosen) = ("Balanced".to_owned(), "Balanced");
+    if made_up_drives() {
+        snap.disks = drives(snap.t_unix);
+    }
     for disk in &mut snap.disks {
         if let Some(health) = &mut disk.health {
             health.serial = "S4DXNX0M000000".to_owned();
