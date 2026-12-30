@@ -87,9 +87,14 @@ pub fn finish() {
 
 // ---- freezing and waking ----------------------------------------------------------------------
 
-/// Tests and pictures only pretend, unless a test is about this very thing.
+/// A test of this very thing names the one program it may touch.
+fn only_this() -> Option<String> {
+    if cfg!(feature = "samples") { std::env::var("PULSE_TEST_REST").ok() } else { None }
+}
+
+/// All other tests and the pictures only pretend.
 fn pretend() -> bool {
-    std::env::var_os("PULSE_DRY_RUN").is_some() && !(cfg!(feature = "samples") && std::env::var_os("PULSE_TEST_REST").is_some())
+    std::env::var_os("PULSE_DRY_RUN").is_some() && only_this().is_none()
 }
 
 /// The program and everything it has started, each with the time of its start. The starters come first.
@@ -245,6 +250,9 @@ fn candidates(services: &Services, snap: &Snapshot, set: &UserSettings) -> Vec<C
         if !found.iter().any(|other| of_it.iter().any(|p| other.pids.contains(&p.pid))) {
             found.push(Candidate { run: None, title: name.clone(), main: main.pid, pids: of_it.iter().map(|p| p.pid).collect() });
         }
+    }
+    if let Some(only) = only_this() {
+        found.retain(|one| snap.processes.iter().any(|p| p.pid == one.main && p.name.eq_ignore_ascii_case(&only)));
     }
     found
 }

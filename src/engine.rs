@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::settings::UserSettings;
 use crate::snapshot::{Snapshot, StaticInfo};
 use crate::training::{self, Event};
-use crate::{alerts, autoclean, awake, batteryrest, fpsruns, health, hold, neighbours, offtimer, privacy, profiles, reliability, screentime, share, starts, tray, trust};
+use crate::{alerts, autoclean, awake, batteryrest, datause, fpsruns, health, hold, neighbours, offtimer, privacy, profiles, reliability, screentime, share, starts, tray, trust};
 
 /// Things only the window thread can do, asked for by the tray icon or a service.
 #[derive(Clone, Debug, PartialEq)]
@@ -139,6 +139,9 @@ impl Services {
             if settings().screen_on {
                 screentime::save_now();
             }
+            if settings().data_on {
+                datause::save_now();
+            }
             if let Some(save) = self.save_more.get() {
                 save();
             }
@@ -153,6 +156,7 @@ pub struct Worker {
     profiles: profiles::Watcher,
     hold: hold::Follower,
     rest: batteryrest::Keeper,
+    data: datause::Keeper,
     screen: screentime::Keeper,
     clean: autoclean::Keeper,
     devices: neighbours::Watcher,
@@ -199,6 +203,9 @@ impl Worker {
         crate::sources::command::wake(false);
         #[cfg(windows)]
         self.optimize.tick(services, snap, &set);
+        if services.persist || datause::for_a_picture() {
+            self.data.tick(services, snap, &set);
+        }
         if services.persist {
             self.health.tick(snap, info, services, &set);
             self.profiles.tick(services, snap, &set);

@@ -81,6 +81,8 @@ mod clean_start;
 mod cleaner;
 mod commands;
 mod dashboard;
+mod datause;
+mod dataview;
 mod components;
 mod courier;
 mod crash;
@@ -169,6 +171,7 @@ mod tabs_pcs;
 mod tabs_privacy;
 mod tabs_processes;
 mod tabs_reliability;
+mod tabs_data;
 mod tabs_screen;
 mod tabs_settings;
 mod tabs_starts;
@@ -1768,6 +1771,7 @@ fn tab_icon(tab: Tab) -> icons::Icon {
         Tab::Processes => icons::Icon::List,
         Tab::History => icons::Icon::Chart,
         Tab::Screen => icons::Icon::Clock,
+        Tab::Data => icons::Icon::Data,
         Tab::Bench => icons::Icon::Gauge,
         Tab::Training => icons::Icon::Brain,
         Tab::Alerts => icons::Icon::Bell,

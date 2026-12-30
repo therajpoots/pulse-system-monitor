@@ -37,6 +37,7 @@ pub fn if_table() -> Vec<IfRow> {
             }
             out.push(IfRow {
                 luid: r.InterfaceLuid.Value,
+                guid: super::datause::guid_number(&r.InterfaceGuid),
                 description,
                 up: r.OperStatus == 1,
                 hardware: r.InterfaceAndOperStatusFlags._bitfield & 0x01 != 0,

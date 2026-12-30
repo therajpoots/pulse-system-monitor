@@ -7,7 +7,7 @@ use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichTex
 
 use crate::awake::{self, Phase};
 use crate::batteryrest;
-use crate::engine::{self, Services};
+use crate::engine::{self, Services, UiCmd};
 use crate::icons::{self, Icon};
 use crate::plot::{short, Across, Line, Plot};
 use crate::settings::UserSettings;
@@ -279,6 +279,16 @@ fn live_hero(ui: &mut Ui, cx: &TabCtx, live: &Live, running: &[(u64, String, boo
                     let words = format!("Paused since {}. It goes on by itself when the power is back.", when::friendly(since, cx.snap.t_unix, cx.utc_offset).trim_start_matches("today "));
                     ui.label(RichText::new(words).size(12.0).color(TEXT()));
                     go_on_button(ui, &r.title);
+                });
+            } else if cx.snap.power.battery_present && cx.snap.power.ac_online == Some(false) && cx.settings.rest_below == 0 && !live.idle {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("The charger is off.").size(12.0).color(TEXT()));
+                    let tip = "It keeps its memory and goes on where it stopped when the power is back. Pulse then does the same every time the charger is off, until you change it under \"GPU jobs on battery\".";
+                    if ghost_button(ui, Some(Icon::Pause), "Pause until the power is back", AMBER).on_hover_text(tip).clicked() {
+                        if let Some(services) = engine::get() {
+                            services.send(UiCmd::RestBelow(batteryrest::AT_ONCE));
+                        }
+                    }
                 });
             }
             if !words.is_empty() {

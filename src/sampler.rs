@@ -1025,6 +1025,10 @@ fn build_snapshot(
         let rate = |cur: u64, old: u64| if dt > 0.05 { Some(cur.saturating_sub(old) as f64 / dt) } else { None };
         nets.push(NetSample {
             name: r.description.clone(),
+            luid: r.luid,
+            guid: r.guid,
+            rx_total: r.in_octets,
+            tx_total: r.out_octets,
             rx_bps: prev.and_then(|p| rate(r.in_octets, p.in_octets)),
             tx_bps: prev.and_then(|p| rate(r.out_octets, p.out_octets)),
             bandwidth_bps: (r.rx_speed_bps > 0 || !r.up).then_some(r.rx_speed_bps as f64 / 8.0),

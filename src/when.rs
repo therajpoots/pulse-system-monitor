@@ -85,6 +85,12 @@ pub fn day(t: f64, utc_offset: i64) -> String {
     format!("{} {}", c.day, MONTHS[(c.month as usize).clamp(1, 12) - 1])
 }
 
+/// "Dec 2026"
+pub fn month(t: f64, utc_offset: i64) -> String {
+    let c = civil(t, utc_offset);
+    format!("{} {}", MONTHS[(c.month as usize).clamp(1, 12) - 1], c.year)
+}
+
 /// "Wed"
 pub fn weekday(t: f64, utc_offset: i64) -> &'static str {
     WEEKDAYS[civil(t, utc_offset).weekday as usize % 7]

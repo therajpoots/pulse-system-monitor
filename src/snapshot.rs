@@ -243,6 +243,12 @@ pub struct VolumeSample {
 #[derive(Clone, Debug, Default)]
 pub struct NetSample {
     pub name: String,
+    /// The numbers of the adapter, now and for good (0 on Linux).
+    pub luid: u64,
+    pub guid: u128,
+    /// Bytes since the PC was started.
+    pub rx_total: u64,
+    pub tx_total: u64,
     pub rx_bps: Option<f64>,
     pub tx_bps: Option<f64>,
     /// What the link could carry: 0 while it is down, None when it is up and nobody tells its speed.
