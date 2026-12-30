@@ -85,6 +85,25 @@ impl Source {
     }
 }
 
+/// What Windows answers from where this program runs: a package of the Store may be told less.
+pub fn examine() -> String {
+    let sources = match sources() {
+        Ok(sources) => sources,
+        Err(why) => return format!("data use: no list of networks, {why}\n"),
+    };
+    let now = crate::when::now();
+    let line = |source: &Source| {
+        let hours = source.hours(now - 86_400.0, now).map_or("not told".to_owned(), |hours| hours.len().to_string());
+        let asked = source.profile.GetAttributedNetworkUsageAsync(date(now - 86_400.0), date(now), all()).and_then(|answer| answer.get());
+        let programs = match asked {
+            Ok(list) => list.Size().unwrap_or(0).to_string(),
+            Err(error) => format!("not told, {} {}", error.code(), error.message()),
+        };
+        format!("data use: a network of the kind {:?}, hours {hours}, programs {programs}\n", source.network.kind)
+    };
+    format!("data use: {} networks\n", sources.len()) + &sources.iter().map(line).collect::<String>()
+}
+
 fn amount(used: &NetworkUsage) -> Amount {
     Amount { down: used.BytesReceived().unwrap_or(0), up: used.BytesSent().unwrap_or(0) }
 }

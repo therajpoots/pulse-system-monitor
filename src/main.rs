@@ -447,7 +447,7 @@ fn main() -> eframe::Result {
     // what the frame measurement and the battery's firmware answer, written to a file
     if let [probe, file, seconds] = &line[..] {
         if probe == "--probe" {
-            let firmware = sources::package::examine() + &sources::charge::examine() + &sources::fans::examine();
+            let firmware = sources::package::examine() + &sources::datause::examine() + &sources::charge::examine() + &sources::fans::examine();
             let _ = std::fs::write(file, firmware + "\n" + &sources::etw::examine(seconds.parse().unwrap_or(10)));
             return Ok(());
         }

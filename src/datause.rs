@@ -286,6 +286,8 @@ pub struct State {
     pub reading: Option<(usize, usize)>,
     /// Pulse counts by itself: the system keeps no record.
     pub own: bool,
+    /// The system tells the networks but not the programs.
+    pub silent: bool,
     /// When the record was read last.
     pub looked: f64,
     begun: bool,
@@ -306,6 +308,7 @@ impl State {
             today: Day { number: 0, networks: BTreeMap::new() },
             reading: None,
             own: false,
+            silent: false,
             looked: 0.0,
             begun: false,
             asked: false,
@@ -440,15 +443,21 @@ fn look(services: &Services) -> Result<(), String> {
     // the others have not moved since they were left
     let fresh = now - hub().looked < UNWATCHED_S as f64;
     let mut told = Day::new(today);
+    let mut answers = Vec::new();
     for source in sources.iter().filter(|source| !fresh || source.network.connected) {
         let hours = source.hours(midnight(today), now).unwrap_or_default();
         if hours.iter().any(|hour| hour.sum() > 0) {
-            add(&mut told, source, &hours, source.programs(midnight(today), now).unwrap_or_default());
+            let programs = source.programs(midnight(today), now);
+            answers.push(programs.is_some());
+            add(&mut told, source, &hours, programs.unwrap_or_default());
         }
     }
     let written = {
         let mut state = hub();
         state.looked = now;
+        if !answers.is_empty() {
+            state.silent = !answers.contains(&true);
+        }
         // at midnight the keeper turns the page first
         if state.today.number == today {
             state.take_today(told, ((now + offset as f64).rem_euclid(DAY_S) / 3600.0) as usize);

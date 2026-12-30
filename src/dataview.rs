@@ -339,8 +339,10 @@ pub struct Sums {
     /// All networks there ever was anything from.
     pub ever: Vec<(String, Kind)>,
     pub reading: Option<(usize, usize)>,
-    /// Pulse counts by itself, so nothing is known of the programs.
+    /// Pulse counts by itself.
     pub own: bool,
+    /// Nothing is known of the programs.
+    pub silent: bool,
     pub oldest: Option<i64>,
 }
 
@@ -381,6 +383,7 @@ impl Sums {
             known: state.networks.clone(),
             reading: state.reading,
             own: state.own,
+            silent: state.own || state.silent,
             oldest: state.oldest(),
             ..Sums::default()
         };

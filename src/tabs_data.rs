@@ -156,7 +156,7 @@ fn in_cards(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, tod
     });
     flow.card(|ui| {
         section(ui, third_title(&page.view), count_words(&page.view, today).as_deref());
-        let lines = if page.view.sums.own { page.view.sums.bars.len() } else { page.view.programs.len() };
+        let lines = if page.view.sums.silent { page.view.sums.bars.len() } else { page.view.programs.len() };
         by_program(ui, cx, state, page, today, Table::natural(lines.max(3), 14, false));
     });
     flow.card(|ui| {
@@ -221,14 +221,14 @@ fn when_words(view: &View, today: i64) -> String {
 }
 
 fn third_title(view: &View) -> &'static str {
-    if view.sums.own { "ONE BY ONE" } else { "BY PROGRAM" }
+    if view.sums.silent { "ONE BY ONE" } else { "BY PROGRAM" }
 }
 
 fn count_words(view: &View, today: i64) -> Option<String> {
     if let Some((done, all)) = view.sums.reading.filter(|_| view.incomplete(today)) {
         return Some(format!("{done} of {all} days read"));
     }
-    match (view.sums.own, view.programs.len()) {
+    match (view.sums.silent, view.programs.len()) {
         (true, _) | (_, 0) => None,
         (_, 1) => Some("1 program".to_owned()),
         (_, n) => Some(format!("{n} programs")),
@@ -251,7 +251,7 @@ fn sentence(view: &View, today: i64) -> String {
     }
     let mut out = String::new();
     let named = |sum: &Sum| if sum.note.is_empty() || !sum.id.contains(['\\', '/']) { sum.name.clone() } else { format!("{} in {}", sum.name, sum.note) };
-    if view.incomplete(today) {
+    if view.incomplete(today) && !sums.silent {
         out = "Which programs it was is still being read.".to_owned();
     } else if let Some(most) = view.programs.first() {
         out = format!("Most of it by {} ({})", named(most), spoken(most.amount.sum()));
@@ -786,7 +786,7 @@ fn by_program(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, t
         numbers("Up", 74.0, 0, "What it sent"),
         numbers("Together", 78.0, 0, ""),
     ];
-    if page.view.sums.own {
+    if page.view.sums.silent {
         one_by_one(ui, &page.view, today, height);
         return;
     }

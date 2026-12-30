@@ -13,6 +13,10 @@ pub fn sources() -> Result<Vec<Source>, String> {
     Err("Linux keeps no record of it.".to_owned())
 }
 
+pub fn examine() -> String {
+    String::new()
+}
+
 impl Source {
     pub fn hours(&self, _from: f64, _until: f64) -> Option<Vec<Amount>> {
         None

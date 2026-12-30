@@ -178,6 +178,17 @@ pub fn snapshot(snap: &mut Snapshot) {
         gpu.procs.iter_mut().for_each(|p| p.name = program(&p.name));
     }
     snap.net_apps.iter_mut().for_each(|app| app.name = program(&app.name));
+    // a film about one GPU job, while this PC computes something else as well
+    if std::env::var_os("PULSE_DEMO_ALONE").is_some() {
+        for gpu in &mut snap.gpus {
+            gpu.procs.retain(|p| kept(&p.name));
+            let load = gpu.procs.iter().map(|p| p.pct).fold(0.0, f32::max);
+            gpu.load = Some(load);
+            if let Some(card) = &mut gpu.nvml {
+                card.gpu_util = Some(load as u32);
+            }
+        }
+    }
     // the adapter moves what the made-up programs move
     if std::env::var_os("PULSE_SAMPLE_NET").is_some() {
         if let Some(adapter) = snap.nets.first_mut() {
