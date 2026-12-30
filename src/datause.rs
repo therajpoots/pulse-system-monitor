@@ -813,7 +813,8 @@ fn warn(services: &Services, set: &UserSettings, now: f64, plan: &Plan, changed:
     let file = folder().join("told.txt");
     let told = std::fs::read_to_string(&file).unwrap_or_default();
     let before = told.trim().split_once('\t').filter(|(first, _)| first.parse() == Ok(plan.first)).and_then(|(_, stage)| stage.parse().ok()).unwrap_or(0);
-    if if changed { before == stage } else { before >= stage } {
+    let known = if changed { before == stage } else { before >= stage };
+    if known {
         return;
     }
     write(file, &format!("{}\t{stage}\n", plan.first));
