@@ -152,6 +152,7 @@ impl App {
                     profiles::switch(set, wanted.unwrap_or(&by_hand));
                 }
                 UiCmd::KeepAwake(when) => self.tab_state.settings.keep_awake = when.to_owned(),
+                UiCmd::RestBelow(charge) => self.tab_state.settings.rest_below = charge,
                 UiCmd::AfterFinish(action) => self.tab_state.settings.after_finish = action.to_owned(),
                 UiCmd::Disarm => self.tab_state.settings.after_finish = "none".to_owned(),
                 UiCmd::PlanIn(minutes) => {

@@ -727,9 +727,11 @@ const AFTER: usize = 20;
 const PROFILE: usize = 30;
 const PLAN: usize = 40;
 const ROOM: usize = 50;
+const REST: usize = 70;
 
 const KEEP_CHOICES: [(&str, &str); 3] = [("off", "Off"), ("training", "While a GPU job runs"), ("always", "Always")];
 const AFTER_CHOICES: [(&str, &str); 4] = [("none", "Do nothing"), ("sleep", "Sleep"), ("hibernate", "Hibernate"), ("shutdown", "Shut down")];
+const REST_CHOICES: [(&str, &str); 4] = [("0", "Go on"), ("100", "Pause"), ("50", "Pause below 50 %"), ("20", "Pause below 20 %")];
 /// Minutes from now.
 const PLAN_CHOICES: [(u32, &str); 5] = [(15, "in 15 minutes"), (30, "in 30 minutes"), (60, "in 1 hour"), (120, "in 2 hours"), (240, "in 4 hours")];
 const PROFILE_CHOICES: [(&str, &str); 4] = [("", "None"), ("training", "Heavy load"), ("gaming", "Gaming"), ("quiet", "Quiet")];
@@ -758,6 +760,9 @@ unsafe fn open_menu(hwnd: HWND, x: i32, y: i32) {
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     choices(menu, "Keep the PC awake", KEEP, &KEEP_CHOICES, &set.keep_awake);
+    if crate::sources::win::power_status().is_some_and(|power| power.battery_present) {
+        choices(menu, "GPU jobs on battery", REST, &REST_CHOICES, &set.rest_below.to_string());
+    }
     choices(menu, "When the GPU job is over", AFTER, &AFTER_CHOICES, &set.after_finish);
     match crate::off_card::short(services, &set, services.utc_offset) {
         Some([planned, _]) => item(menu, 0, PLAN + 9, &format!("Cancel: {planned}")),
@@ -803,6 +808,7 @@ unsafe fn open_menu(hwnd: HWND, x: i32, y: i32) {
         }
         KEEP..=12 => choice(KEEP, &KEEP_CHOICES).map(UiCmd::KeepAwake),
         AFTER..=23 => choice(AFTER, &AFTER_CHOICES).map(UiCmd::AfterFinish),
+        REST..=73 => choice(REST, &REST_CHOICES).and_then(|charge| charge.parse().ok()).map(UiCmd::RestBelow),
         PROFILE..=33 => choice(PROFILE, &PROFILE_CHOICES).map(|p| UiCmd::Profile(p.to_owned())),
         PLAN..=44 => Some(UiCmd::PlanIn(PLAN_CHOICES[picked - PLAN].0)),
         49 => Some(UiCmd::PlanOver),

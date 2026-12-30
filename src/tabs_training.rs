@@ -6,6 +6,7 @@ use std::path::Path;
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichText, Sense, Ui};
 
 use crate::awake::{self, Phase};
+use crate::batteryrest;
 use crate::engine::{self, Services};
 use crate::icons::{self, Icon};
 use crate::plot::{short, Across, Line, Plot};
@@ -54,6 +55,8 @@ struct Live {
     idle_s: f64,
     left: Option<(f64, bool)>,
     manual: bool,
+    /// Stands still since then, because the PC runs on battery.
+    resting: Option<f64>,
 }
 
 /// The past runs in short, and the ones that are open.
@@ -95,8 +98,9 @@ pub fn training_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             idle_s: run.idle_s,
             left: run.time_left(now),
             manual: run.manual,
+            resting: run.resting,
         });
-        running = st.active.iter().map(|r| (r.record.id, r.record.title.clone(), r.idle())).collect();
+        running = st.active.iter().map(|r| (r.record.id, r.record.title.clone(), r.idle() || r.resting.is_some())).collect();
         past = Past::of(&st.past, &mut view);
     }
     let show_past = view.past.unwrap_or(live.is_none() && past.count > 0);
@@ -253,7 +257,9 @@ fn live_hero(ui: &mut Ui, cx: &TabCtx, live: &Live, running: &[(u64, String, boo
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.0;
             let idle = format!("GPU idle for {}", fmt_duration(live.idle_s));
-            let pill = if live.progress.loss_broken {
+            let pill = if live.resting.is_some() {
+                ("paused, on battery", AMBER, false)
+            } else if live.progress.loss_broken {
                 ("loss is not a number", RED, true)
             } else if live.idle {
                 (idle.as_str(), AMBER, false)
@@ -266,7 +272,14 @@ fn live_hero(ui: &mut Ui, cx: &TabCtx, live: &Live, running: &[(u64, String, boo
             ui.add(egui::Label::new(RichText::new(facts(cx, live)).size(11.0).color(MUTED())).wrap()).on_hover_text(&r.command);
             let words = progress_words(cx, live);
             if let Some(done) = done {
-                progress_bar(ui, "training", done as f32, accent(), !live.idle);
+                progress_bar(ui, "training", done as f32, accent(), !live.idle && live.resting.is_none());
+            }
+            if let Some(since) = live.resting {
+                ui.horizontal_wrapped(|ui| {
+                    let words = format!("Paused since {}. It goes on by itself when the power is back.", when::friendly(since, cx.snap.t_unix, cx.utc_offset).trim_start_matches("today "));
+                    ui.label(RichText::new(words).size(12.0).color(TEXT()));
+                    go_on_button(ui, &r.title);
+                });
             }
             if !words.is_empty() {
                 ui.add(egui::Label::new(RichText::new(words).size(12.0).color(TEXT())).wrap());
@@ -635,6 +648,11 @@ pub fn finish(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     ui.add(egui::Label::new(RichText::new(text).size(10.5).color(color)).wrap());
     ui.add_space(5.0);
 
+    if cx.snap.power.battery_present {
+        on_battery(ui, cx, st);
+        ui.add_space(5.0);
+    }
+
     ui.label(RichText::new("When the last GPU job is over").size(12.0).color(TEXT()));
     let sleep = if caps.modern {
         here!("Turns the screen off; Windows then goes into its low-power standby by itself. Hibernate is the sure choice on this PC.")
@@ -676,6 +694,42 @@ pub fn finish(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     ui.add_space(4.0);
     if ghost_button(ui, Some(Icon::Phone), "Message on the phone when it ends…", accent()).on_hover_text("Set up in the Alerts tab: ntfy, Telegram or Discord").clicked() {
         actions.open_tab = Some(Tab::Alerts);
+    }
+}
+
+/// What the jobs do when the charger comes off.
+fn on_battery(ui: &mut Ui, cx: &TabCtx, st: &mut UserSettings) {
+    ui.label(RichText::new("GPU jobs on battery").size(12.0).color(TEXT()));
+    let from = [
+        ("0", "Go on", "They run until the battery is empty"),
+        ("100", "Pause", "As soon as the charger is off for a few seconds"),
+        ("50", "Below 50 %", "They run on battery first, and pause when it is half empty"),
+        ("20", "Below 20 %", "They run on battery first, and pause before it is empty"),
+    ];
+    if let Some(key) = choices(ui, &st.rest_below.to_string(), &from, &[]) {
+        st.rest_below = key.parse().unwrap_or(0);
+    }
+    let resting = batteryrest::resting();
+    let (text, color) = match (st.rest_below, resting.first()) {
+        (0, _) => ("A job empties the battery within an hour or two, and is lost with it.".to_owned(), DIM()),
+        (_, Some(first)) => {
+            let names: Vec<&str> = resting.iter().map(|rest| rest.title.as_str()).collect();
+            (format!("Paused for {}: {}.", fmt_duration(cx.snap.t_unix - first.since), names.join(", ")), AMBER)
+        }
+        _ => ("A paused job keeps its memory and goes on where it stopped when the power is back. The program you are working in is left alone.".to_owned(), DIM()),
+    };
+    ui.add(egui::Label::new(RichText::new(text).size(10.5).color(color)).wrap());
+    if let [only] = &resting[..] {
+        go_on_button(ui, &only.title);
+    }
+    left_out(ui, "These programs pause, too; a click takes one off the list", &mut st.rest_programs);
+}
+
+fn go_on_button(ui: &mut Ui, title: &str) {
+    if ghost_button(ui, Some(Icon::Play), "Go on now", GREEN).on_hover_text("Without the charger; it is not paused again until the power was back").clicked() {
+        if let Some(services) = engine::get() {
+            batteryrest::go_on(services, title);
+        }
     }
 }
 
@@ -970,6 +1024,9 @@ fn run_facts(r: &Record) -> Vec<(&'static str, String)> {
     add("Script", file_name(&r.script));
     add("Started by", r.launcher.clone());
     add("Folder", r.folder.clone());
+    if r.rested_s >= 1.0 {
+        add("On battery", format!("paused for {}", fmt_duration(r.rested_s)));
+    }
     if let Some(power) = r.power.get() {
         add("GPU power", format!("{power:.0} W average, {:.0} W peak", r.max_power));
     }

@@ -190,6 +190,10 @@ pub struct UserSettings {
     pub currency: String,
     /// "off" | "training" (only while a job runs) | "always"
     pub keep_awake: String,
+    /// GPU jobs stand still on battery (`batteryrest`): 0 = never, 100 = at once, else from this charge
+    /// down; and the names of other programs that do the same.
+    pub rest_below: u32,
+    pub rest_programs: Vec<String>,
     /// What happens when training is over: "none" | "sleep" | "hibernate" | "shutdown".
     pub after_finish: String,
     /// Keep the choice for every following run (off = one time).
@@ -421,6 +425,8 @@ impl Default for UserSettings {
             energy_price: 0.0,
             currency: "$".to_owned(),
             keep_awake: "training".to_owned(),
+            rest_below: 0,
+            rest_programs: Vec::new(),
             after_finish: "none".to_owned(),
             after_finish_every: false,
             after_finish_wait: 5,
@@ -804,6 +810,8 @@ impl UserSettings {
             energy_price: f("energy_price", d.energy_price).clamp(0.0, 1000.0),
             currency: text("currency", &d.currency),
             keep_awake: text("keep_awake", &d.keep_awake),
+            rest_below: f("rest_below", 0.0).clamp(0.0, 100.0) as u32,
+            rest_programs: store.get("rest_programs").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             after_finish: text("after_finish", &d.after_finish),
             after_finish_every: b("after_finish_every", d.after_finish_every),
             after_finish_wait: f("after_finish_wait", d.after_finish_wait as f32).clamp(1.0, 120.0) as u32,
@@ -990,6 +998,8 @@ impl UserSettings {
         store.set("energy_price", format!("{:.4}", self.energy_price));
         store.set("currency", one_line(&self.currency));
         store.set("keep_awake", self.keep_awake.clone());
+        store.set("rest_below", self.rest_below.to_string());
+        store.set("rest_programs", one_line(&self.rest_programs.join("|")));
         store.set("after_finish", self.after_finish.clone());
         store.set("after_finish_every", flag(self.after_finish_every));
         store.set("after_finish_wait", self.after_finish_wait.to_string());

@@ -137,6 +137,8 @@ pub struct Record {
     pub watched_s: f64,
     /// Seconds the GPU was below half load while the job ran: waiting for data or the CPU.
     pub waiting_s: f64,
+    /// Seconds it stood still because the PC ran on battery.
+    pub rested_s: f64,
     pub outcome: Outcome,
     pub exit_code: Option<u32>,
     pub load: Mean,
@@ -223,6 +225,7 @@ impl Record {
             ("ended", format!("{:.0}", self.ended)),
             ("watched_s", format!("{:.0}", self.watched_s)),
             ("waiting_s", format!("{:.0}", self.waiting_s)),
+            ("rested_s", if self.rested_s > 0.0 { format!("{:.0}", self.rested_s) } else { String::new() }),
             ("outcome", self.outcome.key().to_owned()),
             ("exit_code", self.exit_code.map(|c| c.to_string()).unwrap_or_default()),
             ("load", self.load.save()),
@@ -279,6 +282,7 @@ impl Record {
                 "ended" => r.ended = number(),
                 "watched_s" => r.watched_s = number(),
                 "waiting_s" => r.waiting_s = number(),
+                "rested_s" => r.rested_s = number(),
                 "outcome" => r.outcome = Outcome::from_key(&value),
                 "exit_code" => r.exit_code = value.parse().ok(),
                 "load" => r.load = Mean::load(&value),
@@ -354,6 +358,8 @@ pub struct Run {
     pub idle_s: f64,
     /// Followed by hand: no GPU work needed, ends with the program.
     pub manual: bool,
+    /// Stands still since then, because the PC runs on battery (`batteryrest`).
+    pub resting: Option<f64>,
     /// Notebook or server: stays open when the work is done.
     service: bool,
     pids: Vec<u32>,
@@ -375,6 +381,19 @@ impl Run {
     }
     pub fn pids(&self) -> &[u32] {
         &self.pids
+    }
+
+    /// It stands still from now on, or goes on. The rest is no hang, costs no energy and does not slow the
+    /// estimate of the time left down.
+    pub fn rest(&mut self, since: Option<f64>, now: f64) {
+        if let (Some(began), None) = (self.resting, since) {
+            let rested = (now - began).max(0.0);
+            self.record.rested_s += rested;
+            self.marks.iter_mut().for_each(|mark| mark.0 += rested);
+            self.energy_start = None;
+            self.last_busy = now;
+        }
+        self.resting = since;
     }
     /// Seconds left and whether that covers the whole run (else only the current bar).
     /// Measured from how the share done has moved; the job's own number while that is unknown.
@@ -540,16 +559,18 @@ pub fn tick(hub: &Hub, snap: &Snapshot, set: &UserSettings, persist: bool) -> Ve
     let usage: HashMap<u32, (f32, u64)> = snap.processes.iter().map(|p| (p.pid, (p.cpu_pct, p.ws_private))).collect();
     for run in &mut st.active {
         let own_load: f32 = run.pids.iter().filter_map(|p| jobs.get(p)).map(|j| j.1).sum();
-        if own_load >= 3.0 {
+        if own_load >= 3.0 || run.resting.is_some() {
             run.last_busy = now;
         }
         run.idle_s = now - run.last_busy;
         if !run.idle() {
             run.stall_told = false;
         }
-        measure(run, snap, &usage, now, dt);
-        if let Some(share) = run.progress.fraction() {
-            note_progress(&mut run.marks, now, share);
+        if run.resting.is_none() {
+            measure(run, snap, &usage, now, dt);
+            if let Some(share) = run.progress.fraction() {
+                note_progress(&mut run.marks, now, share);
+            }
         }
         if run.idle() && !run.service && !run.stall_told && run.idle_s >= set.alert_stall_min as f64 * 60.0 {
             run.stall_told = true;
@@ -589,7 +610,8 @@ pub fn tick(hub: &Hub, snap: &Snapshot, set: &UserSettings, persist: bool) -> Ve
     let (done, going): (Vec<Run>, Vec<Run>) = std::mem::take(&mut st.active).into_iter().partition(|r| r.record.ended > 0.0);
     st.active = going;
     let closed = !done.is_empty();
-    for run in done {
+    for mut run in done {
+        run.rest(None, now);
         for pid in &run.pids {
             st.candidates.remove(pid);
         }
@@ -667,6 +689,7 @@ fn live(record: Record, pids: Vec<u32>, gpus: Vec<usize>, service: bool, manual:
         chosen_log: None,
         idle_s: 0.0,
         manual,
+        resting: None,
         service,
         pids,
         gpus,

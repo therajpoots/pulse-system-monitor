@@ -107,6 +107,7 @@ fn hear_the_end() {
             services.save_all();
         }
         crate::limits::finish();
+        crate::batteryrest::finish();
         crate::sources::command::wake(true);
         crate::profiles::put_back(&engine::settings(), false);
         remove();

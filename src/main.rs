@@ -58,6 +58,7 @@ mod alerts;
 mod appicon;
 mod autoclean;
 mod awake;
+mod batteryrest;
 mod bench;
 mod bench_card;
 mod bench_past;
@@ -1799,6 +1800,7 @@ impl eframe::App for App {
         self.remember_window();
         self.save_settings();
         limits::finish();
+        batteryrest::finish();
         sources::command::wake(true);
         #[cfg(windows)]
         {
