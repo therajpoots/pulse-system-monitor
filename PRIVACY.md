@@ -9,6 +9,7 @@ Everything Pulse reads stays on your PC, in one folder: `Pulse-data` next to the
 - your settings, and a history of readings such as load, temperatures, network speed and frames per second
 - alerts, records of GPU jobs and of game sessions, and results of benchmarks
 - the time you spend with programs and websites, only if you switch the screen time on. Of a website only its name is kept, such as `youtube.com`, never the page or what you search for. Programs and websites can be left out. Private windows (InPrivate, Incognito) are not counted, and as long as it is not certain that a window is a normal one, nothing is written down
+- how much was downloaded and uploaded, by the hour, with the name of the network and of the program. Windows counts this anyway; Pulse asks it and writes it down. It never sees what the data was, or where it came from. *Settings > Data* switches it off and deletes the days
 - which program used the camera or the microphone, and when; where Windows tells it, also the location. Pulse asks the system who is using them, and writes it down so that you can look it up. What they pick up is never touched
 - the checks of PCs you made: the parts of the PC, the flaws and the measured values, so that you can go on later and compare. In the check of a PC you can press *Record*: only then Pulse listens to the microphone, for five seconds. The recording stays in the memory, is never saved or sent, and is gone as soon as you leave that step. Pulse never opens a camera itself (the check opens the camera program of the system), and of the fingerprint sensor it only learns that somebody has touched it. While the keyboard is checked Pulse sees which keys are pressed in its own window, and keeps only which of them have worked
 - the names and addresses of the devices in your own network, so that a new one is noticed
@@ -53,4 +54,4 @@ Pulse runs without them. Windows asks you before it gives them to Pulse for the 
 
 Open an [issue](https://github.com/therajpoots/pulse-system-monitor/issues). The source code is open, so every sentence here can be checked.
 
-As of December 27, 2026.
+As of December 31, 2026.

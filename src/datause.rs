@@ -533,9 +533,14 @@ pub struct Keeper {
     wifi: String,
     saved: f64,
     asked_plan: f64,
+    /// The limit as it was at the last look.
+    plan: Option<Wanted>,
     /// The own count has caught up with the time while Pulse was closed.
     caught_up: bool,
 }
+
+/// Everything about the limit that somebody can set.
+type Wanted = (f32, String, i64, Vec<String>, bool);
 
 /// What a counter has moved; one that is lower than before has begun again.
 fn since(now: u64, before: u64) -> u64 {
@@ -614,8 +619,11 @@ impl Keeper {
             self.asked_plan = now;
             let plan = Plan::of(set, &state, number);
             drop(state);
+            let wanted: Wanted = (set.data_plan_gb, set.data_plan_every.clone(), set.data_plan_from, set.data_plan_nets.clone(), set.data_plan_down);
+            let changed = self.plan.as_ref().is_some_and(|before| *before != wanted);
+            self.plan = Some(wanted);
             if let Some(plan) = plan {
-                warn(services, set, now, &plan);
+                warn(services, set, now, &plan, changed);
             }
         }
     }
@@ -788,21 +796,30 @@ pub fn period(every: &str, from: i64, today: i64) -> (i64, i64) {
     }
 }
 
-/// Tells once that most of the limit is used, and once that it is over.
-fn warn(services: &Services, set: &UserSettings, now: f64, plan: &Plan) {
+/// How far a limit is used: 0, 1 for most of it, 2 for all of it.
+fn stage_of(plan: &Plan) -> i32 {
     const NEARLY: f32 = 0.8;
-    let stage = match plan.share() {
+    match plan.share() {
         share if share >= 1.0 => 2,
         share if share >= NEARLY => 1,
-        _ => return,
-    };
+        _ => 0,
+    }
+}
+
+/// Tells once that most of the limit is used, and once that it is over. Whoever has just changed the limit
+/// (`changed`) sees that on the page and needs no message about it.
+fn warn(services: &Services, set: &UserSettings, now: f64, plan: &Plan, changed: bool) {
+    let stage = stage_of(plan);
     let file = folder().join("told.txt");
     let told = std::fs::read_to_string(&file).unwrap_or_default();
     let before = told.trim().split_once('\t').filter(|(first, _)| first.parse() == Ok(plan.first)).and_then(|(_, stage)| stage.parse().ok()).unwrap_or(0);
-    if before >= stage {
+    if if changed { before == stage } else { before >= stage } {
         return;
     }
     write(file, &format!("{}\t{stage}\n", plan.first));
+    if changed {
+        return;
+    }
     let next = when::day(plan.next as f64 * DAY_S, 0);
     let (level, title, text) = if stage == 2 {
         (Level::Bad, "Your data is used up", format!("{} of {} are used. The next period begins on {next}.", spoken(plan.used), spoken(plan.size)))
@@ -1092,7 +1109,8 @@ mod tests {
         // half of it in twenty days lasts for the month
         assert_eq!(plan.ends(1020.0), None);
         assert_eq!(Plan { used: 0, ..plan.clone() }.ends(1010.0), None);
-        assert_eq!(Plan { used: 120_000 * MB, ..plan }.left(), 0);
+        assert_eq!(Plan { used: 120_000 * MB, ..plan.clone() }.left(), 0);
+        assert_eq!([79_000, 80_000, 99_999, 100_000].map(|used| stage_of(&Plan { used: used * MB, ..plan.clone() })), [0, 1, 1, 2]);
     }
 
     #[test]

@@ -34,8 +34,10 @@ Pulse is a performance monitor for Windows and Linux in the place of five separa
 | History | 60 seconds | 24 hours in detail, the main values for up to a year |
 | Limit a program's processor, memory, GPU or internet speed | no | yes |
 | Which program sends data, how often and where to | no | yes, with a world map |
+| How much was downloaded and uploaded, by the day, the network and the program, and what is left of a data limit | no | yes, for years |
 | How a game ran yesterday or last week | no | yes, every session with its curve |
 | Stop charging at 50 % (or any level) and run from the charger | no | yes, where the laptop's firmware allows it |
+| Pause a training when the power goes, and go on when it is back | no | yes |
 | Shut down when a download, a render or the night is over | no | yes |
 | What is broken in Windows, and a button that repairs it | no | yes |
 | Whether a laptop is worth its price: keys, dead dots, sockets, battery, drives, a lock of its former company | no | yes, step by step, with a report |
@@ -232,6 +234,12 @@ On Windows a small battery next to the clock shows what the charging does: blue 
 
 ![Messages after Ctrl+Win+B: charging is off at 62 %, and charging to 100 %](docs/charge-keys.png)
 
+### GPU jobs pause when the power goes
+
+A training empties the battery of a laptop within an hour or two, and is lost with it. Switch *GPU jobs on battery* on: a few seconds after the charger is off, the job stands still with everything it has in the memory, and needs next to nothing. When the power is back, it goes on where it stopped. It can also run on battery first and pause at 50 % or 20 %. The program you are working in is left alone, and no job stays paused when Pulse closes.
+
+![A training stands still while the charger is off, and goes on](docs/pause-on-battery.gif)
+
 ### Limits for a program: processor, memory, GPU, internet speed
 
 Right-click a program and choose *Limits...* to keep a render job at 25 % of the processor, or a download at 2 MB/s, while you work or play. Limits can come back each time the program starts, and they include the programs it starts itself.
@@ -255,6 +263,14 @@ What `kill`, `nice`, `renice`, `ionice` and `taskset` do on Linux: 49 commands w
 Speed, ping, jitter and packet loss, and every program with what it sends and receives. Pulse recognises patterns: a program that uploads without a pause, or one that calls home every 41 seconds. One click shows the addresses behind it, another one blocks the program or limits its speed.
 
 ![Programs on the network and their patterns](docs/network.gif)
+
+### Data usage: how much down, how much up, and by whom
+
+Today, yesterday, the last 7 and 30 days, this month, the last one and since the start of the PC: how much was downloaded and how much uploaded, over which network, and by which program. Click a day to see its hours, a program to see it alone, a network to count only that one. Windows has been counting for two months anyway, so the page is full from the first minute, and Pulse keeps the days for years.
+
+With internet that is sold by the gigabyte, set your limit. Pulse shows what is left, how much that is for each day, and the day on which it will be used up at this pace. It tells you at 80 % and when it is over.
+
+![Data by the day, one program alone, the hours of a day, and a limit that is counted down](docs/data-usage.gif)
 
 ### World map of your internet traffic
 
@@ -430,6 +446,10 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 
 **See another PC.** On that PC: click its name at the top left and switch *Show this PC to my other PCs* on. Windows' firewall asks once. On this PC: click the name at the top left, *Add a PC*, pick the one that was found and type its code.
 
+**Count down a data package.** *Data usage > Data limit*: choose how much you have, for how long and from which day on. *Only some* under *It counts in* picks the networks, for example only the phone that shares its internet.
+
+**Pause a training while the power is off.** *Load monitoring > GPU jobs on battery*, or the menu of the icon next to the clock. A right click on a program in *Processes* and *Pause on battery* does the same for that program. A job that was started as administrator can only be paused by a Pulse that runs as administrator, too.
+
 **Let long jobs run cooler.** *GPU > Best clock > Measure*, then choose which profile holds the clock. Windows asks once for administrator rights. Without the profile, and when Pulse closes, the card is free again.
 
 **Free some space.** *Clean > Scan the drive*, look through the list, *Clean selected*. *Disk map* shows the rest. *Clean by itself* on the same page does it on a schedule; the list below it shows what was removed and when.
@@ -459,7 +479,7 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 | Option | What it does |
 |---|---|
 | `--widget`, `--board`, `--bar`, `--dashboard` | how Pulse starts |
-| `--tab gpu` | opens a page: overview, diagnosis, gpu, cpu, memory, storage, network, power, fps, training, history, screen, reliability, windows, privacy, alerts, processes, clean, optimize, control, bench, system, settings |
+| `--tab gpu` | opens a page: overview, diagnosis, gpu, cpu, memory, storage, network, data, power, fps, training, history, screen, reliability, windows, privacy, alerts, processes, clean, optimize, control, bench, system, settings |
 | `--overlay`, `--settings`, `--network`, `--pcs` | opens that as well |
 | `--share` | shows this PC to your other PCs; on Linux without any window, for servers |
 | `--bench cpu,gpu` or `--bench all` | starts benchmarks: cpu, ram, storage, gpu, lan, web |
@@ -515,6 +535,7 @@ Yes, since 0.6.0. [What it can do and what is missing](#linux). It is tried on G
 - Measure the power of a whole PC that runs from the socket. On battery the laptop reports it.
 - Read the address of a website in browsers that hide the address bar.
 - Hold limits while it is closed. The charge limit is the exception.
+- Tell what goes to the internet from what stays inside your own network, when it counts the data used: both go through the same adapter.
 
 ## Build it yourself
 

@@ -172,8 +172,6 @@ struct Question {
 struct Answer {
     question: Question,
     programs: HashMap<String, Sum>,
-    /// The day itself, when a single one was asked for.
-    day: Option<Day>,
     /// Everything of the days before today by the hour of the day, and how many days that were.
     hours: [Amount; 24],
     days: usize,
@@ -192,9 +190,6 @@ impl Answer {
                     answer.hours.iter_mut().zip(used.hours).for_each(|(sum, hour)| *sum += hour);
                 }
                 answer.days += usize::from(answer.hours.iter().copied().sum::<Amount>() != before);
-                if asked.span == Span::Day && number == asked.last {
-                    answer.day = Some(day);
-                }
             }
         }
         answer
@@ -505,6 +500,8 @@ pub struct View {
     pub busy: bool,
     slot: Arc<Mutex<Option<Answer>>>,
     answer: Option<Answer>,
+    /// An older day that is looked at by its hours, and what was known of the past when it was read.
+    day: Option<(Day, u64)>,
     start: Start,
     summed: Option<(u64, Question, Axis)>,
     listed: Option<(u64, u64, Question)>,
@@ -557,12 +554,15 @@ impl View {
         }
 
         self.start.follow(t_unix, offset, today, past);
+        // a single small file, so its hours are there at once
+        if self.span == Span::Day && first != today && self.day.as_ref().is_none_or(|(day, known)| (day.number, *known) != (first, past)) {
+            self.day = Some((datause::read_day(first).unwrap_or(Day::new(first)), past));
+        }
 
         let axis = if self.chosen.is_some() { Axis::of_programs(self.span, first, last) } else { Axis::of(self.span, first, last) };
         let key = (seq, question.clone(), axis);
         if self.summed.as_ref() != Some(&key) || self.listed.as_ref().is_none_or(|(version, ..)| *version != state.version) {
-            let day = self.answer.as_ref().and_then(|answer| answer.day.as_ref());
-            self.sums = Sums::of(&state, &question, axis, day, set, &self.start, offset);
+            self.sums = Sums::of(&state, &question, axis, self.day.as_ref().map(|(day, _)| day), set, &self.start, offset);
             self.summed = Some(key);
         }
 
