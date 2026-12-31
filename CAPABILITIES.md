@@ -4,7 +4,7 @@ The complete list for version 0.11. For a first look see the [README](README.md)
 
 Every number is read live from the system, the drivers or the hardware. Nothing is estimated or made up: what a PC does not report is shown as "not reported".
 
-**In short:** one file of about 13 MB, no installer, 0.1 to 0.7 % of the processor and 60 to 110 MB of memory, written in Rust (egui, OpenGL). Without a graphics driver, in a virtual machine or over Remote Desktop the processor draws, with fewer pictures per second.
+**In short:** one file of about 15 MB, no installer, 0.1 to 0.7 % of the processor and 60 to 110 MB of memory, written in Rust (egui, OpenGL). Without a graphics driver, in a virtual machine or over Remote Desktop the processor draws, with fewer pictures per second.
 
 - [Pages](#pages)
 - [Windows of Pulse](#windows-of-pulse)
