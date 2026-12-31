@@ -1,5 +1,19 @@
 # What is new
 
+## 0.11.1 - 2026-12-31
+
+The update with one click opens the new version again.
+
+### Fixed
+
+- **"The new version did not start: The handle is invalid"** came after Pulse had looked into the terminal of a GPU job to read its progress. From then on it could start no other program until it was closed. The same fault kept a planned shutdown after a training from happening, and *Restart it*, *Show the file* and Ctrl+C under *Send a command* from working
+- Coming from 0.11.0 or older, that message can appear one last time. The new version is in its place then: close Pulse and open it again
+
+### Better
+
+- When a new version does not open by itself, the window says what to do, and another try does not load the file again
+- When Windows refuses a planned shutdown, a notification tells you
+
 ## 0.11.0 - 2026-12-31
 
 How much data does this PC use, and for what? And a training that waits when the power goes.

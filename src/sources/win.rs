@@ -1649,12 +1649,15 @@ fn is_a_test(what: &str) -> bool {
 /// Opens the folder of a file with the file selected.
 pub fn show_in_folder(path: &std::path::Path) {
     use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
     if is_a_test(&path.display().to_string()) {
         return;
     }
     let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     let explorer = std::path::Path::new(&windows).join("explorer.exe");
-    let _ = std::process::Command::new(explorer).raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+    let mut command = std::process::Command::new(explorer);
+    command.raw_arg(format!("/select,\"{}\"", path.display())).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let _ = command.spawn();
 }
 
 /// Asks a search engine, in the browser of the user.

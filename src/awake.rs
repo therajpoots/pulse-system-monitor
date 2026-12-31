@@ -255,7 +255,11 @@ pub(crate) fn act(action: &str, force: bool, caps: Caps, persist: bool) {
             return;
         }
         match action.as_str() {
-            "shutdown" | "restart" => sleep::shut_down(action == "restart", force),
+            "shutdown" | "restart" => {
+                if let Err(why) = sleep::shut_down(action == "restart", force) {
+                    crate::tray::notify("The PC was not switched off", &why, crate::alerts::Level::Warn);
+                }
+            }
             "hibernate" if caps.hibernate => sleep::suspend(true),
             "sleep" if caps.modern => crate::tray::screen_off(),
             "sleep" => sleep::suspend(false),

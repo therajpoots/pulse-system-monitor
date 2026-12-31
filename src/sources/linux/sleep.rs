@@ -99,10 +99,11 @@ pub fn timeouts() -> (Option<u32>, Option<u32>) {
 }
 
 /// Without force a program that holds the shutdown back is respected.
-pub fn shut_down(restart: bool, force: bool) {
+pub fn shut_down(restart: bool, force: bool) -> Result<(), String> {
     let what = if restart { "reboot" } else { "poweroff" };
     let arguments = [what, "-i"];
-    start("systemctl", &arguments[..if force { 2 } else { 1 }]);
+    let started = start("systemctl", &arguments[..if force { 2 } else { 1 }]);
+    started.then_some(()).ok_or_else(|| "The program systemctl is not there.".to_owned())
 }
 
 pub fn suspend(hibernate: bool) {
