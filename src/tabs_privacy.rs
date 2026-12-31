@@ -133,6 +133,12 @@ impl View {
         }
     }
 
+    /// Called now and then, also while Pulse is hidden.
+    pub fn rest(&mut self, _now: f64) {
+        #[cfg(windows)]
+        self.trail.rest(_now);
+    }
+
     /// Opens the page with the places, for one program if there is one.
     pub fn trail_of(&mut self, _family: Option<String>) {
         self.show("trail");

@@ -336,6 +336,11 @@ pub struct View {
 }
 
 impl View {
+    /// Nobody looks at it: everything that was read is given back, except for what was chosen.
+    pub fn rest(&mut self) {
+        *self = View { span: self.span, chosen: self.chosen.take(), ..View::default() };
+    }
+
     /// The chosen program, or the one that has sent most.
     pub fn row(&self) -> Option<&Row> {
         let chosen = self.chosen.as_ref().and_then(|family| self.picture.rows.iter().find(|row| row.family == *family));

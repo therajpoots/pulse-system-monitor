@@ -55,6 +55,8 @@ pub struct Page {
     judged: Option<u64>,
     /// Programs whose signature is still being read.
     unread: usize,
+    /// When the page was drawn last.
+    seen_at: Option<f64>,
 }
 
 /// Why a program is worth a second look.
@@ -109,7 +111,7 @@ impl Doubt {
 
 impl Default for Page {
     fn default() -> Self {
-        Page { view: View::default(), programs: Sort::by(2), places: Sort::by(3), folder: None, saver: Saver::default(), owners: HashMap::new(), doubts: HashMap::new(), judged: None, unread: 0 }
+        Page { view: View::default(), programs: Sort::by(2), places: Sort::by(3), folder: None, saver: Saver::default(), owners: HashMap::new(), doubts: HashMap::new(), judged: None, unread: 0, seen_at: None }
     }
 }
 
@@ -147,6 +149,7 @@ pub fn trail_page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Pag
         }
         return;
     }
+    page.seen_at = Some(cx.snap.t_unix);
     page.look_up();
     page.judge(&state.settings, cx.snap.seq);
     if cx.fit {
@@ -157,6 +160,17 @@ pub fn trail_page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Pag
 }
 
 impl Page {
+    /// Called now and then, also while Pulse is hidden: what nobody looks at is given back.
+    pub fn rest(&mut self, now: f64) {
+        const REST_S: f64 = 120.0;
+        if self.seen_at.is_some_and(|at| (now - at).abs() > REST_S) {
+            self.view.rest();
+            (self.seen_at, self.judged) = (None, None);
+            self.owners = HashMap::new();
+            self.doubts = HashMap::new();
+        }
+    }
+
     /// Company and country of the places that are shown. The book of the world is only unfolded for an address
     /// that was not there before.
     fn look_up(&mut self) {
@@ -924,10 +938,16 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
     let (path, name, family) = (row.file.clone(), row.name.clone(), row.family.clone());
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        if doubt.is_some() && action_button(ui, Some(Icon::Check), "I know it", GREEN, true).on_hover_text("It is no longer marked, and Pulse sends no messages about it.").clicked() {
-            privacy::know(&mut state.settings, &path, true);
-        }
         if file {
+            let known = privacy::is_known(&state.settings, &path);
+            let (words, tip) = match known {
+                true => ("Known", "Pulse does not mark it and sends no messages about it. A click ends that."),
+                false => ("I know it", "Pulse does not mark it any more and sends no messages about it."),
+            };
+            let button = if doubt.is_some() { action_button(ui, Some(Icon::Check), words, GREEN, true) } else { ghost_button(ui, Some(Icon::Check), words, if known { GREEN } else { accent() }) };
+            if button.on_hover_text(tip).clicked() {
+                privacy::know(&mut state.settings, &path, !known);
+            }
             state.blocker.button(ui, &path, now);
             if ghost_button(ui, Some(Icon::Folder), "Show its file", accent()).clicked() {
                 win::show_in_folder(std::path::Path::new(&path));

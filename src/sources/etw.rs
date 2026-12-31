@@ -396,6 +396,10 @@ unsafe extern "system" fn on_file(record: *mut EVENT_RECORD) {
     let header = &record.EventHeader;
     let data = bytes_of(record);
     FILES.heard.store(clock(), Relaxed);
+    // the first form of these events, from before Windows 10, has its parts in another order
+    if header.EventDescriptor.Version == 0 {
+        return;
+    }
     let number = |at: usize| data.get(at..at + 8).and_then(|bytes| bytes.try_into().ok()).map(u64::from_le_bytes);
     match header.EventDescriptor.Id {
         // the request, the object, the thread, how it is opened, two more words, and the name
