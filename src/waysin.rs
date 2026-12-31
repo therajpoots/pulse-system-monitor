@@ -81,6 +81,8 @@ pub enum Step {
     Network,
     /// The file that leads names to other addresses.
     Hosts,
+    /// Pulse opens again with the rights of an administrator.
+    Raise,
 }
 
 /// One way in.
@@ -311,7 +313,8 @@ fn signed_in(found: Result<doors::SignIns, String>, now: f64, utc_offset: i64) -
     /// A few wrong passwords happen to everybody.
     const MANY: usize = 5;
     let Ok(found) = found else {
-        return Door::new(TITLE, Level::Info, "not known", "Windows shows the list of sign-ins only to administrators. Start Pulse as administrator, and it stands here.");
+        let door = Door::new(TITLE, Level::Info, "not known", "Windows shows the list of sign-ins only to administrators. Start Pulse as administrator, and it stands here.");
+        return Door { step: Some(("As administrator", Step::Raise)), ..door };
     };
     // the log may not reach back that far
     let since = match found.since {
@@ -436,7 +439,7 @@ fn detour(proxy: Option<&str>, sent: &[(String, String)]) -> Door {
         let text = "What your browsers load goes through another computer first. If you or your company did not set that up, switch it off.";
         return Door::new(TITLE, Level::Warn, "proxy", text).of(list).leads("Open the setting", "ms-settings:network-proxy");
     }
-    let text = "The hosts file leads names to other addresses than the internet does. Some programs and games do that; a pest does it to show you a false page. Remove the lines you do not know.";
+    let text = "The hosts file leads names elsewhere than the internet does. Some games do that; a pest does it to show you a false page. Remove what you do not know.";
     Door { step: Some(("Show the file", Step::Hosts)), ..Door::new(TITLE, Level::Warn, count(sent.len(), "name", "names"), text).of(list) }
 }
 

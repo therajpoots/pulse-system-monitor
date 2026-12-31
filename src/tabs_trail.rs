@@ -996,7 +996,7 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
 
 // ==== the ways into this PC ==============================================================================
 
-pub fn ways_page(ui: &mut Ui, cx: &TabCtx, sheet: &mut Sheet) {
+pub fn ways_page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, sheet: &mut Sheet) {
     let (report, busy) = {
         let hub = waysin::hub();
         (hub.report.clone(), hub.busy)
@@ -1021,6 +1021,7 @@ pub fn ways_page(ui: &mut Ui, cx: &TabCtx, sheet: &mut Sheet) {
     match step {
         Some(Step::Open(what)) => win::shell_open(what),
         Some(Step::Network) => tabs::open_network_page(ui, "connections"),
+        Some(Step::Raise) => tabs::relaunch(ui.ctx(), state, cx.args, Tab::Privacy, &["--section", "ways"]),
         Some(Step::Hosts) => win::show_in_folder(&std::path::Path::new(&crate::sources::wincheck::windows_folder()).join(r"System32\drivers\etc\hosts")),
         None => {}
     }
