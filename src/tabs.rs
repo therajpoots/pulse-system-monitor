@@ -1331,6 +1331,32 @@ pub(crate) enum TopBy {
     Io,
 }
 
+impl TopBy {
+    fn amount(self, p: &ProcSample) -> f64 {
+        match self {
+            TopBy::Cpu => f64::from(p.cpu_pct),
+            TopBy::Memory => p.ws_private as f64,
+            TopBy::Io => p.io_read_bps + p.io_write_bps,
+        }
+    }
+
+    /// The heaviest ones first, a hundred at most, without those that need next to nothing. With `all` it is every
+    /// process: somebody who searches one wants to see it, also while it does nothing.
+    fn heaviest(self, processes: &[ProcSample], all: bool) -> Vec<&ProcSample> {
+        let least = match self {
+            TopBy::Cpu => 0.05,
+            TopBy::Memory => 1024.0 * 1024.0,
+            TopBy::Io => 1.0,
+        };
+        let mut list: Vec<&ProcSample> = processes.iter().filter(|p| all || self.amount(p) >= least).collect();
+        list.sort_by(|a, b| self.amount(b).total_cmp(&self.amount(a)).then(b.ws_private.cmp(&a.ws_private)));
+        if !all {
+            list.truncate(100);
+        }
+        list
+    }
+}
+
 const TOP_CPU: [Column; 6] = [
     words("Program", 0.0, 0, ""),
     numbers("ID", 50.0, 4, "The number Windows gave the process."),
@@ -1361,39 +1387,31 @@ const TOP_IO: [Column; 5] = [
 /// that count for something where the card has a height of its own, and in its sheet.
 pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
     const FIRST: usize = 10;
-    const MOST: usize = 100;
     let snap = cx.snap;
-    let (title, color, columns, least): (_, _, &[Column], f64) = match by {
-        TopBy::Cpu => ("TOP CPU CONSUMERS", BLUE, &TOP_CPU, 0.05),
-        TopBy::Memory => ("TOP MEMORY CONSUMERS", PURPLE, &TOP_MEMORY, 1024.0 * 1024.0),
-        TopBy::Io => ("TOP DISK I/O", AMBER, &TOP_IO, 1.0),
-    };
-    let amount = |p: &ProcSample| match by {
-        TopBy::Cpu => p.cpu_pct as f64,
-        TopBy::Memory => p.ws_private as f64,
-        TopBy::Io => p.io_read_bps + p.io_write_bps,
-    };
-    let mut top: Vec<&ProcSample> = snap.processes.iter().filter(|p| amount(p) >= least).collect();
-    top.sort_by(|a, b| amount(b).total_cmp(&amount(a)).then(b.ws_private.cmp(&a.ws_private)));
-    top.truncate(MOST);
-    let whole = match by {
-        TopBy::Cpu => 100.0,
-        TopBy::Memory => snap.mem.total.max(1) as f64,
-        TopBy::Io => top.first().map_or(1.0, |p| amount(p)),
+    let (title, color, columns): (_, _, &[Column]) = match by {
+        TopBy::Cpu => ("TOP CPU CONSUMERS", BLUE, &TOP_CPU),
+        TopBy::Memory => ("TOP MEMORY CONSUMERS", PURPLE, &TOP_MEMORY),
+        TopBy::Io => ("TOP DISK I/O", AMBER, &TOP_IO),
     };
     flow.card(|ui| {
         section(ui, title, Some(&format!("{} processes · live", snap.processes.len())));
-        if top.is_empty() {
-            ui.label(RichText::new("nothing to show right now").size(10.5).color(DIM()));
-            return;
-        }
         let height = zoom::list_height(ui, Table::natural(FIRST, FIRST, false), f32::INFINITY);
         finder::over(ui, title, "Search a program", snap.processes.len(), height, |ui, find, height| {
+            let mut top = by.heaviest(&snap.processes, find.is_on());
+            let whole = match by {
+                TopBy::Cpu => 100.0,
+                TopBy::Memory => snap.mem.total.max(1) as f64,
+                TopBy::Io => top.first().map_or(1.0, |p| by.amount(p)).max(1.0),
+            };
             if !find.sift(ui, &mut top, |find, p| find.finds(&[&p.name, &p.pid.to_string()])) {
                 return;
             }
-            // a page that scrolls has no list that scrolls in it
-            let total = if room_left(ui).is_some() { top.len() } else { top.len().min(FIRST) };
+            if top.is_empty() {
+                ui.label(RichText::new("nothing to show right now").size(10.5).color(DIM()));
+                return;
+            }
+            // a page that scrolls has no list that scrolls in it, but whoever searches gets all that fits
+            let total = if room_left(ui).is_some() || find.is_on() { top.len() } else { top.len().min(FIRST) };
             let table = Table { jump: find.jump(), ..Table::new(title, columns, height) };
             table.show(ui, total, &mut |line, pen| {
                 let p = top[line];
@@ -1416,7 +1434,7 @@ pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
                         pen.colored_number(&unless_zero(p.io_write_bps, || fmt_rate(p.io_write_bps)), color);
                     }
                 }
-                pen.bar(amount(p) / whole, color);
+                pen.bar(by.amount(p) / whole, color);
             });
         });
     });
@@ -3386,6 +3404,16 @@ pub fn system_flow(ui: &mut Ui, rect: Rect, snap: &Snapshot) {
 mod tests {
     use super::*;
     use egui::{Shape, UiBuilder};
+
+    #[test]
+    fn a_search_looks_at_every_program_and_not_only_at_the_heaviest() {
+        let processes: Vec<ProcSample> = (0..150).map(|n| ProcSample { pid: n, cpu_pct: if n < 120 { 1.0 + n as f32 / 200.0 } else { 0.0 }, ..Default::default() }).collect();
+        let top = TopBy::Cpu.heaviest(&processes, false);
+        assert_eq!((top.len(), top[0].pid, top[99].pid), (100, 119, 20));
+        assert_eq!(TopBy::Cpu.heaviest(&processes, true).len(), 150);
+        assert!(TopBy::Io.heaviest(&processes, false).is_empty());
+        assert_eq!(TopBy::Io.heaviest(&processes, true).len(), 150);
+    }
 
     #[test]
     fn a_tile_of_the_overview_uses_its_place_at_every_size() {

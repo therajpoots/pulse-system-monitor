@@ -8,7 +8,7 @@
 # The PKGBUILD beside a release carries its version and the fingerprint of its source; both are put in by
 # .github/build-arch.sh.
 pkgname=pulse-system-monitor
-pkgver=0.13.0
+pkgver=0.13.1
 pkgrel=1
 pkgdesc='System monitor: graphics card, processor, network, drives and battery'
 arch=('x86_64')
