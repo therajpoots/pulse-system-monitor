@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Ui};
 
 use crate::alerts::{self, Channel, Delivery, Entry, Level, Rule, Went, RULES};
+use crate::datause::{self, Plan};
 use crate::engine::{self, Services};
 use crate::icons::{self, Icon};
 use crate::settings::UserSettings;
@@ -120,6 +121,7 @@ fn tab_of(rule: &str) -> Option<(Tab, &'static str)> {
         "disk_low" | "clean_done" => (Tab::Clean, "Clean"),
         "plan" => (Tab::Control, "Control"),
         "net_down" | "lan_new" => (Tab::Network, "Network"),
+        "data_plan" => (Tab::Data, "Data usage"),
         "camera" | "microphone" | "suspect" => (Tab::Privacy, "Privacy"),
         "gpu_reset" | "hw_error" | "crash" | "health_report" => (Tab::Reliability, "Reliability"),
         "windows" => (Tab::Windows, "Windows health"),
@@ -583,6 +585,12 @@ fn near(cx: &TabCtx, set: &UserSettings) -> Vec<Near> {
         let limit = set.alert_disk_gb as f64;
         let share = |left: f64| (1.0 - left / whole.max(1.0)).clamp(0.0, 1.0) as f32;
         lines.push(line("disk_low", format!("Free on {}", v.name), format!("{free:.1} GB"), format!("{limit:.0} GB"), share(free), share(limit)));
+    }
+    let today = crate::when::day_number(snap.t_unix, cx.utc_offset);
+    if let Some(plan) = set.data_on.then(|| Plan::of(set, &datause::hub(), today)).flatten() {
+        // the bar has room for what is over the limit
+        const MARK: f32 = 0.9;
+        lines.push(line("data_plan", "Data used".to_owned(), datause::spoken(plan.used), datause::spoken(plan.size), plan.share() * MARK, MARK));
     }
     lines
 }

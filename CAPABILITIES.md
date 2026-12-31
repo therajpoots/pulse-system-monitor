@@ -1,6 +1,6 @@
 # Everything Pulse can do
 
-The complete list for version 0.10. For a first look see the [README](README.md).
+The complete list for version 0.11. For a first look see the [README](README.md).
 
 Every number is read live from the system, the drivers or the hardware. Nothing is estimated or made up: what a PC does not report is shown as "not reported".
 
@@ -55,6 +55,20 @@ Every drive with load, speed, operations, answer time and queue, health data (we
 
 Speed, ping, jitter and loss to the internet and to the router, the programs that use the line, adapters with addresses, Wi-Fi signal and link speed, TCP connections and packets that had to be sent twice. A world map shows where the data goes. A field looks up any program: its traffic, where it sends to, its limits, and a search on the web. The network details go further, see below.
 
+### Data usage
+
+What was downloaded and uploaded, as bars for a day by the hour, for 7 days, 30 days, a month of the calendar, or 12 months, with *Earlier* and *Later*. A click on a bar goes into that month or day.
+
+- **So far:** today, yesterday, the last 7 and 30 days, this month, last month, everything there is, and since the start of the PC, each with down, up and together
+- **By program:** share, down, up and together, sorted by any heading. A click shows one alone in the bars; the right button limits its speed, takes the internet from it, shows its file or looks it up. All versions of a program count as one
+- **Networks:** every Wi-Fi, cable and mobile network with its share. A click counts only that one on the whole page
+- **By hour of the day:** when the traffic is, on average
+- **At a glance:** busiest and quietest day, busiest hour, what 30 days come to at this pace, the part that goes up, the most ever
+- **Data limit:** so many gigabytes for a month (from any day on), 30 days, a week or a day, in all networks or in some, with or without the upload. What is left, how much that is for each day, and the day on which it will be used up. Messages at 80 % and at 100 %
+- **As a table** for Excel: a line for every day, network and program
+
+Windows keeps this record for 60 days, for every network and program, and needs no administrator to tell it. Pulse reads it once at the first start and keeps the days for as long as you like (two years, if you say nothing). 1 GB is 1000 MB here, as the providers count.
+
 ### Power
 
 The battery like the one of an electric car, charge rate, voltage, capacity, wear, cycles, power plan and mode, energy saver, draw of the graphics cards, fan speeds and thermal zones.
@@ -70,6 +84,8 @@ All programs that draw, at the same time: FPS, average, 1 % and 0.1 % low, time 
 ### Load monitoring
 
 Recognises long GPU jobs by themselves and writes a record of each: length, load, peak memory, temperature, energy and cost, how it ended. Reads the log of a script for steps, epochs, loss and accuracy, draws the curve and works out when the job is done. Compares two runs. Keeps the PC awake while a job runs, and can shut down, sleep, sign out or restart when it is over. Finds TensorBoard and similar pages of the job.
+
+**GPU jobs on battery:** when the charger is off for some seconds, the jobs stand still with everything they have started and keep their memory; when the power is back they go on. At once, or below 50 % or 20 %. Other programs can be added (*Pause on battery* in their menu). The program you work in is left alone, *Go on now* wakes a job without the charger, and the record of the run says how long it rested. No program stays paused: they go on when Pulse closes, and after a crash or a power cut the next start wakes them. A PC with a paused job stays awake, below 15 % it may sleep.
 
 ### History
 
@@ -178,7 +194,7 @@ Everything about the hardware, like CPU-Z: processor with caches and instruction
 - **Window** with all pages, cards arrange themselves in one to four columns
 - **Full screen** (`F11`): a dashboard in your own arrangement, nothing scrolls but the cards that hold more than they show
 - **Bar:** a slim strip or a small block
-- **Widget:** a window of its own, 27 kinds of tiles on a grid, any shape, with its own colour, opacity and pace. The tiles fill the window at every size. It can stay alone when the main window is closed, and Pulse then reads much less
+- **Widget:** a window of its own, 29 kinds of tiles on a grid, any shape, with its own colour, opacity and pace. The tiles fill the window at every size. It can stay alone when the main window is closed, and Pulse then reads much less
 - **Overlay** for games: nine places or dragged anywhere, size, opacity, and nine lines to choose from. `Ctrl+Shift+O`
 - **My PCs:** the other PCs of the user beside this one, each with load, temperatures, memory, traffic, a GPU job and the worst finding, and everything about the chosen one: curves of the last minutes, graphics cards, busiest programs, drives, findings. A click on the name of the PC at the top left opens it. A PC is shown only when its owner switches that on, to PCs in the same network or tunnel that know its code; everything on the line is sealed (ChaCha20-Poly1305, a key for every connection). They can look, and change nothing. Pulse finds the others by a question into the network, or by an address
 - **Network details** above the page (from the bar and the widget in a window of their own): traffic of up to 24 hours, all programs with a pattern (*uploads nonstop*, *regular signal* with its rhythm, *bursts*, *active*), where each one sends to with name, owner of the address and service, which ones have no valid signature, all open connections, the adapters, and what is blocked
@@ -194,6 +210,7 @@ Everything about the hardware, like CPU-Z: processor with caches and instruction
 | NVML, the library of `nvidia-smi` | load including CUDA, memory, temperature, power, clocks, throttling, encoder, PCIe, programs (NVIDIA) |
 | DXGI | name, memory and identity of every graphics card |
 | Event tracing for Windows | every frame of every program, and the traffic of every program (administrator) |
+| Windows' record of the data used (the one behind *Settings > Network > Data usage*) | what every network carried in each hour, and what every program used on each day, for the last 60 days |
 | ICMP echo | ping, jitter and loss to the internet and the router, once a second |
 | Connection tables, adapter list, WLAN API | connections with their program, addresses, Wi-Fi |
 | Lists inside the program (December 2026) | company and place of an address: registries, network operators, cloud providers, airports; the map itself from Natural Earth |
@@ -226,7 +243,7 @@ The limits can be changed under *Settings > Warnings*.
 
 ## Alerts
 
-GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready, scheduled cleaning done, a game is over with its frame rate, planned shutdown in one minute, a program uses the camera or the microphone, a program worth a look, a new device in the network, Windows needs a repair.
+GPU job finished, failed, stalled, loss not a number, on battery during a job, GPU memory nearly full, GPU or processor too hot, driver reset, hardware error, crash or power cut, drive reports a problem, memory nearly full, drive nearly full, internet lost, weekly report ready, scheduled cleaning done, a game is over with its frame rate, planned shutdown in one minute, a program uses the camera or the microphone, a program worth a look, a new device in the network, Windows needs a repair, most of the data limit is used, the data limit is used up, a GPU job was paused on battery or goes on.
 
 As a notification of Windows, with a sound of your choice, or on the phone through ntfy, Telegram or Discord. With quiet hours, and every message can be tried. When the answer of the service gets lost, Pulse asks whether the message has arrived before it sends it once more. Before "Internet lost" a second question goes out, and a line that comes and goes makes one message instead of many.
 
@@ -246,7 +263,7 @@ The page shows how near every value is to the limit you gave it: graphics memory
 | Option | What it does |
 |---|---|
 | `--widget`, `--board`, `--bar`, `--dashboard` | how Pulse starts |
-| `--tab <page>` | overview, diagnosis, gpu, cpu, memory, storage, network, power, fps, training, history, screen, reliability, windows, privacy, alerts, processes, clean, optimize, control, bench, system, settings |
+| `--tab <page>` | overview, diagnosis, gpu, cpu, memory, storage, network, data, power, fps, training, history, screen, reliability, windows, privacy, alerts, processes, clean, optimize, control, bench, system, settings |
 | `--section <name>` | a section of a page: `Overlay` in the settings, `History` with `--tab fps`, `Starts` with `--tab reliability`, `Map` or `Devices` with `--network` |
 | `--overlay`, `--settings`, `--network`, `--pcs` | opens that as well |
 | `--share` | shows this PC to your other PCs. On Linux without a window: it prints address and code, and says who looks |
@@ -271,12 +288,13 @@ The same program for x86-64 Linux with glibc 2.28 or later, under X11 and Waylan
 - **Limits:** processor and memory of a program, through control groups of systemd
 - **Charge limit:** where the kernel offers it (`charge_control_end_threshold`); the change asks for the password
 - **Packages:** `.deb` for Debian, Ubuntu, Linux Mint and what comes from them, `.rpm` for Fedora, Red Hat, Rocky, AlmaLinux, CentOS and openSUSE, one for Arch, Manjaro and EndeavourOS, one for Alpine (built for musl), a flake for NixOS, and one file with an install script for all others
+- **Data usage:** Linux keeps no such record, so Pulse counts with the counters of the adapters, from the day it is started first. What passed while Pulse was closed is added, too, except for the time between closing Pulse and switching the PC off. By network, not by program
 - **Without a screen:** `--share` needs none of the libraries of a desktop
 - **Not there yet:** FPS with its history and the overlay, the benchmark and the best clock of the graphics card, the reliability page, Windows health, Optimize, the leak finder, the signatures of programs, the firewall, the traffic of each program (the world map shows the open connections), the icon in the panel. Screen time needs X11, Hyprland or Sway, and knows programs but not websites
 
 ## Files and privacy
 
-Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, records of GPU jobs and game sessions, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. On Linux it is `~/.local/share/pulse`. The installed Pulse always uses that place. Delete the folder to begin anew.
+Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, the data used (a small text file for each day in `data-use`), records of GPU jobs and game sessions, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. On Linux it is `~/.local/share/pulse`. The installed Pulse always uses that place. Delete the folder to begin anew.
 
 There is no account and no telemetry. Pulse goes to the internet only for the ping (also of the servers on the world map while it is open), for an internet benchmark you start, for a second question when the ping stays without an answer, for messages to your phone you set up, and once a day to GitHub to look for a new version (can be switched off). In your own network it asks for the devices only after a yes, and shows this PC to your other PCs only when you switch that on.
 
@@ -298,5 +316,7 @@ What it changes outside its folder is what you ask for yourself: the start with 
 - **Devices of the network:** phones hide their maker, and a device that answers nothing at all stays invisible
 - **Limits, pauses and hidden windows** end when Pulse closes. The charge limit goes on. While a laptop is switched off or asleep it charges as usual
 - **Screen time** counts only while Pulse runs, and websites only where the browser shows the address
+- **Data usage** counts what goes through the adapters, also inside your own network, for example copying to another PC. What Windows cannot assign stands under *Windows and others*. A tunnel (VPN) counts through the adapter it uses
+- **Paused jobs** stay in the memory. When the battery runs empty, they are lost like everything that is open
 - **CUDA inside WSL2:** the load is right, the programs are not visible
 - **Rated speed of a drive and the timings of the memory** are not told by the hardware. The benchmarks measure instead

@@ -58,6 +58,7 @@ mod alerts;
 mod appicon;
 mod autoclean;
 mod awake;
+mod batteryrest;
 mod bench;
 mod bench_card;
 mod bench_past;
@@ -80,6 +81,8 @@ mod clean_start;
 mod cleaner;
 mod commands;
 mod dashboard;
+mod datause;
+mod dataview;
 mod components;
 mod courier;
 mod crash;
@@ -168,6 +171,7 @@ mod tabs_pcs;
 mod tabs_privacy;
 mod tabs_processes;
 mod tabs_reliability;
+mod tabs_data;
 mod tabs_screen;
 mod tabs_settings;
 mod tabs_starts;
@@ -443,7 +447,7 @@ fn main() -> eframe::Result {
     // what the frame measurement and the battery's firmware answer, written to a file
     if let [probe, file, seconds] = &line[..] {
         if probe == "--probe" {
-            let firmware = sources::package::examine() + &sources::charge::examine() + &sources::fans::examine();
+            let firmware = sources::package::examine() + &sources::datause::examine() + &sources::charge::examine() + &sources::fans::examine();
             let _ = std::fs::write(file, firmware + "\n" + &sources::etw::examine(seconds.parse().unwrap_or(10)));
             return Ok(());
         }
@@ -865,7 +869,7 @@ impl App {
             fixed_size: opts.size,
             start_maximized: opts.maximized,
             started: Instant::now(),
-            test_input: opts.screenshot.as_ref().and_then(|_| testinput::Script::from_env()),
+            test_input: (opts.screenshot.is_some() || cfg!(feature = "samples") && std::env::var_os("PULSE_RECORD").is_some()).then(testinput::Script::from_env).flatten(),
             #[cfg(feature = "samples")]
             recorder: recorder::Recorder::from_env(),
             screenshot: opts.screenshot,
@@ -1767,6 +1771,7 @@ fn tab_icon(tab: Tab) -> icons::Icon {
         Tab::Processes => icons::Icon::List,
         Tab::History => icons::Icon::Chart,
         Tab::Screen => icons::Icon::Clock,
+        Tab::Data => icons::Icon::Data,
         Tab::Bench => icons::Icon::Gauge,
         Tab::Training => icons::Icon::Brain,
         Tab::Alerts => icons::Icon::Bell,
@@ -1799,6 +1804,7 @@ impl eframe::App for App {
         self.remember_window();
         self.save_settings();
         limits::finish();
+        batteryrest::finish();
         sources::command::wake(true);
         #[cfg(windows)]
         {

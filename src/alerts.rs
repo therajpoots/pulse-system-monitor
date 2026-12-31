@@ -51,7 +51,7 @@ pub const RULES: &[Rule] = &[
     Rule { key: "train_fail", group: "Load monitoring", title: "GPU job failed", what: "The job ended with an error code, for example an exception or out of memory." },
     Rule { key: "train_stall", group: "Load monitoring", title: "A job no longer uses the GPU", what: "The program is still open but the GPU has had nothing to do for a while: a hang, or it waits for data." },
     Rule { key: "loss_nan", group: "Load monitoring", title: "Loss is not a number", what: "The log of the job shows a loss of NaN or infinity: from here on the run learns nothing." },
-    Rule { key: "power", group: "Load monitoring", title: "Running on battery during a GPU job", what: "The charger came off while a job runs, or the battery is almost empty." },
+    Rule { key: "power", group: "Load monitoring", title: "Running on battery during a GPU job", what: "The charger came off while a job runs, the battery is almost empty, or a job was paused and goes on again because of that." },
     Rule { key: "vram", group: "Hardware", title: "GPU memory nearly full", what: "For a minute or longer. The next allocation can fail with \"out of memory\"." },
     Rule { key: "gpu_hot", group: "Hardware", title: "GPU too hot", what: "Above your limit for 30 seconds." },
     Rule { key: "cpu_hot", group: "Hardware", title: "Processor too hot", what: "Above your limit for a minute." },
@@ -66,6 +66,7 @@ pub const RULES: &[Rule] = &[
     Rule { key: "ram", group: "System", title: "Memory nearly full", what: "Above your limit for a minute: Windows starts swapping to disk and everything slows down." },
     Rule { key: "disk_low", group: "System", title: "Disk nearly full", what: "Less free space than your limit on one of the drives: checkpoints and updates start to fail." },
     Rule { key: "net_down", group: "System", title: "Internet connection lost", what: "No answer from the ping target for longer than your limit, and once more when it is back." },
+    Rule { key: "data_plan", group: "System", title: "Data limit", what: "Once when 80 % of the limit you have set on the page Data usage are used, and once when it is used up." },
     Rule { key: "plan", group: "System", title: "Planned shutdown", what: "One minute before the PC shuts down, restarts or sleeps by plan, and when a plan was missed." },
     Rule { key: "fps_done", group: "System", title: "Game session over", what: "After ten minutes of play or more: how long, how many frames per second, and how evenly. For the programs in the history of the FPS page." },
     Rule { key: "clean_done", group: "System", title: "Scheduled cleaning finished", what: "The planned cleaning ran; the message says how much space it freed." },
@@ -322,7 +323,9 @@ fn entry(now: f64, rule: &str, level: Level, title: impl Into<String>, text: imp
 pub fn tick(hub: &Hub, snap: &Snapshot, set: &UserSettings, events: &[Event], persist: bool) {
     let Ok(mut st) = hub.lock() else { return };
     let mut out = from_training(&mut st, snap, set, events);
-    let training_active = events.iter().any(|e| matches!(e, Event::Started)) || crate::engine::get().and_then(|s| s.training.lock().ok().map(|t| t.active.iter().any(|r| !r.idle()))).unwrap_or(false);
+    // one that rests on battery is not at work
+    let at_work = |t: &training::State| t.active.iter().any(|r| !r.idle() && r.resting.is_none());
+    let training_active = events.iter().any(|e| matches!(e, Event::Started)) || crate::engine::get().is_some_and(|s| s.training.lock().is_ok_and(|t| at_work(&t)));
     evaluate(&mut st, snap, set, training_active, &mut out);
     drop(st);
     for e in out {
@@ -565,7 +568,8 @@ fn evaluate(st: &mut State, snap: &Snapshot, set: &UserSettings, training_active
     let left = snap.power.battery_pct.unwrap_or(100);
     let rest = snap.power.battery_life_s.filter(|s| (60..86_400).contains(s)).map(|s| format!(", about {} left", spell(s as f64))).unwrap_or_default();
     if st.watches.entry("unplugged".to_owned()).or_default().check(on_battery && training_active, !on_battery, 10.0, now) {
-        out.push(entry(now, "power", Level::Warn, "A GPU job is running on battery", format!("The charger is off (battery {left} %{rest}). The GPU is slower on battery and the run dies when it is empty.")));
+        let hint = if set.rest_below == 0 { " Pulse can pause it by itself until the power is back: Load monitoring > GPU jobs on battery." } else { "" };
+        out.push(entry(now, "power", Level::Warn, "A GPU job is running on battery", format!("The charger is off (battery {left} %{rest}). The GPU is slower on battery and the run dies when it is empty.{hint}")));
     }
     if st.watches.entry("battery".to_owned()).or_default().check(on_battery && training_active && left <= 15, !on_battery, 0.0, now) {
         out.push(entry(now, "power", Level::Bad, "Battery almost empty during a GPU job", format!("{left} %{rest}. Plug the charger in now to save the run.")));

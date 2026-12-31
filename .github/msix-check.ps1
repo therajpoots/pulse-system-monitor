@@ -64,8 +64,11 @@ Remove-Item $report -ErrorAction SilentlyContinue
 Invoke-CommandInDesktopPackage -PackageFamilyName $app.PackageFamilyName -AppId Pulse -Command "$($app.InstallLocation)\Pulse.exe" -Args "--probe `"$report`" 1"
 for ($i = 0; $i -lt 60 -and -not (Test-Path $report); $i++) { Start-Sleep -Milliseconds 500 }
 Start-Sleep 1
-$inside = Get-Content $report -ErrorAction SilentlyContinue | Where-Object { $_ -like 'package:*' }
+$said = Get-Content $report -ErrorAction SilentlyContinue
+$inside = $said | Where-Object { $_ -like 'package:*' }
 "  $inside"
+# only to know: a package may be told less about the data used
+$said | Where-Object { $_ -like 'data use:*' } | ForEach-Object { "  $_" }
 Check 'it knows that it is a package' ($inside -like "*$($app.PackageFamilyName)*")
 Check 'it knows that it is not from the Store' ($inside -like '*from the Store false*')
 Check 'the start with Windows can be switched' ($inside -like '*on: true, off: false*')

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::settings::UserSettings;
 use crate::snapshot::{Snapshot, StaticInfo};
 use crate::training::{self, Event};
-use crate::{alerts, autoclean, awake, fpsruns, health, hold, neighbours, offtimer, privacy, profiles, reliability, screentime, share, starts, tray, trust};
+use crate::{alerts, autoclean, awake, batteryrest, datause, fpsruns, health, hold, neighbours, offtimer, privacy, profiles, reliability, screentime, share, starts, tray, trust};
 
 /// Things only the window thread can do, asked for by the tray icon or a service.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +25,8 @@ pub enum UiCmd {
     /// The profile that goes with what runs now, or none.
     AutoProfile(Option<&'static str>),
     KeepAwake(&'static str),
+    /// GPU jobs stand still on battery from this charge down.
+    RestBelow(u32),
     AfterFinish(&'static str),
     /// The one-time "sleep when done" was used: switch the setting off again.
     Disarm,
@@ -137,6 +139,9 @@ impl Services {
             if settings().screen_on {
                 screentime::save_now();
             }
+            if settings().data_on {
+                datause::save_now();
+            }
             if let Some(save) = self.save_more.get() {
                 save();
             }
@@ -150,6 +155,8 @@ pub struct Worker {
     health: health::Keeper,
     profiles: profiles::Watcher,
     hold: hold::Follower,
+    rest: batteryrest::Keeper,
+    data: datause::Keeper,
     screen: screentime::Keeper,
     clean: autoclean::Keeper,
     devices: neighbours::Watcher,
@@ -179,6 +186,9 @@ impl Worker {
         }
         let set = settings();
         let events = training::tick(&services.training, snap, &set, services.persist);
+        if services.persist {
+            self.rest.tick(services, snap, &set);
+        }
         let ended: Vec<training::Record> = events.iter().filter_map(|e| if let Event::Ended(r) = e { Some(r.clone()) } else { None }).collect();
         awake::tick(&services.awake, &services.training, &ended, snap, &set, services.persist);
         if services.awake.lock().map(|a| matches!(a.phase, awake::Phase::Countdown { .. })).unwrap_or(false) {
@@ -193,6 +203,9 @@ impl Worker {
         crate::sources::command::wake(false);
         #[cfg(windows)]
         self.optimize.tick(services, snap, &set);
+        if services.persist || datause::for_a_picture() {
+            self.data.tick(services, snap, &set);
+        }
         if services.persist {
             self.health.tick(snap, info, services, &set);
             self.profiles.tick(services, snap, &set);

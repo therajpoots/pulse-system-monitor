@@ -47,6 +47,7 @@ pub fn if_table() -> Vec<IfRow> {
         }
         out.push(IfRow {
             luid: number(format!("{CLASS}/{name}/ifindex")).unwrap_or(0.0) as u64,
+            guid: 0,
             description: name.to_owned(),
             up: is_up(name),
             hardware: !is_made(name),

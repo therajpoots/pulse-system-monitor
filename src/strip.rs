@@ -29,13 +29,15 @@ struct Look {
 }
 
 /// From roomy to tight.
-const LOOKS: [Look; 7] = [
+const LOOKS: [Look; 9] = [
     Look { font: 11.5, icon: 14.0, pad: 9.0, gap: 4.0, height: 25.0 },
     Look { font: 11.0, icon: 12.5, pad: 6.5, gap: 3.0, height: 24.0 },
     Look { font: 10.5, icon: 12.0, pad: 5.0, gap: 3.0, height: 24.0 },
     Look { font: 10.5, icon: 11.5, pad: 4.0, gap: 2.5, height: 24.0 },
     Look { font: 10.0, icon: 11.0, pad: 3.5, gap: 2.0, height: 24.0 },
     Look { font: 11.0, icon: 0.0, pad: 7.0, gap: 3.0, height: 22.0 },
+    Look { font: 11.0, icon: 0.0, pad: 5.8, gap: 2.5, height: 22.0 },
+    Look { font: 10.5, icon: 0.0, pad: 5.2, gap: 2.5, height: 22.0 },
     Look { font: 10.0, icon: 0.0, pad: 4.5, gap: 2.0, height: 20.0 },
 ];
 const DIVIDER: f32 = 9.0;
@@ -99,8 +101,9 @@ fn even_rows(widths: &[f32], groups: &[bool], gap: f32, room: f32, rows: usize) 
 pub fn show(ui: &mut Ui, items: &[Item]) -> Option<usize> {
     let room = ui.available_width();
     let groups: Vec<bool> = items.iter().map(|i| i.group).collect();
-    // words only as soon as one row with icons is not possible: a second row costs height
-    let plans: [(usize, usize); 11] = [(1, 0), (1, 1), (1, 2), (1, 3), (1, 4), (1, 5), (2, 1), (2, 2), (2, 5), (2, 6), (3, 6)];
+    // words only as soon as one row with icons is not possible: a second row costs height. A little closer
+    // together they also have room for a number, so that an alert does not move the whole page
+    let plans: [(usize, usize); 13] = [(1, 0), (1, 1), (1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (1, 7), (2, 1), (2, 2), (2, 5), (2, 8), (3, 8)];
     let mut chosen = None;
     for (rows, look) in plans {
         let sizes = widths(ui, items, &LOOKS[look]);

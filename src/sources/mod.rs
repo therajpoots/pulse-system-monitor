@@ -14,6 +14,8 @@ pub mod command;
 #[cfg(windows)]
 pub mod console;
 #[cfg(windows)]
+pub mod datause;
+#[cfg(windows)]
 pub mod devices;
 #[cfg(windows)]
 pub mod display;
@@ -99,7 +101,7 @@ pub mod wincheck;
 #[cfg(not(windows))]
 pub mod linux;
 #[cfg(not(windows))]
-pub use linux::{bound, cardpower, clocks, command, console, devices, display, dxgi, etw, eventlog, fans, finger, firewall, firmware, front, fullscreen, hear, http, icmp, junk, keeper, kernel, keys, lan, limit, net, osd, package, pdh, picture, plugs, powermode, proc, rawfile, screens, sensors, signature, sleep, startup, stream, whose, win};
+pub use linux::{bound, cardpower, clocks, command, console, datause, devices, display, dxgi, etw, eventlog, fans, finger, firewall, firmware, front, fullscreen, hear, http, icmp, junk, keeper, kernel, keys, lan, limit, net, osd, package, pdh, picture, plugs, powermode, proc, rawfile, screens, sensors, signature, sleep, startup, stream, whose, win};
 
 pub mod charge;
 pub mod flows;

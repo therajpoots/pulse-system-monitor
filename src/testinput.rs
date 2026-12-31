@@ -1,4 +1,5 @@
-//! A pretend mouse and keyboard for pictures of the program: only with `--screenshot`, from
+//! A pretend mouse and keyboard for pictures and films of the program: only with `--screenshot` or while
+//! it is filmed, from
 //! `PULSE_TEST_INPUT="2 move 400,200; 2.5 click 500,300; 4 key Escape; 5 wheel 0,-90; 6 type cpu"`
 //! (seconds after the start, positions in points).
 

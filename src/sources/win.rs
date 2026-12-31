@@ -1637,9 +1637,21 @@ pub fn pictures_folder() -> std::path::PathBuf {
     }
 }
 
+/// A test opens nothing on the desktop of whoever sits at the PC.
+fn is_a_test(what: &str) -> bool {
+    let test = std::env::var_os("PULSE_DRY_RUN").is_some();
+    if test {
+        log::info!("a test, so this is not opened: {what}");
+    }
+    test
+}
+
 /// Opens the folder of a file with the file selected.
 pub fn show_in_folder(path: &std::path::Path) {
     use std::os::windows::process::CommandExt;
+    if is_a_test(&path.display().to_string()) {
+        return;
+    }
     let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     let explorer = std::path::Path::new(&windows).join("explorer.exe");
     let _ = std::process::Command::new(explorer).raw_arg(format!("/select,\"{}\"", path.display())).spawn();
@@ -1652,6 +1664,9 @@ pub fn search_web(words: &str) {
 
 /// Opens a folder or file with the shell.
 pub fn shell_open(path: &str) {
+    if is_a_test(path) {
+        return;
+    }
     let verb = wide("open");
     let target = wide(path);
     unsafe {

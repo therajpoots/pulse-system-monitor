@@ -43,6 +43,8 @@ pub enum Tab {
     Memory,
     Storage,
     Network,
+    /// How much was loaded and sent so far.
+    Data,
     Power,
     Fps,
     Training,
@@ -75,6 +77,7 @@ impl Tab {
         Tab::Memory,
         Tab::Storage,
         Tab::Network,
+        Tab::Data,
         Tab::Power,
         Tab::Fps,
         Tab::Training,
@@ -101,6 +104,7 @@ impl Tab {
             Tab::Memory => "Memory",
             Tab::Storage => "Storage",
             Tab::Network => "Network",
+            Tab::Data => "Data usage",
             Tab::Power => "Power",
             Tab::Fps => "FPS",
             Tab::Training => "Load monitoring",
@@ -129,6 +133,7 @@ impl Tab {
             Tab::Memory => "memory",
             Tab::Storage => "storage",
             Tab::Network => "network",
+            Tab::Data => "data",
             Tab::Power => "power",
             Tab::Fps => "fps",
             Tab::Training => "training",
@@ -158,6 +163,7 @@ impl Tab {
             Tab::Memory => "What fills the memory, page faults and the modules in the slots.",
             Tab::Storage => "Speed, delay, health and free space of the drives.",
             Tab::Network => "Upload and download, ping, the apps behind the traffic and where they connect.",
+            Tab::Data => "How much was downloaded and uploaded so far, by the day, the network and the program, and what is left of your limit.",
             Tab::Power => "Battery, charging, where the energy goes, and temperatures.",
             Tab::Fps => "Frame rate and frame times of the game or program you choose.",
             Tab::Training => "Every GPU job: how long, how hard, energy, cost, loss and time left.",
@@ -262,6 +268,7 @@ pub struct TabState {
     pub processes: crate::tabs_processes::View,
     pub control: crate::tabs_control::View,
     pub screen: crate::tabs_screen::View,
+    pub data: crate::tabs_data::Page,
     pub charge: crate::charge_card::View,
     pub disk: crate::tabs_disk::View,
     /// The page with the limits of a program, above whatever is shown.
@@ -338,6 +345,7 @@ impl Default for TabState {
             processes: Default::default(),
             control: Default::default(),
             screen: Default::default(),
+            data: Default::default(),
             charge: Default::default(),
             disk: Default::default(),
             limits: Default::default(),
@@ -417,7 +425,7 @@ pub(crate) fn short_gpu_name(name: &str) -> String {
 
 pub fn chip_count(snap: &Snapshot, settings: &UserSettings) -> usize {
     let mut n = 0;
-    for key in ["cpu", "memory", "fps", "power", "disk", "network"] {
+    for key in ["cpu", "memory", "fps", "power", "disk", "network", "data"] {
         if settings.chip_on(key) {
             n += 1;
         }
@@ -431,7 +439,7 @@ pub fn chip_count(snap: &Snapshot, settings: &UserSettings) -> usize {
 // ---- overview bar ----------------------------------------------------------
 
 pub(crate) struct Chip {
-    /// cpu · memory · gpu0 · gpu1 · gpu2 · fps · power · disk · network
+    /// cpu · memory · gpu0 · gpu1 · gpu2 · fps · power · disk · network · data
     pub key: String,
     pub title: String,
     pub value: String,
@@ -837,6 +845,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
         frac: None,
         pair: Some(ChipPair { value2: fmt_net_rate(tx), spark2: recent("net.tx"), color2: BLUE }),
     });
+    chips.push(crate::tabs_data::chip(cx));
     // auto-scale sparks with NaN max (a pair shares one scale so down and up are comparable)
     for chip in chips.iter_mut() {
         if chip.spark_max.is_nan() {
@@ -919,6 +928,7 @@ fn chip_tab(key: &str) -> Option<Tab> {
         "power" => Some(Tab::Power),
         "disk" => Some(Tab::Storage),
         "network" => Some(Tab::Network),
+        "data" => Some(Tab::Data),
         _ if key.starts_with("gpu") => Some(Tab::Gpu),
         _ => None,
     }
@@ -1006,6 +1016,7 @@ pub fn show_tab(ui: &mut Ui, tab: Tab, cx: &TabCtx, state: &mut TabState) {
         Tab::Processes => crate::tabs_processes::processes_tab(ui, cx, state),
         Tab::History => crate::tabs_history::history_tab(ui, cx, state),
         Tab::Screen => crate::tabs_screen::screen_tab(ui, cx, state),
+        Tab::Data => crate::tabs_data::data_tab(ui, cx, state),
         Tab::Bench => crate::tabs_bench::bench_tab(ui, cx, state),
         Tab::Clean => crate::tabs_clean::clean_tab(ui, cx, state),
         Tab::Training => crate::tabs_training::training_tab(ui, cx, state),
@@ -2561,7 +2572,7 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let large = cx.fit && cx.settings.overview_columns == 0 && room.width() >= 1250.0 && room.height() >= 560.0;
     if !large || snap.nets.len() > 2 {
         let mut flow = flow_for(ui, cx);
-        speed_card(&mut flow, cx);
+        speed_card(&mut flow, cx, state);
         flow.card(|ui| crate::worldmap::card(ui, cx, state));
         quality_card(&mut flow, cx);
         bandwidth_card(&mut flow, cx, state);
@@ -2582,7 +2593,7 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         bandwidth_card(flow, cx, state);
     });
     flow_in(ui, "beside", beside, 1, |flow| {
-        speed_card(flow, cx);
+        speed_card(flow, cx, state);
         interface_cards(flow, cx);
         adapters_card(flow, cx);
         tcp_card(flow, cx);
@@ -2590,11 +2601,14 @@ fn network_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     ui.allocate_rect(room, Sense::hover());
 }
 
-fn speed_card(flow: &mut Flow, cx: &TabCtx) {
+fn speed_card(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
     flow.card(|ui| {
         section(ui, "SPEED", Some("all interfaces · last 90 s"));
         let [rx, tx] = traffic_now(cx);
         ui.label(RichText::new(format!("{} down · {} up as bytes", fmt_rate(rx), fmt_rate(tx))).size(10.0).color(DIM()));
+        if crate::tabs_data::in_short(ui, cx, &state.settings) {
+            state.actions.open_tab = Some(Tab::Data);
+        }
         traffic_graphs(ui, cx);
     });
 }

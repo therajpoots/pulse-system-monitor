@@ -48,6 +48,8 @@ pub enum Act {
     Efficiency(bool),
     /// One bit for each processor it may use.
     Processors(usize),
+    /// It stands still while the PC runs on battery, or not any more.
+    RestOnBattery(bool),
     /// Opens the page with its limits.
     Limit,
     /// Opens the list of everything that can be sent to it.
@@ -327,6 +329,23 @@ impl Panel {
                 self.each(&subject.members, now, done, |m| proc::set_affinity(m.pid, mask));
                 self.read_again();
             }
+            Act::RestOnBattery(on) => {
+                let set = &mut state.settings;
+                set.rest_programs.retain(|known| !known.eq_ignore_ascii_case(name));
+                if on {
+                    set.rest_programs.push(name.to_owned());
+                    if set.rest_below == 0 {
+                        set.rest_below = crate::batteryrest::AT_ONCE;
+                    }
+                }
+                state.actions.settings_changed = true;
+                let done = if on {
+                    format!("{name} pauses when the charger comes off and goes on when it is back. Load monitoring > GPU jobs on battery has the details.")
+                } else {
+                    format!("{name} goes on without the charger, too.")
+                };
+                self.say(true, done, now);
+            }
             Act::Limit => {
                 // the line in the list stands for every program of that name
                 let aim = if subject.members.len() > 1 { Aim::Name } else { Aim::One };
@@ -594,6 +613,10 @@ impl Panel {
             let eco = d.efficiency == Some(true);
             row(ui, Icon::Moon, accent(), change && d.efficiency.is_some(), if eco { "Full speed" } else { "Efficiency mode" }, Act::Efficiency(!eco));
             row(ui, Icon::Sliders, accent(), change, "Limits…", Act::Limit);
+            if cx.snap.power.battery_present {
+                let rests = cx.settings.rest_programs.iter().any(|name| name.eq_ignore_ascii_case(&subject.entry.name));
+                row(ui, Icon::Battery, accent(), change || rests, if rests { "Go on without charger" } else { "Pause on battery" }, Act::RestOnBattery(!rests));
+            }
             row(ui, Icon::Bolt, accent(), true, "Send a command…", Act::Commands);
             if !firewall::AVAILABLE {
                 // blocking a program is up to root here

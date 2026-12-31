@@ -9,6 +9,8 @@ use std::sync::{Condvar, Mutex, Once, OnceLock};
 #[derive(Clone, Debug, Default)]
 pub struct IfRow {
     pub luid: u64,
+    /// The number Windows gives an adapter for good; 0 on Linux.
+    pub guid: u128,
     pub description: String,
     pub up: bool,
     /// A physical adapter; virtual switches and VPN adapters carry traffic that also

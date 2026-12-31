@@ -692,6 +692,24 @@ fn data(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
         small(ui, &format!("{slots} points of history in memory \u{b7} a reading every {} ms", cx.interval_ms));
     });
     flow.card(|ui| {
+        section_icon(ui, Icon::Data, "DATA USAGE", None);
+        let st = &mut state.settings;
+        switch_row(ui, &mut st.data_on, "Keep how much was downloaded and uploaded", "By the hour, the network and the program. It stays on this PC.");
+        let ages = [("60", "2 months", ""), ("400", "1 year", ""), ("800", "2 years", ""), ("4000", "Always", "")];
+        if let Some(key) = choice_field(ui, "Keep the days for", "", &st.data_days.to_string(), &ages) {
+            st.data_days = key.parse().unwrap_or(800);
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            if ghost_button(ui, Some(Icon::Data), "Open the page", accent()).clicked() {
+                state.actions.open_tab = Some(Tab::Data);
+            }
+            if sure_button(ui, Icon::Trash, "Delete the days before today", "Really delete them?") {
+                crate::datause::delete_all(crate::when::day_number(cx.snap.t_unix, cx.utc_offset));
+            }
+        });
+    });
+    flow.card(|ui| {
         section_icon(ui, Icon::Pulse, "ABOUT", None);
         ui.label(RichText::new(format!("Pulse {}", env!("CARGO_PKG_VERSION"))).size(16.0).strong().color(TEXT()));
         small(ui, here!("Written in Rust. Every value is measured on this PC: Windows performance counters, graphics driver (NVML, DXGI), event tracing, battery and drive controllers, firmware tables."));

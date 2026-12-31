@@ -1016,6 +1016,12 @@ pub fn ghost_button(ui: &mut Ui, icon: Option<crate::icons::Icon>, text: &str, c
     paint_button(ui, icon, text, color, true, false)
 }
 
+/// Words in a line of text that can be clicked. They are as high as the text, so nothing moves when they come.
+pub fn text_link(ui: &mut Ui, text: &str, size: f32, color: Color32) -> egui::Response {
+    let words = egui::Label::new(RichText::new(text).size(size).color(color).underline()).sense(Sense::click());
+    named(ui.add(words), text).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A word that can be clicked, for small things beside others ("all", "none").
 pub fn word_button(ui: &mut Ui, text: &str, color: Color32) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(10.5), color);

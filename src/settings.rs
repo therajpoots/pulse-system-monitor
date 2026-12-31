@@ -11,7 +11,10 @@ pub const CHIP_KEYS: &[(&str, &str)] = &[
     ("power", "Power / battery"),
     ("disk", "Disk"),
     ("network", "Network"),
+    ("data", "Data used today and this month"),
 ];
+/// This one is there when somebody wants it.
+const CHIP_OFF: &str = "data";
 
 pub const OVERLAY_ITEMS: &[(&str, &str)] = &[
     ("fps", "FPS + frame time"),
@@ -190,6 +193,10 @@ pub struct UserSettings {
     pub currency: String,
     /// "off" | "training" (only while a job runs) | "always"
     pub keep_awake: String,
+    /// GPU jobs stand still on battery (`batteryrest`): 0 = never, 100 = at once, else from this charge
+    /// down; and the names of other programs that do the same.
+    pub rest_below: u32,
+    pub rest_programs: Vec<String>,
     /// What happens when training is over: "none" | "sleep" | "hibernate" | "shutdown".
     pub after_finish: String,
     /// Keep the choice for every following run (off = one time).
@@ -225,6 +232,18 @@ pub struct UserSettings {
     pub telegram_chat: String,
     pub discord_on: bool,
     pub discord_url: String,
+
+    /// How much data was used (`datause`): whether that is kept, and for how many days.
+    pub data_on: bool,
+    pub data_days: u32,
+    /// The limit of the user in gigabytes (0 = none), for every "month" | "30days" | "week" | "day", and a
+    /// day on which such a period began.
+    pub data_plan_gb: f32,
+    pub data_plan_every: String,
+    pub data_plan_from: i64,
+    /// The networks that count (none = all), and whether only what comes down does.
+    pub data_plan_nets: Vec<String>,
+    pub data_plan_down: bool,
 
     /// Active profile ("" = none), automatic switching, the three definitions and what
     /// was set before a profile was switched on (see `profiles`).
@@ -370,7 +389,7 @@ impl Default for UserSettings {
             show_flow: true,
             fahrenheit: false,
             bits_per_second: true,
-            chips: CHIP_KEYS.iter().map(|(k, _)| (*k).to_owned()).collect(),
+            chips: CHIP_KEYS.iter().filter(|(k, _)| *k != CHIP_OFF).map(|(k, _)| (*k).to_owned()).collect(),
             top_n: 6,
             overlay_anchor: 0,
             overlay_dx: 12.0,
@@ -421,6 +440,8 @@ impl Default for UserSettings {
             energy_price: 0.0,
             currency: "$".to_owned(),
             keep_awake: "training".to_owned(),
+            rest_below: 0,
+            rest_programs: Vec::new(),
             after_finish: "none".to_owned(),
             after_finish_every: false,
             after_finish_wait: 5,
@@ -508,6 +529,13 @@ impl Default for UserSettings {
             known_programs: Vec::new(),
             fps_log: true,
             fps_not: Vec::new(),
+            data_on: true,
+            data_days: 800,
+            data_plan_gb: 0.0,
+            data_plan_every: "month".to_owned(),
+            data_plan_from: 0,
+            data_plan_nets: Vec::new(),
+            data_plan_down: false,
             map_home: String::new(),
             update_check: true,
             update_skip: String::new(),
@@ -804,6 +832,8 @@ impl UserSettings {
             energy_price: f("energy_price", d.energy_price).clamp(0.0, 1000.0),
             currency: text("currency", &d.currency),
             keep_awake: text("keep_awake", &d.keep_awake),
+            rest_below: f("rest_below", 0.0).clamp(0.0, 100.0) as u32,
+            rest_programs: store.get("rest_programs").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             after_finish: text("after_finish", &d.after_finish),
             after_finish_every: b("after_finish_every", d.after_finish_every),
             after_finish_wait: f("after_finish_wait", d.after_finish_wait as f32).clamp(1.0, 120.0) as u32,
@@ -890,6 +920,13 @@ impl UserSettings {
             optimize_never: store.get("optimize_never").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             known_programs: store.get("known_programs").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             fps_log: b("fps_log", d.fps_log),
+            data_on: b("data_on", d.data_on),
+            data_days: f("data_days", d.data_days as f32).clamp(60.0, 4000.0) as u32,
+            data_plan_gb: f("data_plan_gb", 0.0).clamp(0.0, 1e6),
+            data_plan_every: text("data_plan_every", &d.data_plan_every),
+            data_plan_from: store.get("data_plan_from").and_then(|v| v.parse().ok()).unwrap_or(0),
+            data_plan_nets: store.get("data_plan_nets").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
+            data_plan_down: b("data_plan_down", false),
             fps_not: store.get("fps_not").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             map_home: text("map_home", &d.map_home),
             update_check: b("update_check", d.update_check),
@@ -990,6 +1027,8 @@ impl UserSettings {
         store.set("energy_price", format!("{:.4}", self.energy_price));
         store.set("currency", one_line(&self.currency));
         store.set("keep_awake", self.keep_awake.clone());
+        store.set("rest_below", self.rest_below.to_string());
+        store.set("rest_programs", one_line(&self.rest_programs.join("|")));
         store.set("after_finish", self.after_finish.clone());
         store.set("after_finish_every", flag(self.after_finish_every));
         store.set("after_finish_wait", self.after_finish_wait.to_string());
@@ -1078,6 +1117,13 @@ impl UserSettings {
         store.set("known_programs", one_line(&self.known_programs.join("|")));
         store.set("fps_log", flag(self.fps_log));
         store.set("fps_not", one_line(&self.fps_not.join("|")));
+        store.set("data_on", flag(self.data_on));
+        store.set("data_days", self.data_days.to_string());
+        store.set("data_plan_gb", format!("{}", self.data_plan_gb));
+        store.set("data_plan_every", self.data_plan_every.clone());
+        store.set("data_plan_from", self.data_plan_from.to_string());
+        store.set("data_plan_nets", one_line(&self.data_plan_nets.join("|")));
+        store.set("data_plan_down", flag(self.data_plan_down));
         store.set("map_home", one_line(&self.map_home));
         store.set("update_check", flag(self.update_check));
         store.set("update_skip", self.update_skip.clone());

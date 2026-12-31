@@ -82,6 +82,8 @@ pub enum Icon {
     Checklist,
     /// Only the tick, for a sign that has a ground of its own.
     Tick,
+    /// An arrow down and one up: what is loaded and sent.
+    Data,
 }
 
 /// Icon that fits a card title (first matching keyword wins).
@@ -152,6 +154,20 @@ pub fn for_title(title: &str) -> Icon {
         Icon::Fps
     } else if t == "OVER TIME" {
         Icon::Chart
+    } else if t == "SO FAR" {
+        Icon::Sum
+    } else if t == "BY HOUR OF THE DAY" {
+        Icon::Clock
+    } else if t == "AT A GLANCE" {
+        Icon::Target
+    } else if t == "BY PROGRAM" || t == "ONE BY ONE" {
+        Icon::List
+    } else if t == "NETWORKS" {
+        Icon::Wifi
+    } else if t == "DATA LIMIT" {
+        Icon::Gauge
+    } else if t == "DATA USED" {
+        Icon::Data
     } else if t == "SESSIONS" || t == "WHAT IS MEASURED" {
         Icon::List
     } else if t == "SESSION" {
@@ -461,6 +477,12 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Windows => {
             for (x, y) in [(-0.4, -0.4), (0.04, -0.4), (-0.4, 0.04), (0.04, 0.04)] {
                 painter.rect_filled(Rect::from_min_size(p(x, y), vec2(s * 0.36, s * 0.36)), 1.0, color);
+            }
+        }
+        Icon::Data => {
+            for (x, side) in [(-0.2f32, 1.0f32), (0.2, -1.0)] {
+                line(p(x, -0.36 * side), p(x, 0.34 * side), Stroke::new(w * 1.2, color));
+                poly(vec![p(x - 0.17, 0.16 * side), p(x, 0.36 * side), p(x + 0.17, 0.16 * side)], Stroke::new(w * 1.2, color));
             }
         }
         Icon::Net => {

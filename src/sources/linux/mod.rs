@@ -6,6 +6,7 @@
 pub mod bound;
 pub mod cardpower;
 pub mod command;
+pub mod datause;
 pub mod devices;
 pub mod dxgi;
 pub mod etw;

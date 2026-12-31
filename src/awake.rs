@@ -15,6 +15,8 @@ use crate::training::{self, Record};
 pub const COUNTDOWN_S: f64 = 120.0;
 /// Break after somebody touched the PC during the countdown.
 pub const POSTPONE_S: f64 = 120.0;
+/// With this charge left a PC on battery may sleep although a paused job waits.
+const LAST_PERCENT: u8 = 15;
 /// A script that did nothing for this long is only a window left open.
 const SCRIPT_QUIET_S: f64 = 120.0;
 
@@ -139,10 +141,17 @@ fn advance(phase: &mut Phase, input: &Input) -> bool {
 /// Runs on the sampler thread, which stays alive as long as Pulse: the hold belongs to the thread.
 pub fn tick(hub: &Hub, runs: &training::Hub, ended: &[Record], snap: &Snapshot, set: &UserSettings, persist: bool) {
     let now = snap.t_unix;
-    let (running, title) = match runs.lock() {
-        Ok(st) => (st.active.iter().any(|r| !r.idle()), st.main_run().map(|r| r.record.title.clone()).unwrap_or_default()),
+    let (running, at_work, title) = match runs.lock() {
+        Ok(st) => {
+            let going = || st.active.iter().filter(|r| !r.idle());
+            (going().next().is_some(), going().any(|r| r.resting.is_none()), st.main_run().map(|r| r.record.title.clone()).unwrap_or_default())
+        }
         Err(_) => return,
     };
+    // a job that rests on battery has to go on when the power is back, so the PC stays awake for it. With the
+    // last of the battery it may sleep: what is in the memory lasts for days then
+    let nearly_empty = snap.power.ac_online == Some(false) && snap.power.battery_pct.is_some_and(|pct| pct <= LAST_PERCENT);
+    let needs_the_pc = at_work || running && !nearly_empty;
     let Ok(mut st) = hub.lock() else { return };
     let st = &mut *st;
     if now - st.checked > 60.0 {
@@ -196,7 +205,7 @@ pub fn tick(hub: &Hub, runs: &training::Hub, ended: &[Record], snap: &Snapshot, 
     let planned = matches!(st.phase, Phase::Running | Phase::Waiting { .. } | Phase::Countdown { .. } | Phase::Postponed { .. });
     let reason = match set.keep_awake.as_str() {
         "always" => "switched on for good".to_owned(),
-        "training" if running => title,
+        "training" if needs_the_pc => title,
         "training" if script.is_some() => format!("{} is still at work", st.waiting_for),
         "training" if planned => "until the planned action".to_owned(),
         _ => String::new(),

@@ -1,5 +1,22 @@
 # What is new
 
+## 0.11.0 - 2026-12-31
+
+How much data does this PC use, and for what? And a training that waits when the power goes.
+
+### New
+
+- **Data usage**, a page of its own: how much was downloaded and how much uploaded today, yesterday, in the last 7 and 30 days, this month, last month and since the start of the PC. As bars by the hour, the day or the month, by program, by network, and by the hour of the day. Windows has been counting for two months already, and Pulse takes that over, so the page is full from the first minute
+- **Data limit** for internet that is sold by the gigabyte: what is left, how much that is for each day, and the day on which it will be used up at this pace. A message comes at 80 % and when it is over. It can count a single network only, such as the phone that shares its internet
+- **Save as a table**: every day, network and program, for Excel
+- **GPU jobs pause on battery**: when the charger goes off, a training or a render stands still with everything it has in the memory, and goes on where it stopped when the power is back. At once, or only when the battery is down to 50 % or 20 %. Switch it on under *Load monitoring > GPU jobs on battery* or in the menu next to the clock; a right click on any other program adds it, too
+- **Tiles** for the widget and the dashboard: the data of today and this month, what is left of your limit, and the last 30 days
+
+### Better
+
+- The row of tabs stays in one line on a full-HD screen, also when an alert puts a number on it
+- **Load monitoring** notices when a script counts its steps over the whole run and not anew in every epoch. The share done, the time left and the curve of the loss are right then, too
+
 ## 0.10.1 - 2026-12-27
 
 Words that are easier to read in the light theme, and a widget that uses its whole place.
