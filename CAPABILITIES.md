@@ -114,7 +114,21 @@ What is broken in Windows and in the programs on it, in four areas. The list has
 
 ### Privacy
 
-Camera and microphone: which program uses them, since when and for how long, with a message the moment one starts, and a time line of the last day, week or month. Windows 10 and older versions of Windows 11 also tell who asked for the location and what happened while Pulse was closed; newer ones keep that list to themselves, and there Pulse sees every use that lasts longer than two or three seconds while it runs. The same page checks the signature of every running program and lists those worth a look: not signed, signature broken or withdrawn, started from a temporary folder, sending all the time. None of this proves anything bad, and every entry says why it is there. Programs you know can be marked as known.
+**Where your data goes** (Windows): for today, the last 7 or the last 30 days.
+
+- **Programs:** sent, received, sent in hours in which nobody touched the PC, and to how many places. The ring says how much of everything that was sent belongs to a program in the list. All versions of a program count as one
+- **Where it went:** the name the program asked for (or the one an address gives itself), company, country, sent, received, first and last time. A right click asks ipinfo.io about the address or copies it. Of browsers only the company behind a website is kept, never the website
+- **When it sent:** a field for every hour of every day, blue when somebody was at the PC and yellow when nobody was; for a single day bars
+- **Files it has read** (off until you want it): files in your user folder and on other drives that a program has opened or read, by folder, with amount and time. Left out are files of Windows, of the program itself and the virus scanner of Windows. Passwords, cookies and visited pages of a browser stand on top when another program opens them
+- **This program:** who signed it, where it lies, its last use of camera and microphone, and buttons to keep it off the internet
+- **Worth a look:** not signed and has sent more than 1 MB, or has opened the passwords of a browser. With every reason, and *I know it*
+- **As a table** for Excel: every program, place, hour and file
+
+Amounts and hours of the past come from the record of Windows and need no administrator. Amounts for each address and the files are reported to administrators only, from the moment Pulse runs; without them Pulse shows which connections were open. Whether anybody was at the PC comes from mouse and keyboard, and for the time before from the screen time.
+
+**Ways into this PC** (Windows): Remote Desktop and who uses it now, 37 programs for remote control, shared folders, sign-ins from other devices in the last 7 days and refused tries, accounts, SSH, Telnet, WinRM and remote registry, firewall, programs that wait for others in the network, proxy and hosts file, who looks up the names of websites, and certificates beyond the list of Microsoft. Pulse changes nothing here, the buttons lead to the settings of Windows.
+
+**Camera and microphone:** which program uses them, since when and for how long, with a message the moment one starts, and a time line of the last day, week or month. Windows 10 and older versions of Windows 11 also tell who asked for the location and what happened while Pulse was closed; newer ones keep that list to themselves, and there Pulse sees every use that lasts longer than two or three seconds while it runs. The same page checks the signature of every running program and lists those worth a look: not signed, signature broken or withdrawn, started from a temporary folder, sending all the time. None of this proves anything bad, and every entry says why it is there. Programs you know can be marked as known.
 
 ### Alerts
 
@@ -209,7 +223,7 @@ Everything about the hardware, like CPU-Z: processor with caches and instruction
 | Windows performance counters | processor, memory, drives, network, load of the graphics engines by program, thermal zones |
 | NVML, the library of `nvidia-smi` | load including CUDA, memory, temperature, power, clocks, throttling, encoder, PCIe, programs (NVIDIA) |
 | DXGI | name, memory and identity of every graphics card |
-| Event tracing for Windows | every frame of every program, and the traffic of every program (administrator) |
+| Event tracing for Windows | every frame of every program, the traffic of every program with its addresses and the names it asked for, and the files that programs open and read (administrator) |
 | Windows' record of the data used (the one behind *Settings > Network > Data usage*) | what every network carried in each hour, and what every program used on each day, for the last 60 days |
 | ICMP echo | ping, jitter and loss to the internet and the router, once a second |
 | Connection tables, adapter list, WLAN API | connections with their program, addresses, Wi-Fi |
@@ -264,7 +278,7 @@ The page shows how near every value is to the limit you gave it: graphics memory
 |---|---|
 | `--widget`, `--board`, `--bar`, `--dashboard` | how Pulse starts |
 | `--tab <page>` | overview, diagnosis, gpu, cpu, memory, storage, network, data, power, fps, training, history, screen, reliability, windows, privacy, alerts, processes, clean, optimize, control, bench, system, settings |
-| `--section <name>` | a section of a page: `Overlay` in the settings, `History` with `--tab fps`, `Starts` with `--tab reliability`, `Map` or `Devices` with `--network` |
+| `--section <name>` | a section of a page: `Overlay` in the settings, `History` with `--tab fps`, `Starts` with `--tab reliability`, `Trail`, `Senses` or `Ways` with `--tab privacy`, `Map` or `Devices` with `--network` |
 | `--overlay`, `--settings`, `--network`, `--pcs` | opens that as well |
 | `--share` | shows this PC to your other PCs. On Linux without a window: it prints address and code, and says who looks |
 | `--edit` | starts with the arrangement of the tiles |
@@ -294,7 +308,7 @@ The same program for x86-64 Linux with glibc 2.28 or later, under X11 and Waylan
 
 ## Files and privacy
 
-Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, the data used (a small text file for each day in `data-use`), records of GPU jobs and game sessions, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. On Linux it is `~/.local/share/pulse`. The installed Pulse always uses that place. Delete the folder to begin anew.
+Everything lies in the folder `Pulse-data` next to the program: settings, history, screen time, the data used (a small text file for each day in `data-use`), where it went (the same in `trail`, for 60 days if you say nothing), records of GPU jobs and game sessions, benchmark results and reports. If that place cannot be written, Pulse uses `%LOCALAPPDATA%\Pulse`. On Linux it is `~/.local/share/pulse`. The installed Pulse always uses that place. Delete the folder to begin anew.
 
 There is no account and no telemetry. Pulse goes to the internet only for the ping (also of the servers on the world map while it is open), for an internet benchmark you start, for a second question when the ping stays without an answer, for messages to your phone you set up, and once a day to GitHub to look for a new version (can be switched off). In your own network it asks for the devices only after a yes, and shows this PC to your other PCs only when you switch that on.
 
@@ -317,6 +331,7 @@ What it changes outside its folder is what you ask for yourself: the start with 
 - **Limits, pauses and hidden windows** end when Pulse closes. The charge limit goes on. While a laptop is switched off or asleep it charges as usual
 - **Screen time** counts only while Pulse runs, and websites only where the browser shows the address
 - **Data usage** counts what goes through the adapters, also inside your own network, for example copying to another PC. What Windows cannot assign stands under *Windows and others*. A tunnel (VPN) counts through the adapter it uses
+- **Where your data goes:** what is in the data is encrypted and stays unknown. Addresses are known from the first day with Pulse on, and only while it runs. A file that a program takes into its memory as a whole shows as *opened*, without an amount. Something that hides in the core of Windows could hide from Pulse, too, and who records the screen Windows does not tell reliably
 - **Paused jobs** stay in the memory. When the battery runs empty, they are lost like everything that is open
 - **CUDA inside WSL2:** the load is right, the programs are not visible
 - **Rated speed of a drive and the timings of the memory** are not told by the hardware. The benchmarks measure instead

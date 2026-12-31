@@ -204,7 +204,7 @@ pub fn privacy_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         match sheet {
             Sheet::Senses => {}
             Sheet::Trail => crate::tabs_trail::trail_page(ui, cx, state, &mut view.trail, &mut sheet),
-            Sheet::Ways => crate::tabs_trail::ways_page(ui, cx, state, &mut sheet),
+            Sheet::Ways => crate::tabs_trail::ways_page(ui, cx, &mut sheet),
         }
         if view.sheet != Sheet::Senses {
             view.sheet = sheet;

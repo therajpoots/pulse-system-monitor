@@ -917,7 +917,7 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
     } else {
         "not written down".to_owned()
     }));
-    if row.amount.up > 0 && !row.places.is_empty() {
+    if row.amount.up > 0 && row.seen.up > 0 {
         let share = (row.seen.up as f64 / row.amount.up as f64).min(1.0) as f32;
         list.push(("Places known", format!("for {} of what it sent", percent(share))));
     }
@@ -949,7 +949,7 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
 
 // ==== the ways into this PC ==============================================================================
 
-pub fn ways_page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, sheet: &mut Sheet) {
+pub fn ways_page(ui: &mut Ui, cx: &TabCtx, sheet: &mut Sheet) {
     let (report, busy) = {
         let hub = waysin::hub();
         (hub.report.clone(), hub.busy)
@@ -973,7 +973,7 @@ pub fn ways_page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, sheet: &mut She
     }
     match step {
         Some(Step::Open(what)) => win::shell_open(what),
-        Some(Step::Network) => state.actions.open_network = true,
+        Some(Step::Network) => tabs::open_network_page(ui, "connections"),
         None => {}
     }
 }

@@ -424,8 +424,9 @@ pub fn file_version_text(path: &str, key: &str) -> Option<String> {
         let query = wide(&format!("\\StringFileInfo\\{language:04x}{codepage:04x}\\{key}"));
         if unsafe { VerQueryValueW(block.as_ptr() as *const c_void, query.as_ptr(), &mut value, &mut length) } != 0 && !value.is_null() && length > 0 {
             let text = unsafe { std::slice::from_raw_parts(value as *const u16, length as usize) };
-            let text = String::from_utf16_lossy(text);
-            let text = text.trim_end_matches('\0').trim().to_owned();
+            // some programs say that their text is longer than it is, and the next entry follows its zero
+            let end = text.iter().position(|unit| *unit == 0).unwrap_or(text.len());
+            let text = String::from_utf16_lossy(&text[..end]).trim().to_owned();
             if !text.is_empty() {
                 return Some(text);
             }

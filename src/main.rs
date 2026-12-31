@@ -813,11 +813,11 @@ impl App {
         let mut tab_state = TabState::default();
         if let Some(section) = &opts.section {
             tab_state.settings_view.open(section);
-            tab_state.reliability.show(section);
-            tab_state.disk.show(section);
+            tab_state.reliability.show(&section.to_lowercase());
+            tab_state.disk.show(&section.to_lowercase());
             tab_state.network.open_page(section);
             tab_state.fps.open(section);
-            tab_state.privacy.show(section);
+            tab_state.privacy.show(&section.to_lowercase());
         }
         let mut tab = tab;
         let mut dash_tab = None;

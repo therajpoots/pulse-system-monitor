@@ -463,7 +463,7 @@ pub mod samples {
     const MADE: [Made; 16] = [
         Made {
             id: r"C:\Program Files\Microsoft OneDrive\OneDrive.exe",
-            up: 1.4,
+            up: 2.6,
             down: 0.2,
             often: 1.0,
             hours: 9..23,
@@ -532,7 +532,7 @@ pub mod samples {
         },
         Made {
             id: r"C:\Program Files\obs-studio\bin\64bit\obs64.exe",
-            up: 7.5,
+            up: 3.1,
             down: 0.02,
             often: 0.3,
             hours: 19..23,
@@ -613,7 +613,7 @@ pub mod samples {
         },
     ];
 
-    fn made_up(number: i64, until: usize) -> Parts {
+    fn made_up(number: i64, until: usize, offset: i64) -> Parts {
         let hours_past = until.clamp(1, 24);
         let there = std::array::from_fn(|hour| (hour < hours_past).then(|| hour >= 8 && chance(number * 24 + hour as i64, 1) > 0.12));
         let mut used = datause::Used::default();
@@ -622,7 +622,7 @@ pub mod samples {
             trail.watched[hour] = 3600.0;
             trail.touched[hour] = if there[hour] == Some(true) { 1500.0 } else { 0.0 };
         }
-        let midnight = number as f64 * DAY_S;
+        let midnight = number as f64 * DAY_S - offset as f64;
         for (n, made) in MADE.iter().enumerate() {
             let n = n as u64;
             let hours: Vec<usize> = made.hours.clone().filter(|hour| *hour < hours_past).collect();
@@ -666,7 +666,7 @@ pub mod samples {
 
     pub fn picture(question: Question) -> Picture {
         let hour = when::civil(when::now(), question.offset).hour as usize;
-        let days: Vec<Arc<Parts>> = (question.first..=question.today).map(|number| Arc::new(made_up(number, if number == question.today { hour } else { 24 }))).collect();
+        let days: Vec<Arc<Parts>> = (question.first..=question.today).map(|number| Arc::new(made_up(number, if number == question.today { hour } else { 24 }, question.offset))).collect();
         Picture::of(question, &days, r"C:\Users\demo")
     }
 }

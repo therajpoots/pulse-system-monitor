@@ -5,11 +5,11 @@
 //!
 //! Of browsers only the company is kept, never the website: private windows shall stay private.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use crate::alerts::{self, Entry, Level};
@@ -351,10 +351,77 @@ pub struct Keeper {
     told: HashMap<String, i64>,
     /// Looks in a row without a report of the transfers, although there should be one.
     blind: u32,
+    waiting: Waiting,
+    /// Paths that are known to be files.
+    real: HashSet<Arc<str>>,
     files: etw::Files,
 }
 
+/// What has no program yet: the report of its start comes in another stream and may be late.
+#[derive(Default)]
+struct Waiting {
+    moved: Vec<(u32, Endpoint, flows::Moved)>,
+    read: Vec<(u32, Arc<str>, u64)>,
+}
+
+/// A transfer and a file that was read, both with the file of their program.
+type Transfer = (String, u32, Endpoint, flows::Moved);
+type Reading = (String, Arc<str>, u64);
+
+/// Folders are read, too, and many programs only try whether a file is there at all.
+fn is_a_file(path: &str, bytes: u64) -> bool {
+    match std::fs::metadata(path) {
+        Ok(about) => !about.is_dir(),
+        // it may be gone by now
+        Err(_) => bytes > 0,
+    }
+}
+
 impl Keeper {
+    /// Puts the file of its program to everything that was reported. What has none waits for one round, and
+    /// then stands there without a name: nothing is left out.
+    fn with_programs(&mut self, moved: Vec<(u32, Endpoint, flows::Moved)>, read: Vec<(u32, Arc<str>, u64)>) -> (Vec<Transfer>, Vec<Reading>) {
+        let before = std::mem::take(&mut self.waiting);
+        let mut transfers: Vec<Transfer> = before.moved.into_iter().map(|(pid, end, moved)| (file_of(pid).unwrap_or_default(), pid, end, moved)).collect();
+        for (pid, end, moved) in moved {
+            match file_of(pid) {
+                Some(file) => transfers.push((file, pid, end, moved)),
+                None => self.waiting.moved.push((pid, end, moved)),
+            }
+        }
+        let mut readings: Vec<Reading> = before.read.into_iter().map(|(pid, path, bytes)| (file_of(pid).unwrap_or_default(), path, bytes)).collect();
+        for (pid, path, bytes) in read {
+            match file_of(pid) {
+                Some(file) => readings.push((file, path, bytes)),
+                None => self.waiting.read.push((pid, path, bytes)),
+            }
+        }
+        /// So many paths are looked at in one round: a training opens thousands.
+        const MOST: usize = 400;
+        let mut looked = 0;
+        if self.real.len() > 20_000 {
+            self.real.clear();
+        }
+        readings.retain(|(file, path, bytes)| {
+            if reads::is_own(file, path) {
+                return false;
+            }
+            if self.real.contains(path) {
+                return true;
+            }
+            if looked >= MOST {
+                return *bytes > 0;
+            }
+            looked += 1;
+            let real = is_a_file(path, *bytes);
+            if real {
+                self.real.insert(Arc::clone(path));
+            }
+            real
+        });
+        (transfers, readings)
+    }
+
     pub fn tick(&mut self, services: &'static Services, snap: &Snapshot, set: &UserSettings) {
         if !set.trail_on {
             if self.begun {
@@ -398,8 +465,7 @@ impl Keeper {
         } else {
             self.away.get_or_insert(now - untouched);
         }
-        let moved = flows::take_moved();
-        let read = reads::take();
+        let (moved, read) = self.with_programs(flows::take_moved(), reads::take());
         // the report begins a few seconds after Pulse does; until then nothing is made up
         self.blind = if snap.net_ends_available || !etw::is_elevated() { 0 } else { self.blind + 1 };
         let links = if snap.net_ends_available || (1..12).contains(&self.blind) { Vec::new() } else { links(snap) };
@@ -414,8 +480,7 @@ impl Keeper {
             today.touched[hour] += passed;
         }
         let something = !(moved.is_empty() && read.is_empty() && links.is_empty());
-        for (pid, end, moved) in moved {
-            let Some(file) = file_of(pid) else { continue };
+        for (file, pid, end, moved) in moved {
             let amount = Amount { down: moved.bytes.received, up: moved.bytes.sent };
             let at = |t: f64| now - (clock - t).max(0.0);
             let place = Place { amount, first: at(moved.first), last: at(moved.last), ..place_of(pid, &file, end) };
@@ -426,13 +491,8 @@ impl Keeper {
             program.hours[hour] += amount;
             program.visit(place.key(), place);
         }
-        for (pid, path, bytes) in read {
-            let Some(file) = file_of(pid) else { continue };
-            // many programs try whether a file is there at all
-            let there = bytes > 0 || std::path::Path::new(&*path).is_file();
-            if there && !reads::is_own(&file, &path) {
-                today.program(&file).read(&path, bytes, now);
-            }
+        for (file, path, bytes) in read {
+            today.program(&file).read(&path, bytes, now);
         }
         for (pid, end) in links {
             let Some(file) = file_of(pid) else { continue };
@@ -698,6 +758,25 @@ mod tests {
         day.program(r"C:\Users\Ada\AppData\Local\App\app-1.2.4\App.exe").hours[8] = Amount { down: 0, up: 1 };
         assert_eq!((day.programs.len(), day.programs.values().next().unwrap().total().up), (1, 901));
         assert!(Day::parse(1, "place\tx\nfile\t1\nnonsense\nprogram").programs.is_empty());
+    }
+
+    #[test]
+    fn whoever_is_late_waits_for_one_round() {
+        // no process has this number
+        const NOBODY: u32 = u32::MAX - 5;
+        let file: Arc<str> = std::env::current_exe().unwrap().to_string_lossy().into();
+        let folder: Arc<str> = std::env::temp_dir().to_string_lossy().trim_end_matches('\\').into();
+        let mut keeper = Keeper::default();
+        let (_, first) = keeper.with_programs(Vec::new(), vec![(NOBODY, Arc::clone(&file), 10)]);
+        assert!(first.is_empty() && keeper.waiting.read.len() == 1);
+        // now its start was reported, and somebody else has read a folder and looked for a file that is not there
+        flows::set_file(NOBODY, r"C:\Tools\late.exe".to_owned());
+        let nowhere: Arc<str> = r"C:\nowhere\a.txt".into();
+        let (_, second) = keeper.with_programs(Vec::new(), vec![(NOBODY, folder, 4096), (NOBODY, Arc::clone(&nowhere), 0), (NOBODY, Arc::clone(&nowhere), 5)]);
+        assert_eq!(second, [(r"C:\Tools\late.exe".to_owned(), file, 10), (r"C:\Tools\late.exe".to_owned(), nowhere, 5)]);
+        // somebody nobody knows is not hidden
+        keeper.with_programs(Vec::new(), vec![(NOBODY - 1, r"C:\nowhere\b.txt".into(), 7)]);
+        assert_eq!(keeper.with_programs(Vec::new(), Vec::new()).1, [(String::new(), r"C:\nowhere\b.txt".into(), 7)]);
     }
 
     #[test]
