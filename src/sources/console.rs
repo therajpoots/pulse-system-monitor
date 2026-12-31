@@ -125,7 +125,7 @@ mod tests {
         let mut job = ping("30").spawn().unwrap();
         let text = (0..50).find_map(|_| {
             std::thread::sleep(Duration::from_millis(100));
-            screen_text(job.id(), 20).filter(|text| text.contains("127.0.0.1"))
+            screen_text(job.id(), 120).filter(|text| text.contains("127.0.0.1"))
         });
         let left = Own::remember();
         let next = ping("1").status();
