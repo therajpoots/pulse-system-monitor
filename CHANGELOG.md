@@ -1,5 +1,13 @@
 # What is new
 
+## 0.13.1 - 2027-01-01
+
+The search finds every running program.
+
+### Fixed
+
+- **The heaviest programs of processor, memory and drive:** the search looked only at the hundred that need the most. Now it finds every program that runs, also one that does nothing at the moment
+
 ## 0.13.0 - 2027-01-01
 
 Find a program in every list.
