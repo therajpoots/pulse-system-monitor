@@ -15,6 +15,7 @@ How much data does this PC use, and for what? And a training that waits when the
 ### Better
 
 - The row of tabs stays in one line on a full-HD screen, also when an alert puts a number on it
+- **Load monitoring** notices when a script counts its steps over the whole run and not anew in every epoch. The share done, the time left and the curve of the loss are right then, too
 
 ## 0.10.1 - 2026-12-27
 

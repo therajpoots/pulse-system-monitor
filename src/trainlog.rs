@@ -17,6 +17,8 @@ pub struct Progress {
     pub epochs: Option<f64>,
     pub step: Option<f64>,
     pub steps: Option<f64>,
+    /// The steps go on counting when a new epoch begins: they are those of the whole run.
+    pub steps_of_all: bool,
     pub loss: Option<f64>,
     /// Lowest training loss so far.
     pub best_loss: Option<f64>,
@@ -55,8 +57,8 @@ impl Progress {
         let step = self.step_fraction();
         match (self.epoch, self.epochs) {
             (Some(epoch), Some(epochs)) if epochs > 0.0 => {
-                if epoch.fract().abs() > 1e-9 {
-                    // Hugging Face counts epochs continuously and its bar covers the whole run
+                // Hugging Face counts epochs continuously and its bar covers the whole run
+                if epoch.fract().abs() > 1e-9 || self.steps_of_all {
                     return Some(step.unwrap_or(epoch / epochs).clamp(0.0, 1.0));
                 }
                 let inside = if self.validating() { 1.0 } else { step.unwrap_or(0.0) };
@@ -616,6 +618,8 @@ pub struct Reader {
     csv: Option<Csv>,
     lines: u64,
     last_step: Option<f32>,
+    /// The step at which a new epoch began, until the next step tells whether the count starts again.
+    turned: Option<f64>,
 }
 
 impl Reader {
@@ -623,6 +627,7 @@ impl Reader {
     pub fn line(&mut self, line: &str) -> bool {
         self.lines += 1;
         let before = self.progress.loss;
+        let (epoch, step) = (self.progress.epoch, self.progress.step);
         if self.csv.is_none() && self.lines <= 5 {
             self.csv = csv_header(line);
             if self.csv.is_some() {
@@ -634,6 +639,15 @@ impl Reader {
             None => read_line(line, &mut self.progress),
         };
         if hit {
+            if self.progress.epoch > epoch && epoch.is_some() {
+                self.turned = step;
+            }
+            if let (Some(at), Some(now)) = (self.turned, self.progress.step) {
+                if now != at {
+                    self.progress.steps_of_all = now > at;
+                    self.turned = None;
+                }
+            }
             if let Some(loss) = self.progress.loss.filter(|l| l.is_finite()) {
                 // a progress bar repeats its last loss many times: only new values make a point
                 if before != Some(loss) {
@@ -647,7 +661,8 @@ impl Reader {
     fn push_loss(&mut self, loss: f32) {
         // position on the axis: the running step where it keeps growing, else a counter
         let step = match (self.progress.epoch, self.progress.step, self.progress.steps) {
-            (Some(e), Some(s), Some(n)) if n > 0.0 => (((e - 1.0).max(0.0)) * n + s) as f32,
+            (Some(e), Some(s), Some(n)) if n > 0.0 && !self.progress.steps_of_all => (((e - 1.0).max(0.0)) * n + s) as f32,
+            (Some(_), Some(s), Some(_)) => s as f32,
             (None, Some(s), _) => s as f32,
             (Some(e), None, _) => e as f32,
             _ => 0.0,
@@ -965,6 +980,31 @@ mod tests {
         assert_eq!(p.curve.len(), 2);
         let p = read("{\"epoch\": 3, \"step\": 450, \"loss\": 0.25, \"val_loss\": 0.5}");
         assert_eq!((p.epoch, p.step, p.loss), (Some(3.0), Some(450.0), Some(0.25)));
+    }
+
+    #[test]
+    fn steps_of_one_epoch_or_of_the_whole_run() {
+        let log = |of_all: bool| {
+            let mut reader = Reader::default();
+            for epoch in 1..=3u32 {
+                for step in [50, 100] {
+                    let (step, steps) = if of_all { ((epoch - 1) * 100 + step, 400) } else { (step, 100) };
+                    reader.line(&format!("Epoch {epoch}/4 | step {step}/{steps} | loss {:.3}", 1.0 / (epoch * 100 + step) as f32));
+                }
+            }
+            reader.progress
+        };
+        let (all, one) = (log(true), log(false));
+        assert_eq!((all.steps_of_all, one.steps_of_all), (true, false));
+        // three of four epochs are done either way
+        assert_eq!((all.fraction(), one.fraction()), (Some(0.75), Some(0.75)));
+        let places = |p: &Progress| p.curve.iter().map(|(x, _)| *x).collect::<Vec<f32>>();
+        assert_eq!(places(&all), [50.0, 100.0, 150.0, 200.0, 250.0, 300.0]);
+        assert_eq!(places(&one), places(&all));
+        // the new epoch has a line of its own, before the first step of it
+        let mut reader = Reader::default();
+        reader.text("Epoch 1/3\nstep 100/300 loss 0.9\nEpoch 2/3\nstep 150/300 loss 0.8\n");
+        assert_eq!((reader.progress.steps_of_all, reader.progress.fraction()), (true, Some(0.5)));
     }
 
     #[test]
