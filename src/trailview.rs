@@ -99,6 +99,12 @@ impl Picture {
         self.rows.iter().map(|row| row.away).sum()
     }
 
+    /// Sent in hours of which nobody knows whether somebody was there, by all programs.
+    pub fn unwatched(&self) -> u64 {
+        let of_row = |row: &Row| -> u64 { row.cells.iter().zip(&self.there).flat_map(|(hours, there)| hours.iter().zip(there)).filter(|(_, there)| there.is_none()).map(|(hour, _)| hour.up).sum() };
+        self.rows.iter().map(of_row).sum()
+    }
+
     /// Share of what the programs have sent whose hour is known, 0 to 1: Windows is asked for the hours of the
     /// past one by one.
     pub fn timed(&self) -> f32 {
@@ -721,7 +727,7 @@ mod tests {
         assert_eq!((row.file.as_str(), row.amount, row.seen, row.away), (APP.replace("1.0", "1.1").as_str(), amount(8, 1700), amount(2, 700), 400));
         assert_eq!((row.cells[0][3].up, row.cells[1][9].up, row.places.len(), picture.since), (400, 700, 1, Some(11)));
         assert_eq!((row.folders[0].name.as_str(), row.folders[0].files.len()), (r"E:\Photos\2026", 1));
-        assert_eq!((picture.total.up, picture.named.up, picture.away()), (1305, 1305, 400));
+        assert_eq!((picture.total.up, picture.named.up, picture.away(), picture.unwatched()), (1305, 1305, 400, 700));
 
         let table = table(&picture, Some(&row.family), 0);
         assert!(table.contains("place,") && table.contains(",api.example.com,1.2.3.4,443,TCP,") && table.contains(",yes\n") && table.contains("file read,"), "{table}");

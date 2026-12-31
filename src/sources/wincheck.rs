@@ -495,6 +495,8 @@ pub fn safety() -> Safety {
     });
     let (asked, updated, restart) = com::updates();
     let code = core_state();
+    // the word of a company comes before the setting
+    let no_desktop = number(r"SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services", "fDenyTSConnections").or_else(|| number(r"SYSTEM\CurrentControlSet\Control\Terminal Server", "fDenyTSConnections"));
     Safety {
         antivirus: com::guards(com::VIRUSES),
         firewall: com::firewall(),
@@ -504,7 +506,7 @@ pub fn safety() -> Safety {
         core_guard: code.map(|code| code & 0x400 != 0),
         test_drivers: code.is_some_and(|code| code & 0x2 != 0),
         encryption: com::encryption(),
-        remote_desktop: number(r"SYSTEM\CurrentControlSet\Control\Terminal Server", "fDenyTSConnections") == Some(0),
+        remote_desktop: no_desktop == Some(0),
         open_password: automatic && logon.is_some_and(|key| key.text("DefaultPassword").is_some_and(|password| !password.is_empty())),
         proxy,
         looked: asked,

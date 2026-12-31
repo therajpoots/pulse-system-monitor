@@ -53,11 +53,17 @@ pub struct Page {
     /// The programs that are worth a second look, by their family, and why; and for which reading that was found.
     doubts: HashMap<String, Doubt>,
     judged: Option<u64>,
-    /// Programs whose signature is still being read.
+    /// Of the programs that have sent something worth a word: whose signature is still being read, whose file is
+    /// gone, and who is unsigned but known to the user.
     unread: usize,
+    gone: usize,
+    known: usize,
     /// When the page was drawn last.
     seen_at: Option<f64>,
 }
+
+/// With less than this a program has told nobody much.
+const MUCH: u64 = 1_000_000;
 
 /// Why a program is worth a second look.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,8 +81,6 @@ impl Doubt {
 
     /// `seal`: none while it is not read.
     fn of(row: &Row, seal: Option<&Seal>) -> Option<Doubt> {
-        /// With less than this a program has told nobody much.
-        const MUCH: u64 = 1_000_000;
         // what belongs to a program itself is not among them
         let secrets: Vec<&Folder> = row.folders.iter().filter(|folder| folder.secret).collect();
         let unsigned = matches!(seal, Some(Seal::None | Seal::Broken(..)));
@@ -113,7 +117,7 @@ impl Doubt {
 
 impl Default for Page {
     fn default() -> Self {
-        Page { view: View::default(), programs: Sort::by(2), places: Sort::by(3), folder: None, saver: Saver::default(), owners: HashMap::new(), doubts: HashMap::new(), judged: None, unread: 0, seen_at: None }
+        Page { view: View::default(), programs: Sort::by(2), places: Sort::by(3), folder: None, saver: Saver::default(), owners: HashMap::new(), doubts: HashMap::new(), judged: None, unread: 0, gone: 0, known: 0, seen_at: None }
     }
 }
 
@@ -202,16 +206,24 @@ impl Page {
         self.judged = Some(reading);
         let rows = &self.view.picture.rows;
         let own = std::env::current_exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let theirs = || rows.iter().filter(|row| is_file(&row.file) && !privacy::is_known(set, &row.file) && row.file.to_lowercase() != own);
+        let theirs = || rows.iter().filter(|row| is_file(&row.file) && row.file.to_lowercase() != own);
         if set.signatures_on {
             trust::ask_for(theirs().filter(|row| row.amount.up > 0).map(|row| row.file.as_str()));
         }
-        self.unread = 0;
+        (self.unread, self.gone, self.known) = (0, 0, 0);
         let mut doubts = HashMap::new();
         for row in theirs() {
             let seal = trust::seal_of(&row.file);
-            self.unread += (seal.is_none() && row.amount.up > 0) as usize;
-            if let Some(doubt) = Doubt::of(row, seal.as_ref()) {
+            let doubt = Doubt::of(row, seal.as_ref());
+            if privacy::is_known(set, &row.file) {
+                self.known += doubt.is_some() as usize;
+                continue;
+            }
+            if row.amount.up >= MUCH {
+                self.unread += seal.is_none() as usize;
+                self.gone += (seal == Some(Seal::Unread)) as usize;
+            }
+            if let Some(doubt) = doubt {
                 doubts.insert(row.family.clone(), doubt);
             }
         }
@@ -223,7 +235,15 @@ impl Page {
         let mut names: Vec<&Row> = self.view.picture.rows.iter().filter(|row| self.doubts.contains_key(&row.family)).collect();
         names.sort_by_key(|row| !self.doubts[&row.family].serious);
         match (&names[..], set.signatures_on, self.unread) {
-            ([], true, 0) if !self.view.picture.is_empty() => " Every program that sent something carries a valid signature.".to_owned(),
+            ([], true, 0) if !self.view.picture.is_empty() => {
+                let but = match (self.known, self.gone) {
+                    (0, 0) => String::new(),
+                    (_, 0) => ", or you know it".to_owned(),
+                    (_, 1) => ", except for one whose file is gone".to_owned(),
+                    (_, gone) => format!(", except for {gone} whose files are gone"),
+                };
+                format!(" Every program that sent more than 1 MB carries a valid signature{but}.")
+            }
             ([], ..) => String::new(),
             ([one], ..) => format!(" Worth a look: {}.", one.name),
             ([first, second], ..) => format!(" Worth a look: {} and {}.", first.name, second.name),
@@ -336,7 +356,7 @@ fn sentence(view: &View) -> String {
     let most = picture.rows.iter().max_by_key(|row| row.away).filter(|row| row.away > 0);
     if let Some(most) = most {
         words += &format!(" {} went out while nobody touched the PC, most of it by {} ({}).", spoken(away), most.name, spoken(most.away));
-    } else if picture.there.iter().flatten().any(|hour| *hour == Some(false)) {
+    } else if picture.timed() > 0.995 && picture.unwatched() == 0 && picture.there.iter().flatten().any(|hour| *hour == Some(false)) {
         words += " Nothing went out while nobody was here.";
     }
     words
@@ -355,7 +375,11 @@ fn hero(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, sheet: 
         if picture.timed() < TIMED {
             (dash(), "while nobody was here", AWAY, "The hours are still being read out of the record of Windows. That is done once for every day.".to_owned())
         } else {
-            (spoken(picture.away()), "while nobody was here", AWAY, "Sent in hours in which nobody has touched the mouse or the keyboard.".to_owned())
+            let unknown = match picture.unwatched() {
+                0 => String::new(),
+                bytes => format!(" For {} it is not known whether anybody was there: Pulse did not run then, or did not count the screen time.", spoken(bytes)),
+            };
+            (spoken(picture.away()), "while nobody was here", AWAY, format!("Sent in hours in which nobody has touched the mouse or the keyboard.{unknown}"))
         },
         (picture.rows.len().to_string(), "programs", PURPLE, "Programs that have sent or received something in this time.".to_owned()),
         (places.to_string(), "places", CYAN, "Other computers they talked to, as far as Pulse has written them down. Of a browser only the companies.".to_owned()),
@@ -879,7 +903,8 @@ fn seal_words(seal: Option<&Seal>) -> (String, Color32) {
         Some(Seal::Good(signer)) => (format!("signed: {signer}"), GREEN),
         Some(Seal::None) => ("not signed".to_owned(), AMBER),
         Some(seal @ Seal::Broken(..)) => (format!("signature: {}", seal.words()), RED),
-        Some(Seal::Unread) | None => ("signature not read".to_owned(), MUTED()),
+        Some(Seal::Unread) => ("its file could not be read".to_owned(), MUTED()),
+        None => ("signature not read yet".to_owned(), MUTED()),
     }
 }
 
@@ -971,7 +996,7 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
 
 // ==== the ways into this PC ==============================================================================
 
-pub fn ways_page(ui: &mut Ui, cx: &TabCtx, sheet: &mut Sheet) {
+pub fn ways_page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, sheet: &mut Sheet) {
     let (report, busy) = {
         let hub = waysin::hub();
         (hub.report.clone(), hub.busy)
@@ -996,6 +1021,8 @@ pub fn ways_page(ui: &mut Ui, cx: &TabCtx, sheet: &mut Sheet) {
     match step {
         Some(Step::Open(what)) => win::shell_open(what),
         Some(Step::Network) => tabs::open_network_page(ui, "connections"),
+        Some(Step::Raise) => tabs::relaunch(ui.ctx(), state, cx.args, Tab::Privacy, &["--section", "ways"]),
+        Some(Step::Hosts) => win::show_in_folder(&std::path::Path::new(&crate::sources::wincheck::windows_folder()).join(r"System32\drivers\etc\hosts")),
         None => {}
     }
 }
@@ -1132,7 +1159,7 @@ fn way(ui: &mut Ui, door: &Door, height: f32) -> Option<Step> {
 
     if !door.list.is_empty() {
         // short ones stand beside each other when there are too many for one column
-        let columns = if door.list.len() > fits { ((list_w / longest.min(list_w)).floor() as usize).max(1) } else { 1 };
+        let columns = if door.list.len() > fits { ((1.2 * list_w / longest).floor() as usize).max(1) } else { 1 };
         let column_w = list_w / columns as f32;
         let shown = if door.list.len() > fits * columns { fits * columns - 1 } else { door.list.len() };
         let mut lines: Vec<(String, bool)> = door.list.iter().take(shown).map(|item| (item.clone(), true)).collect();

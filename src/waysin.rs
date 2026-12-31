@@ -79,6 +79,10 @@ pub enum Step {
     Open(&'static str),
     /// The connections of every program, in Pulse.
     Network,
+    /// The file that leads names to other addresses.
+    Hosts,
+    /// Pulse opens again with the rights of an administrator.
+    Raise,
 }
 
 /// One way in.
@@ -138,6 +142,8 @@ struct Now {
     waiting: Vec<(u32, u16)>,
     /// Who tells the addresses of names.
     names: Vec<std::net::IpAddr>,
+    /// The addresses of this PC.
+    own: Vec<std::net::IpAddr>,
 }
 
 #[derive(Default)]
@@ -175,6 +181,7 @@ pub fn keep_fresh(ctx: &egui::Context, snap: &Snapshot, utc_offset: i64, every: 
         programs: snap.processes.iter().map(|process| (process.pid, process.name.clone())).collect(),
         waiting: ports(&snap.connections),
         names: snap.adapters.iter().filter(|adapter| adapter.up && !adapter.gateways.is_empty()).flat_map(|adapter| adapter.dns_servers.iter().copied()).collect(),
+        own: snap.adapters.iter().flat_map(|adapter| adapter.addresses.iter().copied()).collect(),
     };
     let ctx = ctx.clone();
     let begun = std::thread::Builder::new().name("ways into the PC".to_owned()).spawn(move || {
@@ -215,14 +222,14 @@ fn look(facts: &Now, now: f64, utc_offset: i64) -> Vec<Door> {
         desktop(safe.remote_desktop, &doors::guests()),
         control(&facts.programs, &wincheck::installed()),
         folders(&doors::shares()),
-        signed_in(doors::sign_ins(DAYS), now, utc_offset),
+        signed_in(doors::sign_ins(DAYS, &facts.own), now, utc_offset),
         people(&doors::accounts(), safe.open_password),
         services(&SERVICES.map(|(service, what)| (what, doors::is_running(service)))),
         firewall(&safe.firewall, safe.other_firewall.as_deref()),
         waiting(&facts.waiting, &facts.programs, &files),
         detour(safe.proxy.as_deref(), &wincheck::hosts().0),
         names(&facts.names),
-        roots(&doors::added_roots()),
+        roots(doors::added_roots().as_deref()),
     ];
     put_in_order(&mut doors);
     doors.push(blind());
@@ -288,7 +295,7 @@ fn control(running: &[(u32, String)], installed: &[(String, String)]) -> Door {
 fn folders(shares: &[(String, String)]) -> Door {
     const TITLE: &str = "SHARED FOLDERS";
     if shares.is_empty() {
-        return Door::new(TITLE, Level::Good, "none", "No folder of this PC can be opened from another device.").leads("Open the list", "fsmgmt.msc");
+        return Door::new(TITLE, Level::Good, "none", "No folder of this PC is shared with other devices. Only Windows keeps hidden shares, for administrators.").leads("Open the list", "fsmgmt.msc");
     }
     // a whole drive, or the folder with everybody's files
     let wide = |folder: &str| folder.trim_end_matches('\\').len() <= 2 || folder.to_lowercase().trim_end_matches('\\').ends_with(r":\users");
@@ -301,14 +308,21 @@ fn folders(shares: &[(String, String)]) -> Door {
     Door::new(TITLE, Level::Warn, count(shares.len(), "folder", "folders"), text).of(list).leads("Open the list", "fsmgmt.msc")
 }
 
-fn signed_in(found: Result<Vec<doors::SignIn>, String>, now: f64, utc_offset: i64) -> Door {
+fn signed_in(found: Result<doors::SignIns, String>, now: f64, utc_offset: i64) -> Door {
     const TITLE: &str = "SIGN-INS FROM OUTSIDE";
     /// A few wrong passwords happen to everybody.
     const MANY: usize = 5;
     let Ok(found) = found else {
-        return Door::new(TITLE, Level::Info, "not known", "Windows shows the list of sign-ins only to administrators. Start Pulse as administrator, and it stands here.");
+        let door = Door::new(TITLE, Level::Info, "not known", "Windows shows the list of sign-ins only to administrators. Start Pulse as administrator, and it stands here.");
+        return Door { step: Some(("As administrator", Step::Raise)), ..door };
     };
-    let (failed, came): (Vec<_>, Vec<_>) = found.into_iter().partition(|one| one.failed);
+    // the log may not reach back that far
+    let since = match found.since {
+        Some(since) if since > now - DAYS * 86_400.0 + 3600.0 => format!("since {}, where the log of Windows begins", when::friendly(since, now, utc_offset)),
+        _ => format!("in the last {DAYS:.0} days"),
+    };
+    let emptied = found.emptied;
+    let (failed, came): (Vec<_>, Vec<_>) = found.list.into_iter().partition(|one| one.failed);
     let line = |one: &doors::SignIn| format!("{}: {} from {}", when::friendly(one.t, now, utc_offset), one.who, one.from);
     let mut list: Vec<String> = Vec::new();
     for one in &came {
@@ -319,11 +333,15 @@ fn signed_in(found: Result<Vec<doors::SignIn>, String>, now: f64, utc_offset: i6
     }
     let guests = list.len();
     list.extend(failed.iter().take(3).map(|one| line(one) + ", refused"));
+    if let Some(at) = emptied {
+        let text = format!("Somebody has emptied the log of the sign-ins {}. What was before that nobody can know. A cleaning program does that, and so does a burglar.", when::friendly(at, now, utc_offset));
+        return Door::new(TITLE, Level::Warn, "log emptied", text).of(list).leads("Change the password", "ms-settings:signinoptions");
+    }
     let (level, word, text) = match (guests, failed.len()) {
-        (0, 0) => (Level::Good, "none".to_owned(), "Nobody has signed in to this PC from another device in the last 7 days, and nobody has tried."),
-        (0, n) if n <= MANY => (Level::Info, count(n, "try", "tries"), "Nobody got in from another device in the last 7 days. A few tries were refused."),
-        (0, n) => (Level::Warn, count(n, "try", "tries"), "Somebody tries passwords from another device. Nobody got in so far. Check who is in your network, and use a long password."),
-        (n, _) => (Level::Warn, count(n, "guest", "guests"), "Somebody signed in to this PC from another device in the last 7 days. If that was not one of your own devices, change your password."),
+        (0, 0) => (Level::Good, "none".to_owned(), format!("Nobody has signed in to this PC from another device {since}.")),
+        (0, n) if n <= MANY => (Level::Info, count(n, "try", "tries"), format!("Nobody got in from another device {since}. A few tries were refused.")),
+        (0, n) => (Level::Warn, count(n, "try", "tries"), format!("Somebody tries passwords from another device. Nobody got in {since}. Check who is in your network, and use a long password.")),
+        (n, _) => (Level::Warn, count(n, "guest", "guests"), format!("Somebody signed in to this PC from another device {since}. If that was not one of your own devices, change your password.")),
     };
     Door::new(TITLE, level, word, text).of(list).leads("Change the password", "ms-settings:signinoptions")
 }
@@ -331,7 +349,9 @@ fn signed_in(found: Result<Vec<doors::SignIn>, String>, now: f64, utc_offset: i6
 fn people(accounts: &[doors::Account], open_password: bool) -> Door {
     let list: Vec<String> = accounts.iter().map(|one| if one.administrator { format!("{}, administrator", one.name) } else { one.name.clone() }).collect();
     let word = count(accounts.len(), "account", "accounts");
-    let door = if open_password {
+    let door = if accounts.is_empty() {
+        Door::new("WHO MAY SIGN IN", Level::Info, "not known", "Windows does not say which accounts there are.")
+    } else if open_password {
         Door::new("WHO MAY SIGN IN", Level::Warn, word, "Windows signs in by itself, and your password stands in the registry for every program to read. Switch the automatic sign-in off.")
     } else if accounts.len() <= 1 {
         Door::new("WHO MAY SIGN IN", Level::Good, word, "There is no other account on this PC than this one.")
@@ -354,6 +374,7 @@ fn firewall(kinds: &[(&str, bool)], other: Option<&str>) -> Door {
     const TITLE: &str = "FIREWALL";
     let off: Vec<String> = kinds.iter().filter(|(_, on)| !on).map(|(kind, _)| format!("Off in {kind} networks")).collect();
     let door = match (off.is_empty(), other) {
+        (true, None) if kinds.is_empty() => Door::new(TITLE, Level::Info, "not known", "Windows does not say whether its firewall is on."),
         (true, _) => Door::new(TITLE, Level::Good, "on", "No device in your network reaches a program on this PC that was not allowed."),
         (false, Some(other)) => Door::new(TITLE, Level::Good, "on", format!("The firewall of {other} does this work.")),
         (false, None) => Door::new(TITLE, Level::Warn, "off", "Every device in your network can try the open doors of this PC. Switch it on again.").of(off),
@@ -397,12 +418,29 @@ fn waiting(ports: &[(u32, u16)], programs: &[(u32, String)], files: &[(u32, Stri
 fn detour(proxy: Option<&str>, sent: &[(String, String)]) -> Door {
     const TITLE: &str = "PROXY AND DETOURS";
     let mut list: Vec<String> = proxy.map(|proxy| format!("Proxy: {proxy}")).into_iter().collect();
-    list.extend(sent.iter().take(8).map(|(name, address)| format!("{name} is sent to {address}")));
-    if list.is_empty() {
-        return Door::new(TITLE, Level::Good, "none", "No proxy is set, and no name is sent to a false address.").leads("Open the setting", "ms-settings:network-proxy");
+    // names that go to the same place stand in one line
+    let mut places: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (name, address) in sent {
+        match places.iter_mut().find(|(known, _)| known == address) {
+            Some((_, names)) => names.push(name),
+            None => places.push((address, vec![name])),
+        }
     }
-    let text = if proxy.is_some() { "What your browsers load goes through another computer first. If you or your company did not set that up, switch it off." } else { "The hosts file leads names to other addresses than the internet does. Remove the lines you do not know." };
-    Door::new(TITLE, Level::Warn, "detour", text).of(list).leads("Open the setting", "ms-settings:network-proxy")
+    places.sort_by_key(|(_, names)| std::cmp::Reverse(names.len()));
+    list.extend(places.iter().map(|(address, names)| match names[..] {
+        [name] => format!("{name} is sent to {address}"),
+        [name, ..] => format!("{} names are sent to {address}, such as {name}", names.len()),
+        [] => String::new(),
+    }));
+    if list.is_empty() {
+        return Door::new(TITLE, Level::Good, "none", "No proxy is set, and the hosts file leads no name to another address.").leads("Open the setting", "ms-settings:network-proxy");
+    }
+    if proxy.is_some() {
+        let text = "What your browsers load goes through another computer first. If you or your company did not set that up, switch it off.";
+        return Door::new(TITLE, Level::Warn, "proxy", text).of(list).leads("Open the setting", "ms-settings:network-proxy");
+    }
+    let text = "The hosts file leads names elsewhere than the internet does. Some games do that; a pest does it to show you a false page. Remove what you do not know.";
+    Door { step: Some(("Show the file", Step::Hosts)), ..Door::new(TITLE, Level::Warn, count(sent.len(), "name", "names"), text).of(list) }
 }
 
 /// Whoever turns names into addresses learns which websites are visited.
@@ -429,13 +467,18 @@ fn names(servers: &[std::net::IpAddr]) -> Door {
     Door::new(TITLE, Level::Info, word, text).of(list).leads("Open the network", "ms-settings:network-status")
 }
 
-fn roots(added: &[String]) -> Door {
+fn roots(added: Option<&[(String, bool)]>) -> Door {
     const TITLE: &str = "ADDED CERTIFICATES";
+    let Some(added) = added else {
+        return Door::new(TITLE, Level::Info, "not known", "The list of Microsoft is not on this PC, so Pulse cannot tell which certificates somebody has added.").leads("Open the list", "certmgr.msc");
+    };
     if added.is_empty() {
         return Door::new(TITLE, Level::Good, "none", "This PC trusts only the certificates that Microsoft lists. Nobody can read along in encrypted traffic with one of their own.").leads("Open the list", "certmgr.msc");
     }
     let text = "They vouch for websites although Microsoft does not list them: whoever holds the key of one could read along. Virus scanners and companies add them. Remove those you do not know.";
-    Door::new(TITLE, Level::Warn, count(added.len(), "added", "added"), text).of(added.to_vec()).leads("Open the list", "certmgr.msc")
+    // what the whole PC trusts can only be taken out in the list of the PC
+    let list = if added.iter().any(|(_, whole_pc)| *whole_pc) { "certlm.msc" } else { "certmgr.msc" };
+    Door::new(TITLE, Level::Warn, count(added.len(), "added", "added"), text).of(added.iter().map(|(name, _)| name.clone()).collect()).leads("Open the list", list)
 }
 
 /// Made-up ways for pictures.
@@ -451,14 +494,14 @@ mod samples {
             desktop(false, &[]),
             control(&programs, &[]),
             folders(&[("Pictures".to_owned(), r"C:\Users\demo\Pictures".to_owned())]),
-            signed_in(Ok(Vec::new()), now, 0),
+            signed_in(Ok(doors::SignIns::default()), now, 0),
             people(&[account("demo", true), account("Guest room", false)], false),
             services(&SERVICES.map(|(_, what)| (what, false))),
             firewall(&[("private", true), ("public", true)], None),
             waiting(&[(1, 27036), (3, 3000)], &programs, &files),
             detour(None, &[]),
             names(&["192.168.1.1".parse().unwrap()]),
-            roots(&[]),
+            roots(Some(&[])),
         ];
         put_in_order(&mut doors);
         doors.push(blind());
@@ -476,7 +519,7 @@ mod tests {
 
     #[test]
     fn a_closed_house() {
-        let closed = [desktop(false, &[]), control(&[(1, "explorer".to_owned())], &[]), folders(&[]), signed_in(Ok(Vec::new()), 0.0, 0), services(&[("x", false)]), firewall(&[("private", true)], None), detour(None, &[]), roots(&[])];
+        let closed = [desktop(false, &[]), control(&[(1, "explorer".to_owned())], &[]), folders(&[]), signed_in(Ok(doors::SignIns::default()), 0.0, 0), services(&[("x", false)]), firewall(&[("private", true)], None), detour(None, &[]), roots(Some(&[]))];
         assert!(closed.iter().all(|door| door.level == Level::Good && door.list.is_empty()));
     }
 
@@ -495,19 +538,36 @@ mod tests {
         assert_eq!(desktop(true, &[("ada".to_owned(), "LAPTOP".to_owned())]).level, Level::Bad);
         assert_eq!(firewall(&[("private", true), ("public", false)], None).list, ["Off in public networks"]);
         assert_eq!(firewall(&[("public", false)], Some("Norton")).level, Level::Good);
-        assert_eq!(detour(Some("10.0.0.1:8080"), &[]).level, Level::Warn);
+        assert_eq!(detour(Some("10.0.0.1:8080"), &[]).word, "proxy");
+        let sent = |name: &str, address: &str| (name.to_owned(), address.to_owned());
+        let away = detour(None, &[sent("bank.example", "203.0.113.5"), sent("a.example", "203.0.113.9"), sent("b.example", "203.0.113.9")]);
+        assert_eq!(away.list, ["2 names are sent to 203.0.113.9, such as a.example", "bank.example is sent to 203.0.113.5"]);
+        assert_eq!((away.word.as_str(), away.step.map(|(_, step)| step)), ("3 names", Some(Step::Hosts)));
+        let mine = roots(Some(&[("Office".to_owned(), true), ("Mine".to_owned(), false)]));
+        assert_eq!((mine.level, mine.step.map(|(_, step)| step)), (Level::Warn, Some(Step::Open("certlm.msc"))));
+    }
+
+    #[test]
+    fn what_is_not_known_calms_nobody() {
+        let unknown = [firewall(&[], None), roots(None), people(&[], false), signed_in(Err("no".to_owned()), 0.0, 0), names(&[])];
+        assert!(unknown.iter().all(|door| door.level == Level::Info && door.word == "not known"), "{unknown:?}");
     }
 
     #[test]
     fn who_came_in() {
+        let of = |list: Vec<doors::SignIn>, since: Option<f64>, emptied: Option<f64>| signed_in(Ok(doors::SignIns { list, since, emptied }), 1000.0, 0);
         let level = |found: Vec<doors::SignIn>| {
-            let door = signed_in(Ok(found), 1000.0, 0);
+            let door = of(found, None, None);
             (door.level, door.word, door.list.len())
         };
         assert_eq!(level(vec![sign(900.0, "ada", false), sign(800.0, "ada", false)]), (Level::Warn, "1 guest".to_owned(), 1));
         assert_eq!(level(vec![sign(900.0, "x", true)]), (Level::Info, "1 try".to_owned(), 1));
         assert_eq!(level(vec![sign(900.0, "x", true); 9]), (Level::Warn, "9 tries".to_owned(), 3));
-        assert_eq!(signed_in(Err("no".to_owned()), 0.0, 0).word, "not known");
+        // a log that begins yesterday says nothing about the day before
+        assert!(of(Vec::new(), None, None).text.ends_with("in the last 7 days."));
+        assert!(of(Vec::new(), Some(500.0), None).text.contains("where the log of Windows begins"));
+        let emptied = of(vec![sign(900.0, "ada", false)], Some(500.0), Some(500.0));
+        assert_eq!((emptied.level, emptied.word.as_str(), emptied.list.len()), (Level::Warn, "log emptied", 1));
     }
 
     #[test]
@@ -522,7 +582,7 @@ mod tests {
 
     #[test]
     fn this_pc_has_an_answer_for_every_door() {
-        let facts = Now { programs: Vec::new(), waiting: Vec::new(), names: vec!["8.8.8.8".parse().unwrap()] };
+        let facts = Now { programs: Vec::new(), waiting: Vec::new(), names: vec!["8.8.8.8".parse().unwrap()], own: Vec::new() };
         let doors = look(&facts, when::now(), 0);
         assert_eq!((doors.len(), doors.last().map(|door| door.title)), (12, Some("WHAT PULSE CANNOT SEE")));
         assert!(doors.iter().all(|door| !door.word.is_empty() && !door.text.is_empty()));
