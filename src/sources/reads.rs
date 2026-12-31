@@ -9,51 +9,49 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// Open files and read ones that are remembered at a time.
 const MOST: usize = 30_000;
 
-/// Who keeps passwords and the like of a person below the folder for the data of programs: that folder, the
-/// beginning of the program file, and the name.
-const KEEPERS: [(&str, &str, &str); 8] = [
-    (r"\google\chrome\", "chrome", "Chrome"),
-    (r"\microsoft\edge\", "msedge", "Edge"),
-    (r"\bravesoftware\", "brave", "Brave"),
-    (r"\vivaldi\", "vivaldi", "Vivaldi"),
-    (r"\opera software\", "opera", "Opera"),
-    (r"\chromium\", "chrom", "Chromium"),
-    (r"\mozilla\firefox\", "firefox", "Firefox"),
-    (r"\thunderbird\", "thunderbird", "Thunderbird"),
+/// Browsers and a mail program, which keep passwords, cookies and visited pages of a person in a profile below
+/// the folder for the data of programs: that folder, where the profile lies in it, the beginning of the program
+/// file, and the name. Nobody else has to do with what is in a profile.
+const KEEPERS: [(&str, &str, &str, &str); 8] = [
+    (r"\google\chrome\", r"user data\", "chrome", "Chrome"),
+    (r"\microsoft\edge\", r"user data\", "msedge", "Edge"),
+    (r"\bravesoftware\", "", "brave", "Brave"),
+    (r"\vivaldi\", r"user data\", "vivaldi", "Vivaldi"),
+    (r"\opera software\", "", "opera", "Opera"),
+    (r"\chromium\", r"user data\", "chrom", "Chromium"),
+    (r"\mozilla\firefox\", r"profiles\", "firefox", "Firefox"),
+    (r"\thunderbird\", r"profiles\", "thunderbird", "Thunderbird"),
 ];
-/// The files with passwords, cookies, addresses and visited pages.
-const SECRETS: [&str; 11] =
-    ["login data", "login data for account", "cookies", "web data", "history", "local state", "logins.json", "key4.db", "cookies.sqlite", "places.sqlite", "formhistory.sqlite"];
 /// Parts of programs, wherever they lie.
 const PARTS: [&str; 12] = ["dll", "exe", "sys", "mui", "ocx", "drv", "pdb", "pyc", "pyd", "node", "asar", "pak"];
 
-fn keeper(path: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
-    let file = path.rsplit('\\').next().unwrap_or_default();
-    KEEPERS.iter().find(|(folder, ..)| SECRETS.contains(&file) && path.contains(folder))
+/// Whose profile a file belongs to. What a browser only keeps to be quicker is nobody's secret.
+fn keeper(path: &str) -> Option<&'static (&'static str, &'static str, &'static str, &'static str)> {
+    let inside = |folder: &str, profile: &str| path.find(folder).is_some_and(|at| path[at + folder.len()..].starts_with(profile));
+    let kept = path.split('\\').any(|part| part.contains("cache") || part.contains("crash"));
+    KEEPERS.iter().find(|(folder, profile, ..)| !kept && inside(folder, profile))
 }
 
-/// Whose passwords, cookies or visited pages stand in a file: the name of a browser, or a wallet.
+/// The browser in whose profile a file lies.
 pub fn secret_of(path: &str) -> Option<&'static str> {
-    let path = path.to_lowercase();
-    if path.ends_with(r"\wallet.dat") {
-        return Some("a wallet");
-    }
-    keeper(&path).map(|(_, _, name)| *name)
+    keeper(&path.to_lowercase()).map(|(_, _, _, name)| *name)
 }
 
-/// Whether a program reads there what belongs to itself: a browser its own passwords, a game its own files.
+/// Whether a program reads there what belongs to itself: a browser its own profile, a game its own files.
 /// The virus scanner of Windows reads everything there is and is left out as well.
 pub fn is_own(program: &str, path: &str) -> bool {
     /// Folders inside of the one a program was installed to.
     const INSIDE: [&str; 10] = ["bin", "binaries", "x64", "x86", "win64", "win32", "release", "system", "app", "engine"];
+    /// Parts of Windows that fetch files for others ahead of time, or look for words in them.
+    const HELPERS: [&str; 4] = ["svchost.exe", "searchindexer.exe", "searchprotocolhost.exe", "searchfilterhost.exe"];
     let (program, path) = (program.to_lowercase(), path.to_lowercase());
     if program.contains(r"\windows defender\") {
         return true;
     }
     let mut folders: Vec<&str> = program.split('\\').collect();
     let stem = folders.pop().unwrap_or_default();
-    if let Some((folder, file, _)) = keeper(&path) {
-        return stem.starts_with(file) || program.contains(folder);
+    if let Some((folder, _, file, _)) = keeper(&path) {
+        return stem.starts_with(file) || program.contains(folder) || HELPERS.contains(&stem) && folders.last() == Some(&"system32");
     }
     while folders.last().is_some_and(|last| INSIDE.contains(last)) {
         folders.pop();
@@ -233,6 +231,7 @@ mod tests {
         assert_eq!(of(r"\Device\HarddiskVolume5\Photos\a.jpg").as_deref(), Some(r"E:\Photos\a.jpg"));
         let secret = r"\Device\HarddiskVolume3\Users\ada\AppData\Local\Google\Chrome\User Data\Default\Login Data";
         assert_eq!(of(secret).as_deref(), Some(r"C:\Users\Ada\AppData\Local\Google\Chrome\User Data\Default\Login Data"));
+        assert!(of(r"\Device\HarddiskVolume3\Users\Ada\AppData\Roaming\Mozilla\Firefox\Profiles\x1.default\key.db").is_some());
         for nobody in [
             r"\Device\HarddiskVolume3\Windows\System32\kernel32.dll",
             r"\Device\HarddiskVolume3\Program Files\App\app.dll",
@@ -240,6 +239,7 @@ mod tests {
             // a program of its own, built like a browser
             r"\Device\HarddiskVolume3\Users\Ada\AppData\Roaming\Chat\Network\Cookies",
             r"\Device\HarddiskVolume3\Users\Ada\AppData\Local\Chat\User Data\Default\Cookies",
+            r"\Device\HarddiskVolume3\Users\Ada\AppData\Local\Google\Chrome\User Data\Default\Code Cache\js\1",
             r"\Device\HarddiskVolume3\Users\Ada\NTUSER.DAT",
             r"\Device\HarddiskVolume5\Tools\lib.DLL",
             r"\Device\HarddiskVolume3\Users\Ada\Documents\desktop.ini",
@@ -261,7 +261,8 @@ mod tests {
         assert!(!is_own(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", chrome));
         assert!(!is_own(r"C:\Users\Ada\Downloads\tool.exe", chrome));
         assert!(is_own(r"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18\MsMpEng.exe", chrome));
-        assert_eq!((secret_of(chrome), secret_of(r"D:\Coins\wallet.dat"), secret_of(r"D:\Login Data")), (Some("Chrome"), Some("a wallet"), None));
+        assert!(is_own(r"C:\Windows\System32\svchost.exe", chrome) && !is_own(r"C:\Users\Ada\svchost.exe", chrome) && !is_own(r"C:\Windows\System32\cmd.exe", chrome));
+        assert_eq!((secret_of(chrome), secret_of(r"D:\Login Data")), (Some("Chrome"), None));
 
         let game = r"E:\Games\Racer\Binaries\Win64\Racer.exe";
         assert!(is_own(game, r"E:\Games\Racer\Content\track.bin") && !is_own(game, r"E:\Games\Other\a.txt") && !is_own(game, r"E:\Letters\a.txt"));

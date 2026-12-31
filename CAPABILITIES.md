@@ -119,9 +119,9 @@ What is broken in Windows and in the programs on it, in four areas. The list has
 - **Programs:** sent, received, sent in hours in which nobody touched the PC, and to how many places. The ring says how much of everything that was sent belongs to a program in the list. All versions of a program count as one
 - **Where it went:** the name the program asked for (or the one an address gives itself), company, country, sent, received, first and last time. A right click asks ipinfo.io about the address or copies it. Of browsers only the company behind a website is kept, never the website
 - **When it sent:** a field for every hour of every day, blue when somebody was at the PC and yellow when nobody was; for a single day bars
-- **Files it has read** (off until you want it): files in your user folder and on other drives that a program has opened or read, by folder, with amount and time. Left out are files of Windows, of the program itself and the virus scanner of Windows. Passwords, cookies and visited pages of a browser stand on top when another program opens them
+- **Files it has read** (off until you want it): files in your user folder and on other drives that a program has opened or read, by folder, with amount and time. Left out are files of Windows, of the program itself and the virus scanner of Windows. The profile of a browser, where passwords, cookies and visited pages lie, stands on top when another program opens something in it
 - **This program:** who signed it, where it lies, its last use of camera and microphone, and buttons to keep it off the internet
-- **Worth a look:** not signed and has sent more than 1 MB, or has opened the passwords of a browser. With every reason, and *I know it*
+- **Worth a look:** not signed and has sent more than 1 MB, or has opened something in the profile of a browser that is not its own. With every reason, and *I know it*
 - **As a table** for Excel: every program, place, hour and file
 
 Amounts and hours of the past come from the record of Windows and need no administrator. Amounts for each address and the files are reported to administrators only, from the moment Pulse runs; without them Pulse shows which connections were open. Whether anybody was at the PC comes from mouse and keyboard, and for the time before from the screen time.

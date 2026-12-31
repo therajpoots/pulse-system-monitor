@@ -327,7 +327,7 @@ The PC that trains, the one in the living room, the server in the cellar: click 
 
 ### Was I spied on? Where your data goes
 
-Every program with what it has sent, how much of that while nobody was at the PC, and the computers it talked to, with company and country. The picture of the hours shows what goes on at night. A program that nobody has signed, or one that has opened the passwords of a browser, is marked with every reason for it. If you like, Pulse also writes down which of your files each program reads.
+Every program with what it has sent, how much of that while nobody was at the PC, and the computers it talked to, with company and country. The picture of the hours shows what goes on at night. A program that nobody has signed, or one that has opened the folder where a browser keeps your passwords, is marked with every reason for it. If you like, Pulse also writes down which of your files each program reads.
 
 You need not believe Pulse: *Save as a table* writes every program, address, hour and file into a list, and a right click on an address asks a website whose it is. What is in the data nobody can see from outside, because it is encrypted. All of this stays on your PC.
 

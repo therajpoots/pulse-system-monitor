@@ -78,14 +78,16 @@ impl Doubt {
         /// With less than this a program has told nobody much.
         const MUCH: u64 = 1_000_000;
         // what belongs to a program itself is not among them
-        let secrets = row.folders.iter().find(|folder| folder.secret);
+        let secrets: Vec<&Folder> = row.folders.iter().filter(|folder| folder.secret).collect();
         let unsigned = matches!(seal, Some(Seal::None | Seal::Broken(..)));
-        if secrets.is_none() && !(unsigned && row.amount.up >= MUCH) {
+        if secrets.is_empty() && !(unsigned && row.amount.up >= MUCH) {
             return None;
         }
         let mut why: Vec<String> = Vec::new();
-        if let Some(folder) = secrets {
-            why.push(format!("{} the {}{}", if folder.bytes > 0 { "read" } else { "opened" }, folder.name[..1].to_lowercase(), &folder.name[1..]));
+        if !secrets.is_empty() {
+            let whose: Vec<&str> = secrets.iter().map(|folder| folder.name.strip_prefix("Profile of ").unwrap_or(&folder.name)).collect();
+            let how = if secrets.iter().any(|folder| folder.bytes > 0) { "read" } else { "opened" };
+            why.push(format!("{how} the profile of {}, where passwords and cookies lie", whose.join(" and ")));
         }
         if unsigned {
             why.push(if seal == Some(&Seal::None) { "not signed".to_owned() } else { "its signature does not hold".to_owned() });
@@ -101,11 +103,11 @@ impl Doubt {
             why.push(format!("{} sent to addresses without a name", spoken(nameless)));
         }
         let mut text = format!("Worth a look: {}.", why.join(", "));
-        let scanner = secrets.is_some() && matches!(seal, Some(Seal::Good(_)));
+        let scanner = !secrets.is_empty() && matches!(seal, Some(Seal::Good(_)));
         if scanner {
             text += " Virus scanners and backup programs do that, others have no reason to.";
         }
-        Some(Doubt { serious: secrets.is_some() && !scanner, short: if secrets.is_some() { "read passwords" } else { "not signed" }, text })
+        Some(Doubt { serious: !secrets.is_empty() && !scanner, short: if secrets.is_empty() { "not signed" } else { "in a browser profile" }, text })
     }
 }
 
@@ -696,7 +698,7 @@ fn files(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, height
         Line::Folder(folder) => {
             pen.about(&folder.name, page.folder.as_ref() == Some(&folder.name));
             let (icon, color) = if folder.secret { (Icon::Key, RED) } else { (Icon::Folder, AMBER) };
-            pen.signed(icon, color, &folder.name, if folder.secret { "nobody else needs these" } else { "" });
+            pen.signed(icon, color, &folder.name, if folder.secret { "passwords, cookies" } else { "" });
             pen.number(&folder.files.len().to_string());
             pen.colored_number(&read_words(folder.bytes), TEXT());
             pen.text(&when::friendly(folder.last, now, offset));
@@ -925,7 +927,7 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
         let bytes: u64 = row.folders.iter().map(|folder| folder.bytes).sum::<u64>() + row.more;
         let files = if count == 1 { "1 file".to_owned() } else { format!("{} files", group_thousands(count as u64)) };
         let how = if bytes > 0 { format!("read, {}", spoken(bytes)) } else { "opened".to_owned() };
-        format!("{files} {how}{}", if secret { ", passwords of a browser among them" } else { "" })
+        format!("{files} {how}{}", if secret { ", the profile of a browser among them" } else { "" })
     } else if state.settings.trail_files {
         "none was seen".to_owned()
     } else {
@@ -1234,7 +1236,7 @@ mod tests {
             file: file.to_owned(),
             amount: Amount { down: 0, up },
             away: up / 2,
-            folders: vec![Folder { name: "Passwords of Chrome".to_owned(), secret, ..Folder::default() }],
+            folders: vec![Folder { name: "Profile of Chrome".to_owned(), secret, ..Folder::default() }],
             ..Row::default()
         };
         let (signed, none) = (Seal::Good("Somebody".to_owned()), Seal::None);
@@ -1246,8 +1248,8 @@ mod tests {
         let doubt = Doubt::of(&row(tool, 9_000_000, false), Some(&none)).unwrap();
         assert!(!doubt.serious && doubt.short == "not signed");
         assert_eq!(doubt.text, "Worth a look: not signed, 4 MB sent while nobody was here, runs from the TEMP folder.");
-        // whoever reads the passwords of a browser is looked at, signed or not
-        assert!(Doubt::of(&row(tool, 0, true), Some(&none)).is_some_and(|doubt| doubt.serious && doubt.text.contains("opened the passwords of Chrome")));
+        // whoever goes into the profile of a browser is looked at, signed or not
+        assert!(Doubt::of(&row(tool, 0, true), Some(&none)).is_some_and(|doubt| doubt.serious && doubt.text.contains("opened the profile of Chrome, where")));
         assert!(Doubt::of(&row(tool, 0, true), Some(&signed)).is_some_and(|doubt| !doubt.serious && doubt.text.contains("Virus scanners")));
     }
 

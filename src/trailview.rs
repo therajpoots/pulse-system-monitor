@@ -38,7 +38,7 @@ impl Span {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Folder {
     pub name: String,
-    /// Passwords, cookies and the like.
+    /// The profile of a browser: passwords, cookies, visited pages.
     pub secret: bool,
     pub bytes: u64,
     pub last: f64,
@@ -194,7 +194,7 @@ fn days_of(question: &Question, known: &Known) -> Vec<Arc<Parts>> {
 /// The folder a file is counted under, and whether it is a secret one.
 fn folder_of(file: &str, home: &str) -> (String, bool) {
     if let Some(whose) = reads::secret_of(file) {
-        return (format!("Passwords of {whose}"), true);
+        return (format!("Profile of {whose}"), true);
     }
     let parent = file.rsplit_once('\\').map_or("", |(parent, _)| parent);
     let below = |folder: &str, depth: usize| folder.split('\\').take(depth).collect::<Vec<_>>().join("\\");
@@ -737,7 +737,7 @@ mod tests {
         assert_eq!(of(r"C:\Users\Adam\Desktop\a.txt"), (r"C:\Users\Adam".to_owned(), false));
         assert_eq!(of(r"E:\Work\Film\cut\a.mov"), (r"E:\Work\Film".to_owned(), false));
         assert_eq!(of(r"E:\a.mov"), (r"E:\".to_owned(), false));
-        assert_eq!(of(r"C:\Users\Ada\AppData\Local\Google\Chrome\User Data\Default\Login Data"), ("Passwords of Chrome".to_owned(), true));
+        assert_eq!(of(r"C:\Users\Ada\AppData\Local\Google\Chrome\User Data\Default\Login Data"), ("Profile of Chrome".to_owned(), true));
     }
 
     #[test]
