@@ -9,6 +9,7 @@ use egui::{pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, S
 use crate::alerts::Level;
 use crate::chart::{self, Readout};
 use crate::dashboard::panel;
+use crate::finder::{self, Finder};
 use crate::icons::{self, Icon};
 use crate::privacy::{self, Sense, Use};
 use crate::program_panel::{menu_line, menu_row};
@@ -139,11 +140,12 @@ impl View {
         self.trail.rest(_now);
     }
 
-    /// Opens the page with the places, for one program if there is one.
-    pub fn trail_of(&mut self, _family: Option<String>) {
+    /// Opens the page with the places, for one program if there is one; it stands in the list then, too.
+    pub fn trail_of(&mut self, _ctx: &egui::Context, _family: Option<String>) {
         self.show("trail");
         #[cfg(windows)]
         if _family.is_some() {
+            finder::clear(_ctx, crate::tabs_trail::PROGRAMS);
             self.trail.view.chosen = _family;
         }
     }
@@ -174,6 +176,11 @@ impl View {
 
     fn shows(&self, used: &Use) -> bool {
         self.sense.is_none_or(|sense| sense == used.sense)
+    }
+
+    /// The same for the list, which follows the chosen program.
+    fn lists(&self, used: &Use) -> bool {
+        self.shows(used) && self.chosen.as_ref().is_none_or(|program| *program == used.program)
     }
 
     fn unknown<'a>(&'a self, set: &'a UserSettings) -> impl Iterator<Item = &'a Look> {
@@ -593,6 +600,14 @@ fn time_words(used: &Use, now: f64, utc_offset: i64) -> String {
 // ---- the list of uses ---------------------------------------------------------------------
 
 fn last_uses(ui: &mut Ui, cx: &TabCtx, set: &mut UserSettings, view: &mut View, height: f32) {
+    if !view.uses.iter().any(|used| view.lists(used)) {
+        nothing_to_show(ui, Icon::List, "No use yet", "Every use is listed here with its time.");
+        return;
+    }
+    finder::over(ui, "privacy_uses", "Search a program", height, |ui, find, height| use_lines(ui, cx, set, view, find, height));
+}
+
+fn use_lines(ui: &mut Ui, cx: &TabCtx, set: &mut UserSettings, view: &mut View, find: &Finder, height: f32) {
     const COLUMNS: [Column; 4] = [
         words("Program", 0.0, 0, "Click one to see it alone in the time line. The right button of the mouse has more."),
         words("Used", 88.0, 0, "What it used"),
@@ -600,13 +615,13 @@ fn last_uses(ui: &mut Ui, cx: &TabCtx, set: &mut UserSettings, view: &mut View, 
         numbers("How long", 74.0, 0, "Nothing here means less than a second"),
     ];
     let now = cx.snap.t_unix;
-    let uses: Vec<&Use> = view.uses.iter().rev().filter(|used| view.shows(used) && view.chosen.as_ref().is_none_or(|program| *program == used.program)).collect();
-    if uses.is_empty() {
-        nothing_to_show(ui, Icon::List, "No use yet", "Every use is listed here with its time.");
+    let mut uses: Vec<&Use> = view.uses.iter().rev().filter(|used| view.lists(used)).collect();
+    if !find.sift(ui, &mut uses, |find, used| find.finds_program(&used.name, &used.program, &[])) {
         return;
     }
     let mut table = Table::new("privacy_uses", &COLUMNS, height);
     table.clicks = Clicks::Choose;
+    table.jump = find.jump();
     let answer = table.show(ui, uses.len(), &mut |i, pen| {
         let used = uses[i];
         pen.about((used.sense, used.since.to_bits(), &used.program), view.chosen.as_deref() == Some(used.program.as_str()));
@@ -646,8 +661,11 @@ fn last_uses(ui: &mut Ui, cx: &TabCtx, set: &mut UserSettings, view: &mut View, 
         });
     }
     let clicked = answer.clicked.map(|i| uses[i].program.clone());
+    let entered = find.first().map(|i| uses[i].program.clone());
     if let Some(program) = clicked {
         view.chosen = if view.chosen.as_ref() == Some(&program) { None } else { Some(program) };
+    } else if entered.is_some() {
+        view.chosen = entered;
     }
     if let Some((program, on)) = known {
         privacy::know(set, &program, on);
@@ -658,8 +676,7 @@ fn last_uses(ui: &mut Ui, cx: &TabCtx, set: &mut UserSettings, view: &mut View, 
 
 fn looks(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, height: f32) {
     let (running, signed, waiting) = view.counts;
-    let list: Vec<Look> = view.unknown(&state.settings).cloned().collect();
-    if list.is_empty() {
+    if view.unknown(&state.settings).next().is_none() {
         let (title, text) = match (state.settings.signatures_on, running) {
             (false, _) => ("Not looked at", "Switch \"Check the signatures of programs\" on under \"Watching\".".to_owned()),
             (true, 0) => ("Reading", "Pulse reads the signature of every running program, one after the other.".to_owned()),
@@ -669,11 +686,27 @@ fn looks(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, height
         nothing_to_show(ui, Icon::Shield, title, &text);
         return;
     }
+    finder::over(ui, "privacy_looks", "Search a program", height, |ui, find, height| look_lines(ui, cx, state, view, find, height));
+}
+
+fn look_lines(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, find: &Finder, height: f32) {
+    let waiting = view.counts.2;
+    let mut list: Vec<Look> = view.unknown(&state.settings).cloned().collect();
+    let words = |look: &Look| look.reasons.iter().map(|reason| reason.word()).collect::<Vec<_>>().join(" ");
+    if !find.sift(ui, &mut list, |find, look| find.finds_program(&look.name, &look.path, &[&words(look)])) {
+        return;
+    }
     let mut know = None;
     let mut show_process = None;
     let now = cx.snap.t_unix;
     let mut open = view.open.clone();
+    if let Some(at) = find.first() {
+        open = Some(list[at].path.clone());
+    }
     zoom::scroll(ui, "privacy_looks", height, |ui| {
+        if find.jump().is_some() {
+            ui.scroll_to_cursor(Some(Align::Min));
+        }
         ui.spacing_mut().item_spacing.y = 4.0;
         for look in &list {
             let unfolded = open.as_ref() == Some(&look.path);

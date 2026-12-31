@@ -7,6 +7,7 @@ use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichTex
 
 use crate::chart::{self, Readout};
 use crate::dashboard::panel;
+use crate::finder::{self, Finder};
 use crate::icons::{self, Icon};
 use crate::program_panel::menu_row;
 use crate::screentime::{self, Day, Kind, Now, Use};
@@ -625,6 +626,23 @@ fn day_scale(highest: f32) -> (f32, f32) {
 // ---- the lists ----------------------------------------------------------------------------
 
 fn list(ui: &mut Ui, set: &mut UserSettings, view: &mut View, kind: Kind, height: f32) {
+    if view.picture.list(kind).is_empty() {
+        let (title, text) = match (kind, set.screen_sites) {
+            (Kind::Site, false) => ("Websites are not counted", "Switch them on under \"Counting\"."),
+            (Kind::Site, true) => ("No website yet", "They appear while a browser is in front."),
+            _ => ("Nothing yet", "Programs appear as soon as they were in front."),
+        };
+        crate::tabs_processes::nothing_to_show(ui, icon_of(kind), title, text);
+        return;
+    }
+    let (salt, what) = match kind {
+        Kind::Program => ("screen_programs", "Search a program"),
+        Kind::Site => ("screen_sites", "Search a website"),
+    };
+    finder::over(ui, salt, what, height, |ui, find, height| list_lines(ui, set, view, kind, salt, find, height));
+}
+
+fn list_lines(ui: &mut Ui, set: &mut UserSettings, view: &mut View, kind: Kind, salt: &str, find: &Finder, height: f32) {
     const PROGRAMS: [Column; 4] = [
         words("Program", 0.0, 0, "Click one to see it alone in the bars"),
         words("Share", 86.0, 1, "Compared with the one on top"),
@@ -637,25 +655,23 @@ fn list(ui: &mut Ui, set: &mut UserSettings, view: &mut View, kind: Kind, height
         numbers("Time", 84.0, 0, "How long it was in front"),
         numbers("Visits", 58.0, 2, "How often it came to the front"),
     ];
-    let sums = view.picture.list(kind);
-    if sums.is_empty() {
-        let (title, text) = match (kind, set.screen_sites) {
-            (Kind::Site, false) => ("Websites are not counted", "Switch them on under \"Counting\"."),
-            (Kind::Site, true) => ("No website yet", "They appear while a browser is in front."),
-            _ => ("Nothing yet", "Programs appear as soon as they were in front."),
-        };
-        crate::tabs_processes::nothing_to_show(ui, icon_of(kind), title, text);
+    let mut sums: Vec<&Sum> = view.picture.list(kind).iter().collect();
+    let most = sums[0].seconds.max(1.0);
+    let left = find.sift(ui, &mut sums, |find, sum| match kind {
+        Kind::Program => find.finds_program(&sum.name, &sum.from, &[]),
+        Kind::Site => find.finds(&[&sum.name, &sum.from]),
+    });
+    if !left {
         return;
     }
-    let most = sums[0].seconds.max(1.0);
     let marked = colored(view);
     let color_of = |sum: &Sum| marked.iter().find(|(part, _)| part.kind == sum.kind && part.name == sum.name).map_or(if kind == Kind::Site { CYAN.gamma_multiply(0.75) } else { MUTED() }, |(_, color)| *color);
-    let salt = if kind == Kind::Site { "screen_sites" } else { "screen_programs" };
     let mut table = Table::new(salt, if kind == Kind::Site { &SITES } else { &PROGRAMS }, height);
     table.clicks = Clicks::Choose;
+    table.jump = find.jump();
     let chosen = view.chosen.clone();
     let answer = table.show(ui, sums.len(), &mut |i, pen| {
-        let sum = &sums[i];
+        let sum = sums[i];
         pen.about((kind, &sum.name), chosen.as_ref().is_some_and(|(k, name)| *k == kind && *name == sum.name));
         pen.tip(|| if kind == Kind::Site { format!("{} in {}", sum.name, sum.from) } else { sum.from.clone() });
         match kind {
@@ -681,9 +697,12 @@ fn list(ui: &mut Ui, set: &mut UserSettings, view: &mut View, kind: Kind, height
             }
         });
     }
-    if let Some(sum) = answer.clicked.map(|i| &sums[i]) {
-        let this = (kind, sum.name.clone());
+    let clicked = answer.clicked.map(|i| (kind, sums[i].name.clone()));
+    let entered = find.first().map(|i| (kind, sums[i].name.clone()));
+    if let Some(this) = clicked {
         view.chosen = if view.chosen.as_ref() == Some(&this) { None } else { Some(this) };
+    } else if entered.is_some() {
+        view.chosen = entered;
     }
     if let Some((name, for_good)) = out {
         if for_good && !set.screen_not.iter().any(|not| not.eq_ignore_ascii_case(&name)) {

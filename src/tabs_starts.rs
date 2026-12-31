@@ -6,6 +6,7 @@ use std::path::Path;
 use egui::{pos2, vec2, Align2, Color32, FontId, Id, Rect, RichText, Sense, Ui};
 
 use crate::chart::{self, Readout};
+use crate::finder;
 use crate::icons::{self, Icon};
 use crate::program_panel::menu_row;
 use crate::shell::notice;
@@ -232,14 +233,6 @@ fn bars(ui: &mut Ui, cx: &TabCtx, report: &Report, chosen: &Start) -> Option<f64
 // ---- the programs -------------------------------------------------------------------------
 
 fn programs(ui: &mut Ui, state: &mut TabState, list: &[Usual]) {
-    const COLUMNS: [Column; 6] = [
-        words("Program", 0.0, 0, "Windows starts them one after the other, and each has to be loaded before the next one"),
-        words("Holds it up", 90.0, 2, "Compared with the slowest one"),
-        numbers("Average", 66.0, 0, "So long Windows waited for it"),
-        numbers("Longest", 66.0, 3, "At one of the last ten starts"),
-        numbers("Processor", 72.0, 4, "Processor time in the first three minutes, measured by Pulse when it starts with Windows"),
-        numbers("Read", 72.0, 5, "Read from the drive in the first three minutes, measured by Pulse when it starts with Windows"),
-    ];
     if list.is_empty() {
         notice(ui, Icon::Check, GREEN, "Windows started no program for you at the last starts.");
         return;
@@ -249,10 +242,28 @@ fn programs(ui: &mut Ui, state: &mut TabState, list: &[Usual]) {
     const SHORT: usize = 7;
     let natural = Table::natural(list.len(), SHORT, false);
     let height = if list.len() <= SHORT { natural } else { zoom::list_height(ui, natural, Table::natural(list.len(), 14, false)) };
+    finder::over(ui, "start_programs", "Search a program", height, |ui, find, height| {
+        let mut list: Vec<&Usual> = list.iter().collect();
+        if find.sift(ui, &mut list, |find, program| find.finds_program(&program.name, &program.path, &[&program.publisher])) {
+            program_lines(ui, state, &list, most, find.jump(), height);
+        }
+    });
+}
+
+fn program_lines(ui: &mut Ui, state: &mut TabState, list: &[&Usual], most: f32, jump: Option<usize>, height: f32) {
+    const COLUMNS: [Column; 6] = [
+        words("Program", 0.0, 0, "Windows starts them one after the other, and each has to be loaded before the next one"),
+        words("Holds it up", 90.0, 2, "Compared with the slowest one"),
+        numbers("Average", 66.0, 0, "So long Windows waited for it"),
+        numbers("Longest", 66.0, 3, "At one of the last ten starts"),
+        numbers("Processor", 72.0, 4, "Processor time in the first three minutes, measured by Pulse when it starts with Windows"),
+        numbers("Read", 72.0, 5, "Read from the drive in the first three minutes, measured by Pulse when it starts with Windows"),
+    ];
     let mut table = Table::new("start_programs", &COLUMNS, height);
     table.clicks = Clicks::Choose;
+    table.jump = jump;
     let answer = table.show(ui, list.len(), &mut |i, pen| {
-        let program = &list[i];
+        let program = list[i];
         pen.about(&program.name, false);
         pen.tip(|| format!("{}\nseen at {} of the last ten starts", program.command, program.times));
         let color = if program.average >= 5.0 { RED } else if program.average >= 2.0 { AMBER } else { MUTED() };
@@ -265,7 +276,7 @@ fn programs(ui: &mut Ui, state: &mut TabState, list: &[Usual]) {
     });
     let mut open = answer.clicked.is_some();
     for (i, response) in &answer.rows {
-        let program = &list[*i];
+        let program = list[*i];
         response.context_menu(|ui| {
             ui.set_min_width(230.0);
             if menu_row(ui, Icon::Power, accent(), true, "Switch it off at the start") {

@@ -483,7 +483,8 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 | Key | What it does |
 |---|---|
 | `F11` | full-screen dashboard on and off |
-| `Esc` | leaves the full screen, a large card or the editing of tiles |
+| `Esc` | leaves the full screen, a large card or the editing of tiles; empties a search field |
+| `Ctrl+F` | search field of the page: every list of programs can be searched |
 | `Ctrl+Shift+O` | overlay on and off, also in a game |
 | `F9` in *Processes* | send a command |
 | `Del` in *Processes* | end the program |

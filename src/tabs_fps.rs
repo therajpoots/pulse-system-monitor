@@ -11,6 +11,7 @@ use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichTex
 
 use crate::chart::{self, Readout};
 use crate::dashboard::panel;
+use crate::finder::{self, Finder};
 use crate::framestats::{Minute, Pace, Recent};
 use crate::icons::{self, Icon};
 use crate::plot::{Across, Line, Plot};
@@ -378,6 +379,11 @@ impl Row {
             ways.insert(0, format!("{fps}  \u{b7}  1% low {low:.0}"));
         }
         ways
+    }
+
+    /// Whether somebody means it who types into the search field. The title of its window counts, too.
+    fn fits(&self, find: &Finder) -> bool {
+        find.finds(&[&self.name, self.shown(), &self.title])
     }
 
     /// What stands beside its name: why its numbers stand still, else the title of its window.
@@ -840,11 +846,22 @@ fn programs(ui: &mut Ui, state: &mut TabState, view: &mut View, rows: &[&Row], c
         view.over_list = false;
         return;
     }
+    let height = room(ui, list_height(rows.len()));
+    finder::over(ui, "fps_programs", "Search a program", height, |ui, find, height| {
+        let mut rows = rows.to_vec();
+        view.over_list = false;
+        if find.sift(ui, &mut rows, |find, row| row.fits(find)) {
+            program_lines(ui, state, view, &rows, chosen, utc_offset, find, height);
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn program_lines(ui: &mut Ui, state: &mut TabState, view: &mut View, rows: &[&Row], chosen: &str, utc_offset: i64, find: &Finder, height: f32) {
     let many_stutters = state.settings.thresholds.fps_stutters as f32;
     let mut ticked: Option<String> = None;
-    let height = room(ui, list_height(rows.len()));
     let place = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
-    let table = Table { clicks: Clicks::Choose, sort: view.sort, row: LINE, rest: 150.0, ..Table::new("fps_programs", &COLUMNS, height) };
+    let table = Table { clicks: Clicks::Choose, sort: view.sort, row: LINE, rest: 150.0, jump: find.jump(), ..Table::new("fps_programs", &COLUMNS, height) };
     let answer = table.show(ui, rows.len(), &mut |line, pen| {
         let row = rows[line];
         pen.about(&row.name, row.name == chosen);
@@ -861,7 +878,7 @@ fn programs(ui: &mut Ui, state: &mut TabState, view: &mut View, rows: &[&Row], c
         numbers_of(pen, row, many_stutters);
     });
     view.over_list = zoom::pointer(ui).is_some_and(|at| place.contains(at));
-    if let Some(line) = answer.clicked {
+    if let Some(line) = answer.clicked.or(find.first()) {
         view.choice = Some(rows[line].name.clone());
     }
     if let Some(column) = answer.heading {
@@ -1454,22 +1471,26 @@ fn start(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, rows: 
         if none {
             nothing_to_show(ui, Icon::Fps, "No program is open", "Open programs show up here.");
         } else {
-            let all: Vec<&Row> = rows.iter().collect();
-            choose(ui, state, view, &all);
+            let height = room(ui, list_height(rows.len()));
+            finder::over(ui, "fps_choose", "Search a program", height, |ui, find, height| {
+                let mut all: Vec<&Row> = rows.iter().collect();
+                if find.sift(ui, &mut all, |find, row| row.fits(find)) {
+                    choose(ui, state, view, &all, find, height);
+                }
+            });
         }
     });
 }
 
 /// The open programs with their ticks only: there are no numbers yet.
-fn choose(ui: &mut Ui, state: &mut TabState, view: &mut View, rows: &[&Row]) {
+fn choose(ui: &mut Ui, state: &mut TabState, view: &mut View, rows: &[&Row], find: &Finder, height: f32) {
     const COLUMNS: [Column; 3] = [
         words("", 26.0, 0, "Tick the programs to watch, up to six. With none ticked the game in front is followed."),
         words("Program", 0.0, 0, "Programs that are open now"),
         numbers("Graphics", 70.0, 1, "How much of the graphics card it uses"),
     ];
     let mut ticked: Option<String> = None;
-    let height = room(ui, list_height(rows.len()));
-    let table = Table { clicks: Clicks::Choose, row: LINE, rest: 150.0, ..Table::new("fps_choose", &COLUMNS, height) };
+    let table = Table { clicks: Clicks::Choose, row: LINE, rest: 150.0, jump: find.jump(), ..Table::new("fps_choose", &COLUMNS, height) };
     let answer = table.show(ui, rows.len(), &mut |line, pen| {
         let row = rows[line];
         pen.about(&row.name, row.slot.is_some());

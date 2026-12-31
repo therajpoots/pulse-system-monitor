@@ -967,30 +967,50 @@ pub fn hint(text: &str) -> RichText {
 /// Field that searches a list, with a magnifier and a cross to empty it.
 pub fn search_field(ui: &mut Ui, text: &mut String, what: &str, width: f32) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(vec2(width.min(ui.available_width()), 24.0), Sense::hover());
+    search_at(ui, rect, None, text, what, 11.5)
+}
+
+/// The same at a place that is taken already; `size` is that of the letters, and the signs beside them follow it.
+/// Ctrl + F leads to the first field on the screen and from there to the next one, Esc empties it.
+pub fn search_at(ui: &mut Ui, rect: Rect, id: Option<egui::Id>, text: &mut String, what: &str, size: f32) -> egui::Response {
+    let part = |points: f32| points * size / 11.5;
     let back = ui.painter().add(Shape::Noop);
     let y = rect.center().y;
-    crate::icons::draw(ui.painter(), Rect::from_center_size(pos2(rect.left() + 13.0, y), vec2(12.0, 12.0)), crate::icons::Icon::Search, DIM());
+    crate::icons::draw(ui.painter(), Rect::from_center_size(pos2(rect.left() + part(13.0), y), egui::Vec2::splat(part(12.0))), crate::icons::Icon::Search, DIM());
     let empty = text.is_empty();
-    let inside = Rect::from_min_max(pos2(rect.left() + 25.0, rect.top()), pos2(rect.right() - if empty { 6.0 } else { 24.0 }, rect.bottom()));
-    let field = egui::TextEdit::singleline(text)
+    let inside = Rect::from_min_max(pos2(rect.left() + part(25.0), rect.top()), pos2(rect.right() - part(if empty { 6.0 } else { 24.0 }), rect.bottom()));
+    let mut field = egui::TextEdit::singleline(text)
         .frame(false)
         .margin(egui::Margin::ZERO)
         .vertical_align(Align::Center)
-        .font(FontId::proportional(11.5))
-        .hint_text(hint(what).size(11.5))
+        .font(FontId::proportional(size))
+        .hint_text(hint(what).size(size))
         .desired_width(inside.width())
         .min_size(inside.size());
+    if let Some(id) = id {
+        field = field.id(id);
+    }
     let mut response = ui.new_child(UiBuilder::new().max_rect(inside).layout(Layout::left_to_right(Align::Center))).add(field);
+    if !text.is_empty() && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        text.clear();
+        response.mark_changed();
+    }
+    // a field behind a question or an open card does not get the keys
+    let waits = ui.memory(|m| !m.has_focus(response.id) && m.allows_interaction(ui.layer_id()));
+    if waits && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+        response.request_focus();
+        ui.scroll_to_rect(rect, None);
+    }
     let edge = match (response.has_focus(), response.hovered()) {
         (true, _) => accent(),
         (false, true) => MUTED(),
         _ => CARD_BORDER(),
     };
-    ui.painter().set(back, egui::epaint::RectShape::new(rect, 7.0, chart_bg(), stroke(1.0, edge), egui::StrokeKind::Inside));
+    ui.painter().set(back, egui::epaint::RectShape::new(rect, part(7.0), chart_bg(), stroke(1.0, edge), egui::StrokeKind::Inside));
     if !empty {
-        let at = Rect::from_center_size(pos2(rect.right() - 13.0, y), vec2(18.0, 18.0));
+        let at = Rect::from_center_size(pos2(rect.right() - part(13.0), y), egui::Vec2::splat(part(18.0)));
         let cross = named(ui.interact(at, response.id.with("empty"), Sense::click()), "Empty the search field");
-        crate::icons::draw(ui.painter(), at.shrink(5.0), crate::icons::Icon::Close, if cross.hovered() { TEXT() } else { DIM() });
+        crate::icons::draw(ui.painter(), at.shrink(part(5.0)), crate::icons::Icon::Close, if cross.hovered() { TEXT() } else { DIM() });
         if cross.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             text.clear();
             response.mark_changed();

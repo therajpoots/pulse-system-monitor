@@ -8,6 +8,7 @@ use egui::{pos2, vec2, Align, Align2, Color32, Context, FontId, Layout, Rect, Ri
 
 use crate::dashboard::panel;
 use crate::engine;
+use crate::finder::{self, Finder};
 use crate::icons::{self, Icon};
 use crate::profiles::{self, Item, GAMING, KEEP, QUIET, TRAINING};
 use crate::shell::notice;
@@ -816,6 +817,8 @@ const COLUMNS: [Column; 6] = [
     words("", 50.0, 4, ""),
 ];
 
+const STARTS_ROW: f32 = 26.0;
+
 fn startup_note(found: Option<&Found>) -> String {
     match found {
         Some(found) => format!("{} of {} are on", found.items.iter().filter(|i| i.on).count(), found.items.len()),
@@ -851,12 +854,25 @@ fn startup_list(ui: &mut Ui, cx: &TabCtx, view: &mut View, found: Option<&Found>
         crate::tabs_processes::nothing_to_show(ui, Icon::Check, "Nothing starts by itself", here!("Windows has no program in its startup lists."));
         return;
     }
-    const ROW: f32 = 26.0;
+    let height = zoom::list_height(ui, found.items.len() as f32 * STARTS_ROW + 26.0, f32::INFINITY);
+    finder::over(ui, "startup_list", "Search a program", height, |ui, find, height| {
+        let mut lines: Vec<usize> = (0..found.items.len()).collect();
+        let fits = |find: &Finder, line: &usize| {
+            let item = &found.items[*line];
+            find.finds_program(&item.name, &item.path, &[&item.publisher, item.place.label()])
+        };
+        if find.sift(ui, &mut lines, fits) {
+            startup_lines(ui, view, found, &lines, find, height, now);
+        }
+    });
+}
+
+fn startup_lines(ui: &mut Ui, view: &mut View, found: &Found, lines: &[usize], find: &Finder, height: f32, now: f64) {
     let waiting = view.job.running().is_some();
-    let height = zoom::list_height(ui, found.items.len() as f32 * ROW + 26.0, f32::INFINITY);
     let mut wanted = None;
-    let table = Table { row: ROW, sort: Some(view.sort), rest: 150.0, least: 520.0, ..Table::new("startup_list", &COLUMNS, height) };
-    let answer = table.show(ui, found.items.len(), &mut |line, pen| {
+    let table = Table { row: STARTS_ROW, sort: Some(view.sort), rest: 150.0, least: 520.0, jump: find.jump(), ..Table::new("startup_list", &COLUMNS, height) };
+    let answer = table.show(ui, lines.len(), &mut |line, pen| {
+        let line = lines[line];
         let item = &found.items[line];
         let used = view.uses.get(line).copied().unwrap_or_default();
         pen.about((item.place.key(), &item.key), false);

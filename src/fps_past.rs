@@ -8,6 +8,7 @@ use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichTex
 
 use crate::dashboard::panel;
 use crate::engine;
+use crate::finder::{self, Finder};
 use crate::fpsruns::{self, Session};
 use crate::framestats::Minute;
 use crate::icons::Icon;
@@ -248,9 +249,19 @@ const GAMES: [Column; 6] = [
 ];
 
 fn game_list(ui: &mut Ui, view: &mut View, games: &[Game]) {
+    let height = ui.available_height();
+    finder::over(ui, "fps_games", "Search a game", height, |ui, find, height| {
+        let mut left: Vec<&Game> = games.iter().collect();
+        if find.sift(ui, &mut left, |find, game| find.finds_program(plain_name(game.program), game.path, &[game.program])) {
+            game_lines(ui, view, &left, find, height);
+        }
+    });
+}
+
+fn game_lines(ui: &mut Ui, view: &mut View, games: &[&Game], find: &Finder, height: f32) {
     // with several games the first line stands for all of them
-    let all = usize::from(games.len() > 1);
-    let table = Table { clicks: Clicks::Choose, row: LINE, rest: 120.0, least: 380.0, ..Table::new("fps_games", &GAMES, ui.available_height()) };
+    let all = usize::from(games.len() > 1 && !find.is_on());
+    let table = Table { clicks: Clicks::Choose, row: LINE, rest: 120.0, least: 380.0, jump: find.jump(), ..Table::new("fps_games", &GAMES, height) };
     let answer = table.show(ui, games.len() + all, &mut |line, pen| {
         if line < all {
             pen.about("all games", view.game.is_none());
@@ -259,7 +270,7 @@ fn game_list(ui: &mut Ui, view: &mut View, games: &[Game]) {
             pen.number(&fmt_duration(games.iter().map(|game| game.played_s).sum()));
             return;
         }
-        let game = &games[line - all];
+        let game = games[line - all];
         pen.about(game.program, view.game.as_deref() == Some(game.program));
         pen.file(game.path, plain_name(game.program), "");
         pen.number(&game.sessions.len().to_string());
@@ -273,7 +284,7 @@ fn game_list(ui: &mut Ui, view: &mut View, games: &[Game]) {
             sparkline_in(&painter, cell.shrink2(vec2(7.0, 4.0)), &values, top, GREEN, values.len(), false);
         }
     });
-    if let Some(line) = answer.clicked {
+    if let Some(line) = answer.clicked.or(find.first()) {
         let game = line.checked_sub(all).and_then(|at| games.get(at)).map(|game| game.program.to_owned());
         if view.game != game {
             *view = View { game, sort: view.sort, ..View::default() };

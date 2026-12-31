@@ -7,6 +7,7 @@ use crate::chart::{self, Readout};
 use crate::dashboard::panel;
 use crate::datause::{self, spoken, Amount, Kind, Plan};
 use crate::dataview::{Row, Span, Sum, Unit, View};
+use crate::finder::{self, Finder};
 use crate::icons::{self, Icon};
 use crate::limit_panel::Aim;
 use crate::program_panel::{menu_line, menu_row};
@@ -41,8 +42,9 @@ impl Default for Page {
 }
 
 impl Page {
-    /// Shows this program alone, by its family.
-    pub fn choose(&mut self, family: String) {
+    /// Shows this program alone, by its family, and all lines in the list, so that it stands there, too.
+    pub fn choose(&mut self, ctx: &egui::Context, family: String) {
+        finder::clear(ctx, PROGRAMS);
         self.view.chosen = Some(family);
     }
 }
@@ -59,7 +61,7 @@ pub fn data_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         page.view.follow(ui.ctx(), &state.settings, seq, now, cx.utc_offset);
         let today = when::day_number(now, cx.utc_offset);
         if card(ui, |ui| hero(ui, cx, &mut page, today)) {
-            state.privacy.trail_of(page.view.chosen.clone());
+            state.privacy.trail_of(ui.ctx(), page.view.chosen.clone());
             state.actions.open_tab = Some(Tab::Privacy);
         }
         ui.add_space(BETWEEN - ui.spacing().item_spacing.y);
@@ -812,14 +814,10 @@ pub(crate) fn fulfil(ctx: &egui::Context, cx: &TabCtx, state: &mut TabState, id:
     }
 }
 
+/// The list, and what was typed into its search field.
+const PROGRAMS: &str = "data_programs";
+
 fn by_program(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, today: i64, height: f32) {
-    const COLUMNS: [Column; 5] = [
-        words("Program", 0.0, 0, "Click one to see it alone in the bars"),
-        words("Share", 70.0, 1, "Compared with the busiest one"),
-        numbers("Down", 74.0, 0, "What it loaded"),
-        numbers("Up", 74.0, 0, "What it sent"),
-        numbers("Together", 78.0, 0, ""),
-    ];
     if page.view.sums.silent {
         one_by_one(ui, &page.view, today, height);
         return;
@@ -830,12 +828,25 @@ fn by_program(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, t
         state.blocker.message(ui, now);
     }
     let height = height - (ui.cursor().top() - top);
-    let view = &mut page.view;
+    let view = &page.view;
     if view.programs.is_empty() {
         let (title, text) = if view.busy || view.sums.reading.is_some() { ("Reading", "The last weeks are read once.") } else { ("Nothing yet", here!("Windows adds the programs with a delay of about a minute.")) };
         crate::tabs_processes::nothing_to_show(ui, Icon::List, title, text);
         return;
     }
+    finder::over(ui, PROGRAMS, "Search a program", height, |ui, find, height| program_lines(ui, cx, state, page, find, height));
+}
+
+fn program_lines(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, find: &Finder, height: f32) {
+    const COLUMNS: [Column; 5] = [
+        words("Program", 0.0, 0, "Click one to see it alone in the bars"),
+        words("Share", 70.0, 1, "Compared with the busiest one"),
+        numbers("Down", 74.0, 0, "What it loaded"),
+        numbers("Up", 74.0, 0, "What it sent"),
+        numbers("Together", 78.0, 0, ""),
+    ];
+    let now = cx.snap.t_unix;
+    let view = &mut page.view;
     let sort = page.programs;
     let mut order: Vec<&Sum> = view.programs.iter().collect();
     match sort.column {
@@ -847,10 +858,14 @@ fn by_program(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, t
     if sort.reversed {
         order.reverse();
     }
+    if !find.sift(ui, &mut order, |find, sum| find.finds_program(&sum.name, &sum.id, &[&sum.note])) {
+        return;
+    }
     let most = view.programs[0].amount.sum().max(1) as f64;
-    let mut table = Table::new("data_programs", &COLUMNS, height);
+    let mut table = Table::new(PROGRAMS, &COLUMNS, height);
     table.clicks = Clicks::Choose;
     table.sort = Some(sort);
+    table.jump = find.jump();
     let chosen = view.chosen.clone();
     let answer = table.show(ui, order.len(), &mut |i, pen| {
         let sum = order[i];
@@ -876,13 +891,16 @@ fn by_program(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, t
         });
     }
     let clicked = answer.clicked.map(|i| order[i].family.clone());
+    let entered = find.first().map(|i| order[i].family.clone());
     page.programs.click(answer.heading.filter(|heading| *heading != 1));
     if let Some(family) = clicked {
         view.chosen = if view.chosen.as_ref() == Some(&family) { None } else { Some(family) };
+    } else if entered.is_some() {
+        view.chosen = entered;
     }
     match wish {
         Some((_, _, family, Wish::Elsewhere)) => {
-            state.privacy.trail_of(Some(family));
+            state.privacy.trail_of(ui.ctx(), Some(family));
             state.actions.open_tab = Some(Tab::Privacy);
         }
         Some((id, name, _, what)) => fulfil(ui.ctx(), cx, state, &id, &name, what),

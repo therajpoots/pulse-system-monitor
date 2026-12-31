@@ -6,6 +6,7 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Id, Rect, RichText, Sense, Ui};
 
 use crate::bench::BenchResult;
 use crate::chart::{self, format_value};
+use crate::finder;
 use crate::heavy;
 use crate::history;
 use crate::plot;
@@ -1387,30 +1388,36 @@ pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
             return;
         }
         let height = zoom::list_height(ui, Table::natural(FIRST, FIRST, false), f32::INFINITY);
-        // a page that scrolls has no list that scrolls in it
-        let total = if room_left(ui).is_some() { top.len() } else { top.len().min(FIRST) };
-        Table::new(title, columns, height).show(ui, total, &mut |line, pen| {
-            let p = top[line];
-            pen.about(p.pid, false);
-            pen.process(p.pid, &p.name, "");
-            pen.number(&p.pid.to_string());
-            match by {
-                TopBy::Cpu => {
-                    pen.number(&p.threads.to_string());
-                    pen.number(&fmt_bytes(p.ws_private));
-                    pen.colored_number(&format!("{:.1}%", p.cpu_pct), color);
-                }
-                TopBy::Memory => {
-                    pen.number(&fmt_bytes(p.ws));
-                    pen.number(&fmt_bytes(p.private_bytes));
-                    pen.colored_number(&fmt_bytes(p.ws_private), color);
-                }
-                TopBy::Io => {
-                    pen.colored_number(&unless_zero(p.io_read_bps, || fmt_rate(p.io_read_bps)), color);
-                    pen.colored_number(&unless_zero(p.io_write_bps, || fmt_rate(p.io_write_bps)), color);
-                }
+        finder::over(ui, title, "Search a program", height, |ui, find, height| {
+            if !find.sift(ui, &mut top, |find, p| find.finds(&[&p.name, &p.pid.to_string()])) {
+                return;
             }
-            pen.bar(amount(p) / whole, color);
+            // a page that scrolls has no list that scrolls in it
+            let total = if room_left(ui).is_some() { top.len() } else { top.len().min(FIRST) };
+            let table = Table { jump: find.jump(), ..Table::new(title, columns, height) };
+            table.show(ui, total, &mut |line, pen| {
+                let p = top[line];
+                pen.about(p.pid, false);
+                pen.process(p.pid, &p.name, "");
+                pen.number(&p.pid.to_string());
+                match by {
+                    TopBy::Cpu => {
+                        pen.number(&p.threads.to_string());
+                        pen.number(&fmt_bytes(p.ws_private));
+                        pen.colored_number(&format!("{:.1}%", p.cpu_pct), color);
+                    }
+                    TopBy::Memory => {
+                        pen.number(&fmt_bytes(p.ws));
+                        pen.number(&fmt_bytes(p.private_bytes));
+                        pen.colored_number(&fmt_bytes(p.ws_private), color);
+                    }
+                    TopBy::Io => {
+                        pen.colored_number(&unless_zero(p.io_read_bps, || fmt_rate(p.io_read_bps)), color);
+                        pen.colored_number(&unless_zero(p.io_write_bps, || fmt_rate(p.io_write_bps)), color);
+                    }
+                }
+                pen.bar(amount(p) / whole, color);
+            });
         });
     });
 }
@@ -1738,30 +1745,36 @@ fn gpu_processes(ui: &mut Ui, gpu: &GpuSample, i: usize) {
     let height = zoom::list_height(ui, Table::natural(gpu.procs.len(), 14, false), f32::INFINITY);
     let salt = format!("gpu_procs_{i}");
     let vram = gpu_vram(gpu).1.max(1 << 30) as f64;
-    let table = Table { least: 300.0, ..Table::new(&salt, &columns, height) };
-    table.show(ui, gpu.procs.len(), &mut |line, pen| {
-        let p = &gpu.procs[line];
-        pen.about(p.pid, false);
-        pen.quiet(p.pct < 0.05);
-        pen.process(p.pid, &p.name, "");
-        pen.number(&p.pid.to_string());
-        pen.text(&p.engine);
-        let load = if p.pct < 0.05 { 0.0 } else { p.pct };
-        pen.share(&unless_zero(load as f64, || format!("{load:.1}%")), load / 60.0, NV_GREEN);
-        let known = driver.and_then(|n| n.procs.iter().find(|of| of.pid == p.pid));
-        if driver.is_some() {
-            let kernels = known.and_then(|n| n.sm).unwrap_or(0);
-            pen.share(&unless_zero(kernels as f64, || format!("{kernels}%")), kernels as f32 / 60.0, NV_GREEN);
+    finder::over(ui, &salt, "Search a program", height, |ui, find, height| {
+        let mut procs: Vec<&GpuProc> = gpu.procs.iter().collect();
+        if !find.sift(ui, &mut procs, |find, p| find.finds(&[&p.name, &p.pid.to_string()])) {
+            return;
         }
-        for bytes in [p.dedicated, p.shared] {
-            let text = unless_zero((bytes >> 20) as f64, || fmt_bytes(bytes));
-            pen.share(&text, if bytes < 1 << 20 { 0.0 } else { (bytes as f64 / vram) as f32 }, TEAL);
-        }
-        match known {
-            Some(n) if n.compute => pen.tag(if n.graphics { "CUDA + 3D" } else { "CUDA" }, NV_GREEN),
-            Some(n) if n.graphics => pen.tag("3D", BLUE),
-            _ => pen.skip(),
-        }
+        let table = Table { least: 300.0, jump: find.jump(), ..Table::new(&salt, &columns, height) };
+        table.show(ui, procs.len(), &mut |line, pen| {
+            let p = procs[line];
+            pen.about(p.pid, false);
+            pen.quiet(p.pct < 0.05);
+            pen.process(p.pid, &p.name, "");
+            pen.number(&p.pid.to_string());
+            pen.text(&p.engine);
+            let load = if p.pct < 0.05 { 0.0 } else { p.pct };
+            pen.share(&unless_zero(load as f64, || format!("{load:.1}%")), load / 60.0, NV_GREEN);
+            let known = driver.and_then(|n| n.procs.iter().find(|of| of.pid == p.pid));
+            if driver.is_some() {
+                let kernels = known.and_then(|n| n.sm).unwrap_or(0);
+                pen.share(&unless_zero(kernels as f64, || format!("{kernels}%")), kernels as f32 / 60.0, NV_GREEN);
+            }
+            for bytes in [p.dedicated, p.shared] {
+                let text = unless_zero((bytes >> 20) as f64, || fmt_bytes(bytes));
+                pen.share(&text, if bytes < 1 << 20 { 0.0 } else { (bytes as f64 / vram) as f32 }, TEAL);
+            }
+            match known {
+                Some(n) if n.compute => pen.tag(if n.graphics { "CUDA + 3D" } else { "CUDA" }, NV_GREEN),
+                Some(n) if n.graphics => pen.tag("3D", BLUE),
+                _ => pen.skip(),
+            }
+        });
     });
 }
 

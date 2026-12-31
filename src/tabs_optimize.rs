@@ -7,9 +7,10 @@ use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichTex
 
 use crate::dashboard::panel;
 use crate::engine;
+use crate::finder;
 use crate::history;
 use crate::icons::{self, Icon};
-use crate::optimize::{self, Alone, Done, Pace, Picture, Rest};
+use crate::optimize::{self, Alone, Busy, Done, Pace, Picture, Rest};
 use crate::plot::{Across, Line, Plot};
 use crate::program_panel::{menu_line, menu_row};
 use crate::settings::UserSettings;
@@ -172,7 +173,7 @@ fn in_view(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, picture: Option<&Pict
         let height = ui.available_height();
         done(ui, cx, view, height);
     });
-    panel(ui, resting_at, RESTING, Some("not in front for five minutes, nothing to do"), |ui| {
+    panel(ui, resting_at, RESTING, Some("idle for five minutes"), |ui| {
         let height = ui.available_height();
         resting(ui, cx, state, picture, height, wish);
     });
@@ -472,35 +473,41 @@ fn resting(ui: &mut Ui, cx: &TabCtx, state: &TabState, picture: Option<&Picture>
     };
     let largest = picture.resting.first().map_or(1, |rest| rest.memory).max(1) as f32;
     let now = when::now();
-    let table = Table::new("optimize_resting", &COLUMNS, height);
-    let answer = table.show(ui, picture.resting.len(), &mut |i, pen| {
-        let rest = &picture.resting[i];
-        pen.about(&rest.name, false);
-        pen.tip(|| format!("{}\n{}", rest.path, plural(rest.pids.len(), "process", "processes")));
-        let count = if rest.pids.len() > 1 { format!("{}", rest.pids.len()) } else { String::new() };
-        pen.file(&rest.path, &rest.name, &count);
-        pen.share(&fmt_bytes(rest.memory), rest.memory as f32 / largest, AMBER);
-        pen.number(&fmt_bytes(rest.promised));
-        pen.text(&rest.last.map_or_else(|| "not lately".to_owned(), |t| when::ago(t, now)));
-    });
-    for (i, response) in &answer.rows {
-        let rest = &picture.resting[*i];
-        response.context_menu(|ui| {
-            ui.set_min_width(240.0);
-            let mut choose = |ui: &mut Ui, icon: Icon, color: Color32, text: &str, chosen: Wish| {
-                if menu_row(ui, icon, color, true, text) {
-                    *wish = Some(chosen);
-                    ui.close_menu();
-                }
-            };
-            choose(ui, Icon::Ram, accent(), "Take only its memory back", Wish::TakeBack(rest.clone()));
-            choose(ui, Icon::Close, RED, "Close it", Wish::Close(rest.clone()));
-            choose(ui, Icon::Shield, BLUE, "Always leave it alone", Wish::Leave(rest.name.clone(), true));
-            menu_line(ui);
-            choose(ui, Icon::List, accent(), "Show it under Processes", Wish::Show(rest.name.clone()));
-            choose(ui, Icon::Folder, AMBER, "Show its file", Wish::Folder(rest.path.clone()));
+    finder::over(ui, "optimize_resting", "Search a program", height, |ui, find, height| {
+        let mut resting: Vec<&Rest> = picture.resting.iter().collect();
+        if !find.sift(ui, &mut resting, |find, rest| find.finds_program(&rest.name, &rest.path, &[])) {
+            return;
+        }
+        let table = Table { jump: find.jump(), ..Table::new("optimize_resting", &COLUMNS, height) };
+        let answer = table.show(ui, resting.len(), &mut |i, pen| {
+            let rest = resting[i];
+            pen.about(&rest.name, false);
+            pen.tip(|| format!("{}\n{}", rest.path, plural(rest.pids.len(), "process", "processes")));
+            let count = if rest.pids.len() > 1 { format!("{}", rest.pids.len()) } else { String::new() };
+            pen.file(&rest.path, &rest.name, &count);
+            pen.share(&fmt_bytes(rest.memory), rest.memory as f32 / largest, AMBER);
+            pen.number(&fmt_bytes(rest.promised));
+            pen.text(&rest.last.map_or_else(|| "not lately".to_owned(), |t| when::ago(t, now)));
         });
-    }
+        for (i, response) in &answer.rows {
+            let rest = resting[*i];
+            response.context_menu(|ui| {
+                ui.set_min_width(240.0);
+                let mut choose = |ui: &mut Ui, icon: Icon, color: Color32, text: &str, chosen: Wish| {
+                    if menu_row(ui, icon, color, true, text) {
+                        *wish = Some(chosen);
+                        ui.close_menu();
+                    }
+                };
+                choose(ui, Icon::Ram, accent(), "Take only its memory back", Wish::TakeBack(rest.clone()));
+                choose(ui, Icon::Close, RED, "Close it", Wish::Close(rest.clone()));
+                choose(ui, Icon::Shield, BLUE, "Always leave it alone", Wish::Leave(rest.name.clone(), true));
+                menu_line(ui);
+                choose(ui, Icon::List, accent(), "Show it under Processes", Wish::Show(rest.name.clone()));
+                choose(ui, Icon::Folder, AMBER, "Show its file", Wish::Folder(rest.path.clone()));
+            });
+        }
+    });
     let _ = (cx, state);
 }
 
@@ -539,31 +546,37 @@ fn background(ui: &mut Ui, state: &TabState, picture: Option<&Picture>, height: 
         nothing_to_show(ui, Icon::Check, "Quiet", "Nobody works in the background at this moment.");
         return;
     };
-    let table = Table::new("optimize_background", &COLUMNS, height);
-    let answer = table.show(ui, picture.background.len(), &mut |i, pen| {
-        let busy = &picture.background[i];
-        pen.about(&busy.name, false);
-        let (words, color, tip) = pace_words(busy.pace);
-        pen.tip(|| format!("{}\n{tip}", if busy.path.is_empty() { &busy.name } else { &busy.path }));
-        pen.file(&busy.path, &busy.name, "");
-        pen.share(&format!("{:.1} %", busy.cpu), busy.cpu / 100.0, BLUE);
-        if matches!(busy.pace, Pace::Normal | Pace::Alone(_)) { pen.colored(words, color) } else { pen.tag(words, color) }
-    });
-    for (i, response) in &answer.rows {
-        let busy = &picture.background[*i];
-        response.context_menu(|ui| {
-            ui.set_min_width(240.0);
-            let left = state.settings.optimize_never.iter().any(|name| name.eq_ignore_ascii_case(&busy.name));
-            if menu_row(ui, Icon::Shield, BLUE, !matches!(busy.pace, Pace::Alone(_)), if left { "Do not leave it alone any more" } else { "Always leave it alone" }) {
-                *wish = Some(Wish::Leave(busy.name.clone(), !left));
-                ui.close_menu();
-            }
-            if menu_row(ui, Icon::List, accent(), true, "Show it under Processes") {
-                *wish = Some(Wish::Show(busy.name.clone()));
-                ui.close_menu();
-            }
+    finder::over(ui, "optimize_background", "Search a program", height, |ui, find, height| {
+        let mut at_work: Vec<&Busy> = picture.background.iter().collect();
+        if !find.sift(ui, &mut at_work, |find, busy| find.finds_program(&busy.name, &busy.path, &[])) {
+            return;
+        }
+        let table = Table { jump: find.jump(), ..Table::new("optimize_background", &COLUMNS, height) };
+        let answer = table.show(ui, at_work.len(), &mut |i, pen| {
+            let busy = at_work[i];
+            pen.about(&busy.name, false);
+            let (words, color, tip) = pace_words(busy.pace);
+            pen.tip(|| format!("{}\n{tip}", if busy.path.is_empty() { &busy.name } else { &busy.path }));
+            pen.file(&busy.path, &busy.name, "");
+            pen.share(&format!("{:.1} %", busy.cpu), busy.cpu / 100.0, BLUE);
+            if matches!(busy.pace, Pace::Normal | Pace::Alone(_)) { pen.colored(words, color) } else { pen.tag(words, color) }
         });
-    }
+        for (i, response) in &answer.rows {
+            let busy = at_work[*i];
+            response.context_menu(|ui| {
+                ui.set_min_width(240.0);
+                let left = state.settings.optimize_never.iter().any(|name| name.eq_ignore_ascii_case(&busy.name));
+                if menu_row(ui, Icon::Shield, BLUE, !matches!(busy.pace, Pace::Alone(_)), if left { "Do not leave it alone any more" } else { "Always leave it alone" }) {
+                    *wish = Some(Wish::Leave(busy.name.clone(), !left));
+                    ui.close_menu();
+                }
+                if menu_row(ui, Icon::List, accent(), true, "Show it under Processes") {
+                    *wish = Some(Wish::Show(busy.name.clone()));
+                    ui.close_menu();
+                }
+            });
+        }
+    });
 }
 
 fn pace_words(pace: Pace) -> (&'static str, Color32, &'static str) {
