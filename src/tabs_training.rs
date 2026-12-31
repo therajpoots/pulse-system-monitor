@@ -274,25 +274,30 @@ fn live_hero(ui: &mut Ui, cx: &TabCtx, live: &Live, running: &[(u64, String, boo
             if let Some(done) = done {
                 progress_bar(ui, "training", done as f32, accent(), !live.idle && live.resting.is_none());
             }
-            if let Some(since) = live.resting {
+            // what there is to say about the charger stands in the line of the progress: one of its own would
+            // move the whole page
+            let unplugged = cx.snap.power.battery_present && cx.snap.power.ac_online == Some(false);
+            let offer = live.resting.is_none() && unplugged && cx.settings.rest_below == 0 && !live.idle;
+            let charger = match live.resting {
+                Some(since) => format!("Paused since {}, goes on when the power is back", when::friendly(since, cx.snap.t_unix, cx.utc_offset).trim_start_matches("today ")),
+                None if offer => "The charger is off".to_owned(),
+                None => String::new(),
+            };
+            let words = together([words, charger]);
+            if !words.is_empty() {
                 ui.horizontal_wrapped(|ui| {
-                    let words = format!("Paused since {}. It goes on by itself when the power is back.", when::friendly(since, cx.snap.t_unix, cx.utc_offset).trim_start_matches("today "));
+                    ui.spacing_mut().item_spacing.x = 10.0;
                     ui.label(RichText::new(words).size(12.0).color(TEXT()));
-                    go_on_button(ui, &r.title);
-                });
-            } else if cx.snap.power.battery_present && cx.snap.power.ac_online == Some(false) && cx.settings.rest_below == 0 && !live.idle {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("The charger is off.").size(12.0).color(TEXT()));
+                    if live.resting.is_some() {
+                        go_on_link(ui, &r.title);
+                    }
                     let tip = "It keeps its memory and goes on where it stopped when the power is back. Pulse then does the same every time the charger is off, until you change it under \"GPU jobs on battery\".";
-                    if ghost_button(ui, Some(Icon::Pause), "Pause until the power is back", AMBER).on_hover_text(tip).clicked() {
+                    if offer && text_link(ui, "Pause it until the power is back", 12.0, ORANGE).on_hover_text(tip).clicked() {
                         if let Some(services) = engine::get() {
                             services.send(UiCmd::RestBelow(batteryrest::AT_ONCE));
                         }
                     }
                 });
-            }
-            if !words.is_empty() {
-                ui.add(egui::Label::new(RichText::new(words).size(12.0).color(TEXT())).wrap());
             }
             if !show_past {
                 ui.add_space(1.0);
@@ -728,15 +733,18 @@ fn on_battery(ui: &mut Ui, cx: &TabCtx, st: &mut UserSettings) {
         }
         _ => ("A paused job keeps its memory and goes on where it stopped when the power is back. The program you are working in is left alone.".to_owned(), DIM()),
     };
-    ui.add(egui::Label::new(RichText::new(text).size(10.5).color(color)).wrap());
-    if let [only] = &resting[..] {
-        go_on_button(ui, &only.title);
-    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.label(RichText::new(text).size(10.5).color(color));
+        if let [only] = &resting[..] {
+            go_on_link(ui, &only.title);
+        }
+    });
     left_out(ui, "These programs pause, too; a click takes one off the list", &mut st.rest_programs);
 }
 
-fn go_on_button(ui: &mut Ui, title: &str) {
-    if ghost_button(ui, Some(Icon::Play), "Go on now", GREEN).on_hover_text("Without the charger; it is not paused again until the power was back").clicked() {
+fn go_on_link(ui: &mut Ui, title: &str) {
+    if text_link(ui, "Go on now", 11.5, GREEN).on_hover_text("Without the charger; it is not paused again until the power was back").clicked() {
         if let Some(services) = engine::get() {
             batteryrest::go_on(services, title);
         }
