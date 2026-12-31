@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::alerts::{self, Entry, Level};
 use crate::engine::Services;
@@ -411,15 +411,25 @@ pub fn save_now() {
 // ---- reading the record of Windows ------------------------------------------------------------
 
 fn follow(services: &'static Services) {
+    /// Right after the start of the PC the service behind it may not be ready yet.
+    const PATIENCE: Duration = Duration::from_secs(60);
+    const AGAIN_S: u64 = 20;
+    let mut failing: Option<Instant> = None;
     loop {
-        if let Err(why) = look(services) {
-            log::info!("no record of the data used: {why}");
-            let mut state = hub();
-            state.own = true;
-            state.reading = None;
-            return;
+        match if crate::engine::settings().data_on { look(services) } else { Ok(()) } {
+            Ok(()) => failing = None,
+            Err(why) => {
+                let since = *failing.get_or_insert_with(Instant::now);
+                if since.elapsed() >= PATIENCE {
+                    log::info!("no record of the data used: {why}");
+                    let mut state = hub();
+                    state.own = true;
+                    state.reading = None;
+                    return;
+                }
+            }
         }
-        let patience = Duration::from_secs(if is_watched() { WATCHED_S } else { UNWATCHED_S });
+        let patience = Duration::from_secs(if failing.is_some() { AGAIN_S } else if is_watched() { WATCHED_S } else { UNWATCHED_S });
         let mut state = hub();
         if !state.asked {
             state = HUB.1.wait_timeout(state, patience).map(|(state, _)| state).unwrap_or_else(|poisoned| poisoned.into_inner().0);
@@ -443,14 +453,21 @@ fn look(services: &Services) -> Result<(), String> {
     // the others have not moved since they were left
     let fresh = now - hub().looked < UNWATCHED_S as f64;
     let mut told = Day::new(today);
-    let mut answers = Vec::new();
+    let (mut answers, mut asked, mut told_hours) = (Vec::new(), 0, 0);
     for source in sources.iter().filter(|source| !fresh || source.network.connected) {
-        let hours = source.hours(midnight(today), now).unwrap_or_default();
+        let hours = source.hours(midnight(today), now);
+        asked += 1;
+        told_hours += usize::from(hours.is_some());
+        let hours = hours.unwrap_or_default();
         if hours.iter().any(|hour| hour.sum() > 0) {
             let programs = source.programs(midnight(today), now);
             answers.push(programs.is_some());
             add(&mut told, source, &hours, programs.unwrap_or_default());
         }
+    }
+    // a Windows for servers lists its networks and has counted none of them
+    if asked > 0 && told_hours == 0 {
+        return Err("it tells no hours".to_owned());
     }
     let written = {
         let mut state = hub();
@@ -536,8 +553,10 @@ fn add(day: &mut Day, source: &system::Source, hours: &[Amount], programs: Vec<(
 #[derive(Default)]
 pub struct Keeper {
     begun: bool,
-    /// The counters of the adapters at the last reading.
+    /// The counters of the adapters at the last reading, and at the first one, with its time.
     before: HashMap<u64, Amount>,
+    first: HashMap<u64, Amount>,
+    began: f64,
     /// The Wi-Fi it was in.
     wifi: String,
     saved: f64,
@@ -568,6 +587,7 @@ impl Keeper {
         let number = when::day_number(now, offset);
         if !self.begun {
             self.begun = true;
+            self.began = now;
             let days = load_index();
             let mut state = hub();
             state.days = days;
@@ -605,11 +625,14 @@ impl Keeper {
         }
         if state.own && !self.caught_up {
             self.caught_up = true;
-            catch_up(&mut state, snap, now, offset);
+            // what came since the first reading is counted already
+            let until = if self.first.is_empty() { now } else { self.began };
+            catch_up(&mut state, snap, &self.first, until, offset);
         }
         let hour = ((now + offset as f64).rem_euclid(DAY_S) / 3600.0) as usize;
         for net in &snap.nets {
             let counted = Amount { down: net.rx_total, up: net.tx_total };
+            self.first.entry(net.luid).or_insert(counted);
             let Some(before) = self.before.insert(net.luid, counted) else { continue };
             let moved = Amount { down: since(counted.down, before.down), up: since(counted.up, before.up) };
             if moved.sum() == 0 {
@@ -638,12 +661,12 @@ impl Keeper {
     }
 }
 
-/// The network an adapter is in. While Windows keeps the record only its names count, else it is the name of
-/// the Wi-Fi or of the adapter.
+/// The network an adapter is in. While Windows keeps the record only its names count, else it can also be the
+/// name of the Wi-Fi or of the adapter.
 fn network_of(state: &State, net: &NetSample, snap: &Snapshot) -> Option<(String, Kind)> {
-    if !state.own {
-        let network = state.networks.iter().find(|network| network.connected && network.adapter == net.guid && net.guid != 0)?;
-        return Some((network.name.clone(), network.kind));
+    let known = state.networks.iter().find(|network| network.connected && network.adapter == net.guid && net.guid != 0);
+    if known.is_some() || !state.own {
+        return known.map(|network| (network.name.clone(), network.kind));
     }
     let adapter = snap.adapters.iter().find(|adapter| adapter.description == net.name || adapter.name == net.name);
     let wireless = snap.wifi.as_ref().filter(|wifi| !wifi.ssid.is_empty() && (wifi.interface == net.name || adapter.is_some_and(|a| a.name == wifi.interface || a.kind.to_lowercase().contains("wi-fi"))));
@@ -681,8 +704,8 @@ fn counters_text(nets: &[NetSample], now: f64) -> String {
 }
 
 /// What the adapters have carried since they were read last, or since the PC was started. How much it was is
-/// certain, at which hour is not: it is spread evenly.
-fn catch_up(state: &mut State, snap: &Snapshot, now: f64, offset: i64) {
+/// certain, at which hour is not: it is spread evenly. `first`: the counters from which on it is counted.
+fn catch_up(state: &mut State, snap: &Snapshot, first: &HashMap<u64, Amount>, now: f64, offset: i64) {
     let started = now - crate::sources::win::uptime_seconds();
     let text = std::fs::read_to_string(counters_file()).unwrap_or_default();
     let mut lines = text.lines();
@@ -701,7 +724,8 @@ fn catch_up(state: &mut State, snap: &Snapshot, now: f64, offset: i64) {
     let from = same_start.map_or(started, |(at, _)| at).min(now);
     for net in &snap.nets {
         let before = known.get(net.name.as_str()).copied().unwrap_or_default();
-        let moved = Amount { down: since(net.rx_total, before.down), up: since(net.tx_total, before.up) };
+        let until = first.get(&net.luid).copied().unwrap_or(Amount { down: net.rx_total, up: net.tx_total });
+        let moved = Amount { down: since(until.down, before.down), up: since(until.up, before.up) };
         let Some((name, kind)) = network_of(state, net, snap).filter(|_| moved.sum() > 0) else { continue };
         let mut older: BTreeMap<i64, Used> = BTreeMap::new();
         for (number, hour, part) in spread(moved, from, now, offset) {
