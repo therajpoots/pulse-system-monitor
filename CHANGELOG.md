@@ -1,5 +1,16 @@
 # What is new
 
+## 0.12.1 - 2026-12-31
+
+The two new pages say nothing calming any more that Pulse does not know.
+
+### Fixed
+
+- **Sign-ins from outside:** without administrator rights the page said that nobody had signed in. Windows only does not show that list then, and now the page says so. It also tells how far back the log reaches, and warns when somebody has emptied it. A PC that opens its own shared folders is no guest, and neither is somebody who only asks which PCs there are
+- **Names that the hosts file leads elsewhere** had a button to the wrong setting. It shows the file now, and names that go to the same place stand in one line
+- **Added certificates:** the button opens the list from which they can be taken out
+- *Nothing went out while nobody was here* and *every program carries a valid signature* only stand there when that is known for all of it
+
 ## 0.12.0 - 2026-12-31
 
 Was somebody spying on me? A page that shows where every byte went, and another one that shows who could get in.

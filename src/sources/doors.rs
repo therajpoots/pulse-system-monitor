@@ -96,26 +96,29 @@ fn certificates(of_the_registry: bool, whole_pc: bool, store: &str) -> Vec<(Vec<
     found
 }
 
-/// Roots this PC trusts although neither Windows brought them along nor Microsoft lists them.
-pub fn added_roots() -> Vec<String> {
+/// Roots this PC trusts although neither Windows brought them along nor Microsoft lists them, and whether the
+/// whole PC trusts them or only this user. None when the list of Microsoft is not there: then nothing can be said.
+pub fn added_roots() -> Option<Vec<(String, bool)>> {
     let listed: std::collections::HashSet<Vec<u8>> = certificates(true, true, "AuthRoot").into_iter().map(|(raw, _)| raw).collect();
-    // without that list nothing can be said
     if listed.is_empty() {
-        return Vec::new();
+        return None;
     }
-    let mut names: Vec<String> = [true, false]
-        .into_iter()
-        .flat_map(|whole_pc| certificates(false, whole_pc, "ROOT"))
-        .filter(|(raw, _)| {
-            let mut hash = crate::sha256::Sha256::default();
-            hash.add(raw);
-            !listed.contains(raw) && !OF_WINDOWS.contains(&&hash.finish()[..32])
-        })
-        .map(|(_, name)| name)
-        .collect();
+    let added = |raw: &[u8]| {
+        let mut hash = crate::sha256::Sha256::default();
+        hash.add(raw);
+        !listed.contains(raw) && !OF_WINDOWS.contains(&&hash.finish()[..32])
+    };
+    // the store of a user also hands out what the whole PC trusts, so that one comes first
+    let mut names: Vec<(String, bool)> = Vec::new();
+    for whole_pc in [true, false] {
+        for (raw, name) in certificates(false, whole_pc, "ROOT") {
+            if added(&raw) && !names.iter().any(|(known, _)| *known == name) {
+                names.push((name, whole_pc));
+            }
+        }
+    }
     names.sort();
-    names.dedup();
-    names
+    Some(names)
 }
 
 // ---- people -------------------------------------------------------------------------------------------
@@ -207,7 +210,8 @@ pub fn guests() -> Vec<(String, String)> {
     found
 }
 
-/// Somebody signed in from another computer, or tried to.
+/// Somebody signed in from another computer, or tried to. Whether refused tries are written down at all depends on
+/// a setting of Windows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SignIn {
     pub t: f64,
@@ -216,15 +220,34 @@ pub struct SignIn {
     pub failed: bool,
 }
 
-/// Of the last days, the newest first. Only administrators may read that log.
-pub fn sign_ins(days: f64) -> Result<Vec<SignIn>, String> {
+/// What the log of the sign-ins says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SignIns {
+    /// The newest first.
+    pub list: Vec<SignIn>,
+    /// Where the log begins: a small one forgets after a few days.
+    pub since: Option<f64>,
+    /// Somebody has emptied it.
+    pub emptied: Option<f64>,
+}
+
+/// Of the last days. Only administrators may read that log. `own`: the addresses of this PC, which signs in to
+/// itself when it opens its own shared folders.
+pub fn sign_ins(days: f64, own: &[std::net::IpAddr]) -> Result<SignIns, String> {
     const SOURCE: &str = "Microsoft-Windows-Security-Auditing";
+    const EMPTIED: u32 = 1102;
     let wants = [
         Want { source: SOURCE, ids: &[4624], also: " and EventData[Data[@Name='LogonType']='10' or Data[@Name='LogonType']='3']" },
         Want { source: SOURCE, ids: &[4625], also: "" },
+        Want { source: "Microsoft-Windows-Eventlog", ids: &[EMPTIED], also: "" },
     ];
-    let found = eventlog::read("Security", &wants, days * 86_400.0, 2_000)?;
-    Ok(found.iter().filter_map(|raw| from_elsewhere(raw.t, raw.id, raw.get("TargetUserName"), raw.get("IpAddress"))).collect())
+    let found = eventlog::read_strictly("Security", &wants, days * 86_400.0, 2_000)?;
+    let here = super::win::host_name();
+    // whoever only asks which PCs there are is written down as "anonymous" and may do nothing
+    const NOBODY: &str = "S-1-5-7";
+    let from_others = found.iter().filter(|raw| !raw.get("WorkstationName").eq_ignore_ascii_case(&here) && raw.get("TargetUserSid") != NOBODY);
+    let list = from_others.filter_map(|raw| from_elsewhere(raw.t, raw.id, raw.get("TargetUserName"), raw.get("IpAddress"))).filter(|one| !own.iter().any(|ip| ip.to_string() == one.from));
+    Ok(SignIns { list: list.collect(), since: eventlog::oldest("Security"), emptied: found.iter().find(|raw| raw.id == EMPTIED).map(|raw| raw.t) })
 }
 
 /// Windows signs in to itself all day long; only what comes from another address counts.
@@ -286,8 +309,12 @@ mod tests {
         let accounts = accounts();
         assert!(!accounts.is_empty() && accounts.iter().all(|account| !account.name.is_empty()));
         assert!(!certificates(false, true, "ROOT").is_empty());
-        let added = added_roots();
+        let added = added_roots().unwrap_or_default();
         println!("{} accounts, {} administrators, {} shares, {} roots were added, {} guests", accounts.len(), administrators().len(), shares().len(), added.len(), guests().len());
+        // whoever may not read the log hears that, and not that nothing has happened
+        let sign_ins = sign_ins(7.0, &[]);
+        assert_eq!(sign_ins.is_ok(), crate::sources::etw::is_elevated(), "{sign_ins:?}");
+        assert!(sign_ins.is_err() || sign_ins.is_ok_and(|found| found.since.is_some()));
         assert!(!is_running("there is no such service"));
         assert!(is_running("Dnscache") || is_running("RpcSs"));
     }

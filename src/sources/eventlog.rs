@@ -84,8 +84,12 @@ impl Drop for Handle {
 }
 
 fn open(log: Option<&str>, query: &str, direction: u32) -> Result<Handle, String> {
+    open_with(log, query, direction | evt::EvtQueryTolerateQueryErrors)
+}
+
+fn open_with(log: Option<&str>, query: &str, flags: u32) -> Result<Handle, String> {
     let (path, query) = (log.map(wide), wide(query));
-    let flags = evt::EvtQueryChannelPath | evt::EvtQueryTolerateQueryErrors | direction;
+    let flags = evt::EvtQueryChannelPath | flags;
     // SAFETY: zero-terminated strings that live across the call.
     let handle = unsafe { evt::EvtQuery(0, path.as_ref().map(|p| p.as_ptr()).unwrap_or(null()), query.as_ptr(), flags) };
     if handle == 0 {
@@ -118,10 +122,19 @@ fn walk(results: &Handle, mut each: impl FnMut(isize) -> bool) {
 
 /// The entries of the last `seconds`, newest first, at most `most` of them.
 pub fn read(log: &str, wants: &[Want], seconds: f64, most: usize) -> Result<Vec<Raw>, String> {
-    let results = open(None, &query(log, wants, Some(seconds)), evt::EvtQueryReverseDirection)?;
+    collect(&open(None, &query(log, wants, Some(seconds)), evt::EvtQueryReverseDirection)?, most)
+}
+
+/// The same for an answer that has to be right: without the right to read this log Windows otherwise hands out an
+/// empty list, which looks as if nothing had happened.
+pub fn read_strictly(log: &str, wants: &[Want], seconds: f64, most: usize) -> Result<Vec<Raw>, String> {
+    collect(&open_with(None, &query(log, wants, Some(seconds)), evt::EvtQueryReverseDirection)?, most)
+}
+
+fn collect(results: &Handle, most: usize) -> Result<Vec<Raw>, String> {
     let mut found = Vec::new();
     let mut buffer = Vec::new();
-    walk(&results, |event| {
+    walk(results, |event| {
         if let Some(raw) = as_xml(event, &mut buffer).and_then(|xml| parse(&xml)) {
             found.push(raw);
         }
