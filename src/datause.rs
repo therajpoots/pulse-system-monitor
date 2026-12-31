@@ -961,6 +961,11 @@ pub fn for_a_picture() -> bool {
     cfg!(feature = "samples") && std::env::var_os("PULSE_SAMPLE_DATA").is_some()
 }
 
+/// The same with the numbers of this PC.
+pub fn for_a_real_picture() -> bool {
+    cfg!(feature = "samples") && std::env::var("PULSE_SAMPLE_DATA").is_ok_and(|which| which == "real")
+}
+
 /// The days of nobody, written as files like the real ones. Windows is not asked.
 #[cfg(feature = "samples")]
 mod samples {

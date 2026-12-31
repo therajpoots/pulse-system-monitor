@@ -12,7 +12,7 @@ use crate::history::{self, History};
 use crate::snapshot::*;
 use crate::sources::cardpower::Cards;
 use crate::sources::dxgi::{vendor_name, Dxgi, MemoryInfo};
-use crate::sources::etw::{self, FpsStatus, Frames, Source};
+use crate::sources::etw::{self, FpsStatus, Frames, Source, Traffic};
 use crate::sources::flows;
 use crate::sources::nvml::NvmlSource;
 use crate::sources::pdh::{CounterId, PdhQuery};
@@ -401,6 +401,7 @@ fn run(shared: Arc<Mutex<Shared>>, interval_ms: Arc<AtomicU64>, ctx: egui::Conte
     let mut battery = win::Battery::open();
     let logical_cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut frames = Frames::default();
+    let mut traffic = Traffic::default();
     // the program in front that draws: the one a person means who has not chosen any
     let mut fps_front = String::new();
     // what is kept of programs that have stopped drawing
@@ -535,7 +536,11 @@ fn run(shared: Arc<Mutex<Shared>>, interval_ms: Arc<AtomicU64>, ctx: egui::Conte
             let _ = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("gpu-widget-timing.log")).and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
         }
         // FPS capture is opt-in: it runs while the UI wants it
-        frames.tend(flags.want_fps.load(Ordering::Relaxed), !first);
+        let want_fps = flags.want_fps.load(Ordering::Relaxed);
+        frames.tend(want_fps, !first);
+        // where the data goes is written down as long as Pulse has the rights to hear of it
+        let trail = cfg!(windows) && crate::engine::settings().trail_on && etw::is_elevated() && crate::engine::get().is_some_and(|s| s.persist);
+        traffic.tend(want_fps || trail);
         if first {
             // Rate counters need two collections.
             first = false;
@@ -564,7 +569,7 @@ fn run(shared: Arc<Mutex<Shared>>, interval_ms: Arc<AtomicU64>, ctx: egui::Conte
         // link quality from the probe thread
         snapshot.net_quality = flags.probe.stats.lock().map(|s| s.clone()).unwrap_or_default();
         // what each program moves: from the ETW capture once it reports, else from Windows' own counters
-        snapshot.net_ends_available = frames.transfers() || sample_traffic;
+        snapshot.net_ends_available = traffic.transfers() || sample_traffic;
         snapshot.net_apps_available = if snapshot.net_ends_available || lean {
             net_counters = flows::Counters::default();
             snapshot.net_ends_available

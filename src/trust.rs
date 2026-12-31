@@ -292,6 +292,8 @@ pub struct State {
     pub looks: Vec<Look>,
     /// Seals by the path in small letters.
     seals: HashMap<String, Seal>,
+    /// Those of programs that do not run now and that a page has asked for; none while the file is being read.
+    asked: HashMap<String, Option<Seal>>,
     /// Program files that run now: all of them, and the ones whose signature holds.
     pub running: usize,
     pub signed: usize,
@@ -314,7 +316,41 @@ pub fn hub() -> &'static Arc<Mutex<State>> {
 
 /// The signature of a file, once it has been read.
 pub fn seal_of(path: &str) -> Option<Seal> {
-    hub().lock().ok()?.seals.get(&path.to_lowercase()).cloned()
+    let key = path.to_lowercase();
+    let state = hub().lock().ok()?;
+    state.seals.get(&key).or_else(|| state.asked.get(&key)?.as_ref()).cloned()
+}
+
+/// Has the signatures read of programs that may not run now, one after the other. `seal_of` knows them a
+/// moment later.
+#[cfg(windows)]
+pub fn ask_for<'a>(paths: impl Iterator<Item = &'a str>) {
+    let mut wanted: Vec<String> = Vec::new();
+    {
+        let Ok(mut state) = hub().lock() else { return };
+        for path in paths {
+            let key = path.to_lowercase();
+            if !state.seals.contains_key(&key) && !state.asked.contains_key(&key) {
+                state.asked.insert(key, None);
+                wanted.push(path.to_owned());
+            }
+        }
+    }
+    if wanted.is_empty() {
+        return;
+    }
+    let read = move || {
+        win::step_back(false);
+        for path in wanted {
+            let begun = Instant::now();
+            let seal = examine(&path);
+            if let Ok(mut state) = hub().lock() {
+                state.asked.insert(path.to_lowercase(), Some(seal));
+            }
+            std::thread::sleep(begun.elapsed().min(Duration::from_secs(1)));
+        }
+    };
+    let _ = std::thread::Builder::new().name("more signatures".to_owned()).spawn(read);
 }
 
 fn file() -> PathBuf {
@@ -622,7 +658,24 @@ mod samples {
             running.insert(known.path.to_lowercase(), (known.path.clone(), vec![4000 + n as u32]));
         }
         let starts = HashSet::from([r"c:\program files\oldscanner\scan.exe".to_owned()]);
-        State { looks: book.looks(&running, &starts, now), running: 118, signed: 114, waiting: 0, version: 1, ..State::default() }
+        // the programs of the example about where the data goes
+        let signed = |path: &str, who: &str| (path.to_owned(), Some(Seal::Good(who.to_owned())));
+        let asked = HashMap::from([
+            signed(r"c:\program files\microsoft onedrive\onedrive.exe", "Microsoft Corporation"),
+            signed(r"c:\program files\python312\python.exe", "Python Software Foundation"),
+            signed(r"c:\users\demo\appdata\local\discord\app-1.0.9180\discord.exe", "Discord Inc."),
+            signed(r"c:\program files\google\chrome\application\chrome.exe", "Google LLC"),
+            signed(r"c:\program files (x86)\steam\steam.exe", "Valve Corp."),
+            signed(r"c:\windows\system32\svchost.exe", "Microsoft Windows Publisher"),
+            signed(r"c:\program files (x86)\microsoft\edge\application\msedge.exe", "Microsoft Corporation"),
+            signed(r"c:\program files\obs-studio\bin\64bit\obs64.exe", "OBS Project"),
+            signed(r"c:\users\demo\appdata\local\programs\microsoft vs code\code.exe", "Microsoft Corporation"),
+            signed(r"c:\program files\git\mingw64\bin\git-remote-https.exe", "The Git Development Community"),
+            signed(r"c:\program files\zoom\bin\zoom.exe", "Zoom Communications, Inc."),
+            signed(r"c:\program files\nvidia corporation\nvidia app\cef\nvidia app.exe", "NVIDIA Corporation"),
+            (r"c:\users\demo\appdata\local\temp\7zs4a2\helper.exe".to_owned(), Some(Seal::None)),
+        ]);
+        State { asked, looks: book.looks(&running, &starts, now), running: 118, signed: 114, waiting: 0, version: 1, ..State::default() }
     }
 }
 

@@ -709,6 +709,13 @@ fn data(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
             }
         });
     });
+    #[cfg(windows)]
+    flow.card(|ui| {
+        if crate::tabs_trail::settings_card(ui, &mut state.settings) {
+            state.privacy.show("trail");
+            state.actions.open_tab = Some(Tab::Privacy);
+        }
+    });
     flow.card(|ui| {
         section_icon(ui, Icon::Pulse, "ABOUT", None);
         ui.label(RichText::new(format!("Pulse {}", env!("CARGO_PKG_VERSION"))).size(16.0).strong().color(TEXT()));

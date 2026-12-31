@@ -1,5 +1,6 @@
 //! Privacy tab: which program used the camera, the microphone and the location, when and for how
-//! long, and which of the running programs deserve a second look.
+//! long, and which of the running programs deserve a second look. On Windows two more pages tell
+//! where the data of this PC went and which ways lead into it (`tabs_trail`).
 
 use std::path::Path;
 
@@ -54,7 +55,34 @@ impl Span {
     }
 }
 
+/// The pages of the tab. Linux has only the first one.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sheet {
+    Senses,
+    #[default]
+    Trail,
+    Ways,
+}
+
+/// The buttons that turn the pages, in front of the others of a page.
+#[cfg(windows)]
+pub(crate) fn sheets(ui: &mut Ui, sheet: &mut Sheet) {
+    let open = crate::waysin::hub().report.as_ref().map_or(0, |report| report.open().count());
+    let ways = if open > 0 { format!("Ways into this PC, {open} open") } else { "Ways into this PC".to_owned() };
+    let all = [(Sheet::Trail, Icon::Data, "Where your data goes"), (Sheet::Senses, Icon::Camera, "Camera and microphone"), (Sheet::Ways, Icon::Key, ways.as_str())];
+    for (page, icon, name) in all {
+        if pill_button(ui, Some(icon), name, *sheet == page, accent()).clicked() {
+            *sheet = page;
+        }
+    }
+}
+
 pub struct View {
+    #[cfg(windows)]
+    sheet: Sheet,
+    #[cfg(windows)]
+    trail: crate::tabs_trail::Page,
     span: Span,
     /// Only what was used, or only one program.
     sense: Option<Sense>,
@@ -73,11 +101,53 @@ pub struct View {
 
 impl Default for View {
     fn default() -> Self {
-        View { span: Span::Week, sense: None, chosen: None, open: None, uses: Vec::new(), uses_of: None, looks: Vec::new(), looks_of: None, counts: (0, 0, 0), woken: false }
+        View {
+            #[cfg(windows)]
+            sheet: Sheet::default(),
+            #[cfg(windows)]
+            trail: Default::default(),
+            span: Span::Week,
+            sense: None,
+            chosen: None,
+            open: None,
+            uses: Vec::new(),
+            uses_of: None,
+            looks: Vec::new(),
+            looks_of: None,
+            counts: (0, 0, 0),
+            woken: false,
+        }
     }
 }
 
 impl View {
+    /// Opens the page of this name ("trail", "ways" or "senses").
+    pub fn show(&mut self, _page: &str) {
+        #[cfg(windows)]
+        {
+            self.sheet = match _page {
+                "ways" => Sheet::Ways,
+                "senses" => Sheet::Senses,
+                _ => Sheet::Trail,
+            };
+        }
+    }
+
+    /// Called now and then, also while Pulse is hidden.
+    pub fn rest(&mut self, _now: f64) {
+        #[cfg(windows)]
+        self.trail.rest(_now);
+    }
+
+    /// Opens the page with the places, for one program if there is one.
+    pub fn trail_of(&mut self, _family: Option<String>) {
+        self.show("trail");
+        #[cfg(windows)]
+        if _family.is_some() {
+            self.trail.view.chosen = _family;
+        }
+    }
+
     fn follow(&mut self) {
         if let Ok(state) = privacy::hub().lock() {
             if self.uses_of != Some(state.version) {
@@ -131,6 +201,25 @@ fn is_file(program: &str) -> bool {
 pub fn privacy_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let before = state.settings.clone();
     let mut view = std::mem::take(&mut state.privacy);
+    #[cfg(windows)]
+    {
+        // how many ways are open stands on every page
+        let every = if view.sheet == Sheet::Ways { 60.0 } else { 900.0 };
+        crate::waysin::keep_fresh(ui.ctx(), cx.snap, cx.utc_offset, every);
+        let mut sheet = view.sheet;
+        match sheet {
+            Sheet::Senses => {}
+            Sheet::Trail => crate::tabs_trail::trail_page(ui, cx, state, &mut view.trail, &mut sheet),
+            Sheet::Ways => crate::tabs_trail::ways_page(ui, cx, &mut sheet),
+        }
+        if view.sheet != Sheet::Senses {
+            view.sheet = sheet;
+            // a menu of the page may have asked for another one
+            state.privacy = view;
+            state.actions.settings_changed |= state.settings != before;
+            return;
+        }
+    }
     view.follow();
     card(ui, |ui| hero(ui, cx, &state.settings, &mut view));
     ui.add_space(BETWEEN);
@@ -306,6 +395,11 @@ fn hero(ui: &mut Ui, cx: &TabCtx, set: &UserSettings, view: &mut View) {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                #[cfg(windows)]
+                {
+                    sheets(ui, &mut view.sheet);
+                    ui.add_space(8.0);
+                }
                 for (span, name) in Span::ALL {
                     if pill_button(ui, None, name, view.span == span, accent()).clicked() {
                         view.span = span;

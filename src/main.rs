@@ -138,6 +138,7 @@ mod recorder;
 mod reliability;
 mod report;
 mod sampler;
+mod savetable;
 mod screentime;
 mod widget_window;
 mod secret;
@@ -175,12 +176,18 @@ mod tabs_data;
 mod tabs_screen;
 mod tabs_settings;
 mod tabs_starts;
+#[cfg(windows)]
+mod tabs_trail;
 mod tabs_training;
 mod tabs_tune;
 #[cfg(windows)]
 mod tabs_windows;
 mod testinput;
 mod theme;
+#[cfg(windows)]
+mod trail;
+#[cfg(windows)]
+mod trailview;
 mod training;
 mod trainlog;
 #[cfg(windows)]
@@ -194,6 +201,8 @@ mod tune;
 mod update;
 mod update_panel;
 mod vitals;
+#[cfg(windows)]
+mod waysin;
 mod when;
 mod widgets;
 #[cfg(windows)]
@@ -804,10 +813,11 @@ impl App {
         let mut tab_state = TabState::default();
         if let Some(section) = &opts.section {
             tab_state.settings_view.open(section);
-            tab_state.reliability.show(section);
-            tab_state.disk.show(section);
+            tab_state.reliability.show(&section.to_lowercase());
+            tab_state.disk.show(&section.to_lowercase());
             tab_state.network.open_page(section);
             tab_state.fps.open(section);
+            tab_state.privacy.show(&section.to_lowercase());
         }
         let mut tab = tab;
         let mut dash_tab = None;

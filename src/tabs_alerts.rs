@@ -122,7 +122,7 @@ fn tab_of(rule: &str) -> Option<(Tab, &'static str)> {
         "plan" => (Tab::Control, "Control"),
         "net_down" | "lan_new" => (Tab::Network, "Network"),
         "data_plan" => (Tab::Data, "Data usage"),
-        "camera" | "microphone" | "suspect" => (Tab::Privacy, "Privacy"),
+        "camera" | "microphone" | "suspect" | "sent_away" => (Tab::Privacy, "Privacy"),
         "gpu_reset" | "hw_error" | "crash" | "health_report" => (Tab::Reliability, "Reliability"),
         "windows" => (Tab::Windows, "Windows health"),
         _ => return None,
@@ -325,12 +325,13 @@ fn what_happened(ui: &mut Ui, cx: &TabCtx, services: &Services, view: &mut View,
         ui.label(RichText::new("Nothing in this group.").size(11.5).color(MUTED()));
         return;
     }
-    let mut open = None;
+    let (mut open, mut page) = (None, "");
     let mut all_rows = view.all_rows;
     let mut row = |ui: &mut Ui, e: &Entry| {
         // the click leads to another tab, so it waits whether a second one opens the card instead
         if zoom::single_click(&alert_row(ui, e, view.is_new(e), cx)) {
             open = tab_of(&e.rule).map(|(tab, _)| tab);
+            page = if e.rule == "sent_away" { "trail" } else { "senses" };
         }
     };
     ui.spacing_mut().item_spacing.y = 4.0;
@@ -354,6 +355,9 @@ fn what_happened(ui: &mut Ui, cx: &TabCtx, services: &Services, view: &mut View,
     }
     view.all_rows = all_rows;
     if open.is_some() {
+        if open == Some(Tab::Privacy) {
+            state.privacy.show(page);
+        }
         state.actions.open_tab = open;
     }
 }

@@ -108,6 +108,7 @@ impl App {
             self.remember_window();
             self.save_settings();
             self.tab_state.disk.rest(crate::when::now());
+            self.tab_state.privacy.rest(crate::when::now());
             self.last_settings_save = Instant::now();
         }
     }

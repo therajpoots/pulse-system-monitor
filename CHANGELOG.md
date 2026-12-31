@@ -1,5 +1,28 @@
 # What is new
 
+## 0.12.0 - 2026-12-31
+
+Was somebody spying on me? A page that shows where every byte went, and another one that shows who could get in.
+
+### New
+
+- **Where your data goes**, the first page under *Privacy*: every program with what it has sent and received in the last day, week or month, and how much of that went out while nobody touched the PC. Click a program to see the computers it talked to, with company, country, amount and time, the hours of every day on one picture, who has signed it, and whether it used the camera or the microphone. Programs, amounts and hours of the last weeks are there from the first minute, because Windows has counted them; the addresses are written down from now on, with their amounts when Pulse runs as administrator
+- **Worth a look:** programs that nobody has signed and that send, and programs that have opened the folder where a browser keeps your passwords and cookies, are marked with every reason. What you know you mark as known
+- **Which of your files does it read?** Switch it on, and Pulse writes down which files of yours every program opens and reads: the names and how much, never what is in them
+- **Ways into this PC:** shared folders, Remote Desktop, AnyDesk, TeamViewer and 35 other programs for remote control, sign-ins from other devices, accounts, SSH and other services, the firewall, programs that are open to the network, proxies, certificates that somebody has added, and who learns which websites you open. What is open stands on top, each with the button that leads to its setting
+- **A message** when a program sends more than 500 MB while nobody is at the PC
+- **To check it elsewhere:** *Save as a table* writes every program, address, hour and file into a list for Excel, and a right click on an address asks a website whose it is
+
+### Better
+
+- The names of the servers are those the programs have asked for. Before, Pulse could only ask an address for its name, and many have none
+- The traffic of each program is counted as soon as Pulse runs as administrator, also when no frames are measured
+- On a processor core all of this costs a few thousandths: 0.1 to 0.2 seconds more while 211 MB were loaded and files were read 224,000 times
+
+### Fixed
+
+- Some programs had a few wrong letters behind their name, such as the NVIDIA App
+
 ## 0.11.1 - 2026-12-31
 
 The update with one click opens the new version again.

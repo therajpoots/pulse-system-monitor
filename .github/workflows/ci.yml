@@ -50,6 +50,10 @@ jobs:
         shell: pwsh
         run: ./.github/start-check.ps1 target/release/pulse.exe
 
+      - name: Who talks to whom, and which files are read
+        shell: pwsh
+        run: ./.github/trail-check.ps1 target/release/pulse.exe
+
       - name: Installer
         shell: pwsh
         run: |

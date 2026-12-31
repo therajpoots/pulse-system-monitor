@@ -232,6 +232,21 @@ impl Flow {
     }
 }
 
+/// What went between a program and another end since the last time somebody asked, with the times of the
+/// first and the last transfer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moved {
+    pub bytes: NetBytes,
+    pub first: f64,
+    pub last: f64,
+}
+
+/// The file of a program that was seen starting, and when that was heard of.
+struct Started {
+    file: String,
+    at: f64,
+}
+
 #[derive(Default)]
 struct Store {
     flows: HashMap<u32, Flow>,
@@ -239,6 +254,11 @@ struct Store {
     own: Vec<IpAddr>,
     /// Programs whose traffic Windows does not tell [`Counters`].
     refused: HashSet<u32>,
+    /// Everything since the last [`take_moved`]; nothing while nobody keeps a record.
+    moved: Option<HashMap<(u32, Endpoint), Moved>>,
+    /// The files of programs, by their number: one that lives for half a second is gone before anybody
+    /// can ask.
+    files: HashMap<u32, Started>,
 }
 
 impl Store {
@@ -283,6 +303,13 @@ impl Store {
             if flow.ends.len() < ENDS || flow.ends.contains_key(&end) {
                 flow.ends.entry(end).or_default().add(sent, bytes);
             }
+            if let Some(moved) = &mut self.moved {
+                let new = Moved { bytes: NetBytes::default(), first: at, last: at };
+                let one = moved.entry((pid, end)).or_insert(new);
+                one.bytes.add(sent, bytes);
+                one.first = one.first.min(at);
+                one.last = one.last.max(at);
+            }
         }
         if !sent {
             flow.down.mark(at);
@@ -309,6 +336,10 @@ impl Store {
     fn tidy(&mut self, running: &[ProcSample], now: f64) {
         if running.is_empty() {
             return;
+        }
+        if self.files.len() > 1_000 {
+            let alive: HashSet<u32> = running.iter().map(|p| p.pid).collect();
+            self.files.retain(|pid, started| now - started.at < KEPT_S || alive.contains(pid));
         }
         self.flows.retain(|pid, flow| {
             let Some(process) = running.iter().find(|p| p.pid == *pid) else {
@@ -351,6 +382,32 @@ pub fn add(pid: u32, sent: bool, bytes: u64, at: f64) -> bool {
 pub fn set_name(pid: u32, name: String) {
     if let Some(flow) = store().flows.get_mut(&pid) {
         flow.name = name;
+    }
+}
+
+/// The file of a program, from the moment it starts or sends something for the first time.
+pub fn set_file(pid: u32, file: String) {
+    store().files.insert(pid, Started { file, at: clock() });
+}
+
+pub fn file_of(pid: u32) -> Option<String> {
+    store().files.get(&pid).map(|started| started.file.clone())
+}
+
+/// Begins the record that [`take_moved`] hands out, or ends it.
+pub fn keep_moved(on: bool) {
+    let mut store = store();
+    if store.moved.is_some() != on {
+        store.moved = on.then(HashMap::new);
+    }
+}
+
+/// Everything that has moved since the last question: the number of the program, the other end, the bytes.
+/// Only of the transfers whose other end is known.
+pub fn take_moved() -> Vec<(u32, Endpoint, Moved)> {
+    match &mut store().moved {
+        Some(moved) => std::mem::take(moved).into_iter().map(|((pid, end), moved)| (pid, end, moved)).collect(),
+        None => Vec::new(),
     }
 }
 
@@ -613,6 +670,24 @@ mod tests {
         assert!(talker.up_pct < 5.0);
         // no signal for much longer than usual: no rhythm any more
         assert_eq!(store.flows[&9].talker(9, 900.0).every_s, None);
+    }
+
+    #[test]
+    fn what_has_moved_is_handed_over_once() {
+        let mut store = Store::default();
+        let (a, b) = (end("8.8.8.8", 443), end("1.1.1.1", 443));
+        store.add(7, true, 100, Some(a), 10.0);
+        store.moved = Some(HashMap::new());
+        store.add(7, true, 1000, Some(a), 11.0);
+        store.add(7, false, 50, Some(a), 13.0);
+        store.add(7, true, 5, Some(b), 12.0);
+        store.add(7, true, 5, None, 12.0);
+        let moved = store.moved.as_mut().map(std::mem::take).unwrap();
+        assert_eq!(moved.len(), 2);
+        assert_eq!(moved[&(7, a)], Moved { bytes: NetBytes { sent: 1000, received: 50 }, first: 11.0, last: 13.0 });
+        assert!(store.moved.as_ref().is_some_and(HashMap::is_empty));
+        // the sums since the start know nothing of it
+        assert_eq!(store.flows[&7].bytes.sent, 1110);
     }
 
     #[test]

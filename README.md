@@ -43,6 +43,8 @@ Pulse is a performance monitor for Windows and Linux in the place of five separa
 | Whether a laptop is worth its price: keys, dead dots, sockets, battery, drives, a lock of its former company | no | yes, step by step, with a report |
 | Take memory back from programs nobody uses | no | yes, and it says how much came free |
 | Time spent in every program and on every website | no | yes, and it stays on your PC |
+| Where every program has sent your data, how much, when, and whether anybody was at the PC | no | yes, and it stays on your PC |
+| Which ways lead into this PC from outside: shares, remote control, sign-ins, added certificates | no | yes, with the button that closes each |
 | Which program used the camera or the microphone, and when | no | yes, with a message the moment one starts |
 | Your other PCs and servers in the same window | no | yes, directly in your own network, without a cloud |
 
@@ -323,6 +325,20 @@ The PC that trains, the one in the living room, the server in the cellar: click 
 
 ![Four PCs side by side, and the details of one of them](docs/my-pcs.gif)
 
+### Was I spied on? Where your data goes
+
+Every program with what it has sent, how much of that while nobody was at the PC, and the computers it talked to, with company and country. The picture of the hours shows what goes on at night. A program that nobody has signed, or one that has opened the folder where a browser keeps your passwords, is marked with every reason for it. If you like, Pulse also writes down which of your files each program reads.
+
+You need not believe Pulse: *Save as a table* writes every program, address, hour and file into a list, and a right click on an address asks a website whose it is. What is in the data nobody can see from outside, because it is encrypted. All of this stays on your PC.
+
+![Every program with what it sent and when, and one from the TEMP folder that sends at night](docs/where-data-goes.gif)
+
+### Who could get into this PC?
+
+Shared folders, Remote Desktop, AnyDesk, TeamViewer and 35 other programs for remote control, sign-ins from other devices, accounts, services that take commands, the firewall, proxies, certificates that somebody has added: twelve lines, what is open on top, and each with the button that leads to the right setting of Windows.
+
+![The ways into a PC: remote control and a shared folder are open, the rest is closed](docs/ways-in.png)
+
 ### Camera, microphone and suspicious programs
 
 A message appears the moment a program switches the camera or the microphone on. Who it was, when and for how long stays on a time line of the last day, week or month. The same page lists programs that deserve a look: without a valid signature, started from a temporary folder, or sending without a pause.
@@ -504,7 +520,7 @@ You can check it yourself: every release is built by GitHub from this source, in
 
 ### Does Pulse send anything about me?
 
-No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page (and of the servers on the world map while it is open), the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Your own PCs see each other only when you switch that on, directly and sealed. Screen time, history and settings stay on your PC. [Every case in detail](PRIVACY.md).
+No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page (and of the servers on the world map while it is open), the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Your own PCs see each other only when you switch that on, directly and sealed. Screen time, history, settings and the list of where your data went stay on your PC. [Every case in detail](PRIVACY.md).
 
 ### Does cleaning log me out of websites or programs?
 
@@ -536,6 +552,8 @@ Yes, since 0.6.0. [What it can do and what is missing](#linux). It is tried on G
 - Read the address of a website in browsers that hide the address bar.
 - Hold limits while it is closed. The charge limit is the exception.
 - Tell what goes to the internet from what stays inside your own network, when it counts the data used: both go through the same adapter.
+- Look into the data that a program sends: it is encrypted. Pulse shows where it goes, when and how much.
+- Know the addresses of the past: Windows keeps only the amounts and the hours.
 
 ## Build it yourself
 
