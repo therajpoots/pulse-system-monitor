@@ -109,11 +109,8 @@ impl Program {
     }
 
     fn read(&mut self, file: &str, bytes: u64, at: f64) {
-        let known = match self.reads.get_mut(file) {
-            Some(known) => known,
-            None if self.reads.len() < FILES => self.reads.entry(file.to_owned()).or_default(),
-            None => &mut self.more,
-        };
+        let full = self.reads.len() >= FILES && !self.reads.contains_key(file);
+        let known = if full { &mut self.more } else { self.reads.entry(file.to_owned()).or_default() };
         known.bytes += bytes;
         known.last = known.last.max(at);
     }

@@ -13,7 +13,7 @@ use crate::dashboard::panel;
 use crate::datause::{spoken, Amount};
 use crate::icons::{self, Icon};
 use crate::privacy::{self, Sense as Organ};
-use crate::program_panel::{menu_line, menu_row};
+use crate::program_panel::menu_row;
 use crate::savetable::Saver;
 use crate::settings::UserSettings;
 use crate::sources::nets::{self, program_origin};
