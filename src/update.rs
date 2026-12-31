@@ -46,6 +46,8 @@ pub enum Stage {
     Loading(f32),
     /// The new file is in place: Pulse has to start again.
     InPlace,
+    /// It is in place, but did not start. What Windows said.
+    NotStarted(String),
     Failed(String),
 }
 
@@ -130,7 +132,15 @@ fn set(stage: Stage, ctx: &egui::Context) {
 
 /// The new file is in place but did not start.
 pub fn give_up(ctx: &egui::Context, why: String) {
-    set(Stage::Failed(why), ctx);
+    log::warn!("the new version did not start: {why}");
+    set(Stage::NotStarted(why), ctx);
+}
+
+/// Another try, without loading the file again.
+pub fn start_again(ctx: &egui::Context) {
+    if matches!(stage(), Stage::NotStarted(_)) {
+        set(Stage::InPlace, ctx);
+    }
 }
 
 /// Called with every frame: looks a while after the start and then once a day.
@@ -148,7 +158,7 @@ pub fn tick(ctx: &egui::Context, wanted: bool, since_start: Duration) {
 pub fn look(ctx: &egui::Context, by_hand: bool) {
     {
         let Ok(mut shared) = SHARED.lock() else { return };
-        if matches!(shared.stage, Stage::Looking | Stage::Loading(_) | Stage::InPlace) {
+        if matches!(shared.stage, Stage::Looking | Stage::Loading(_) | Stage::InPlace | Stage::NotStarted(_)) {
             return;
         }
         shared.looked = Some(Instant::now());
@@ -253,7 +263,7 @@ pub fn package_line() -> Option<String> {
 /// Loads the newer release and puts it in the place of this program.
 pub fn install(ctx: &egui::Context) {
     let Some(release) = newer() else { return };
-    if matches!(stage(), Stage::Loading(_) | Stage::InPlace) {
+    if matches!(stage(), Stage::Loading(_) | Stage::InPlace | Stage::NotStarted(_)) {
         return;
     }
     set(Stage::Loading(0.0), ctx);
@@ -354,7 +364,7 @@ pub fn tidy() {
 /// Starts the new version; this one has to quit then.
 pub fn start_new(args: &[String]) -> Result<(), String> {
     let exe = own_file()?;
-    std::process::Command::new(exe).args(args).args(["--takeover", &std::process::id().to_string()]).spawn().map(|_| ()).map_err(|e| format!("The new version did not start: {e}"))
+    std::process::Command::new(exe).args(args).args(["--takeover", &std::process::id().to_string()]).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// What one version brought, out of the list of changes that is built into the program.
@@ -482,6 +492,22 @@ mod tests {
         let notes = "## What is new\r\n\r\n- **Fans** in the `profiles`\n* see [the guide](https://x.y/z) now\nplain [not a link\n<!-- hidden -->";
         let expected = [(Line::Title, "What is new"), (Line::Point, "Fans in the profiles"), (Line::Point, "see the guide now"), (Line::Text, "plain [not a link")];
         assert_eq!(lines(notes), expected.map(|(line, words)| (line, words.to_owned())));
+    }
+
+    #[test]
+    fn a_file_in_place_is_not_loaded_again() {
+        let ctx = egui::Context::default();
+        let failed = Stage::NotStarted("The handle is invalid. (os error 6)".to_owned());
+        give_up(&ctx, "The handle is invalid. (os error 6)".to_owned());
+        look(&ctx, true);
+        install(&ctx);
+        assert_eq!(stage(), failed);
+        start_again(&ctx);
+        assert_eq!(stage(), Stage::InPlace);
+        set(Stage::Idle, &ctx);
+        // nothing is in place now
+        start_again(&ctx);
+        assert_eq!(stage(), Stage::Idle);
     }
 
     /// A server on this PC that hands out `body` once.

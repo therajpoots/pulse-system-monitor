@@ -308,8 +308,11 @@ pub fn has_terminal(pid: u32) -> bool {
 
 /// Sends it through a short second run of Pulse: whoever sends has to sit in the same terminal.
 pub fn signal(pid: u32, signal: Signal) -> Result<(), String> {
+    use std::process::Stdio;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let status = std::process::Command::new(exe).args(["--helper", "signal", &pid.to_string(), signal.key()]).status().map_err(|e| e.to_string())?;
+    let mut command = std::process::Command::new(exe);
+    command.args(["--helper", "signal", &pid.to_string(), signal.key()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let status = command.status().map_err(|e| e.to_string())?;
     match status.code().unwrap_or(-1) as u32 {
         0 => Ok(()),
         6 => Err("It has no terminal.".to_owned()),

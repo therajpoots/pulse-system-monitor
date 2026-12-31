@@ -128,7 +128,7 @@ fn page(ui: &mut Ui, set: &mut UserSettings, release: &Release, stage: &Stage) -
     section_icon(ui, Icon::Doc, "WHAT IS NEW", None);
     // buttons and the lines around them
     let line = if update::by_itself() { None } else { update::package_line() };
-    let foot_h = if matches!(stage, Stage::Failed(_)) { 74.0 } else { 58.0 } + if line.is_some() { 31.0 } else { 0.0 };
+    let foot_h = if matches!(stage, Stage::Failed(_) | Stage::NotStarted(_)) { 74.0 } else { 58.0 } + if line.is_some() { 31.0 } else { 0.0 };
     let height = (ui.available_height() - foot_h - 6.0).max(60.0);
     egui::ScrollArea::vertical().id_salt("release_notes").auto_shrink([false, false]).max_height(height).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 5.0;
@@ -155,6 +155,19 @@ fn page(ui: &mut Ui, set: &mut UserSettings, release: &Release, stage: &Stage) -
         Stage::InPlace => {
             ui.label(RichText::new("The new version is in place. Pulse opens again\u{2026}").size(11.5).color(TEXT()));
             progress_bar(ui, "update", 1.0, accent(), true);
+        }
+        Stage::NotStarted(why) => {
+            ui.label(RichText::new("The new version is in place. Close Pulse and open it again, and you have it.").size(11.5).color(TEXT()));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                if action_button(ui, Some(Icon::Refresh), "Try to open it", accent(), true).clicked() {
+                    update::start_again(ui.ctx());
+                }
+                if ghost_button(ui, None, "Later", MUTED()).on_hover_text("The next start of Pulse is the new version").clicked() {
+                    over = true;
+                }
+            });
+            small(ui, &format!("It did not open by itself: {why}"));
         }
         _ => {
             let failed = if let Stage::Failed(why) = stage { Some(why) } else { None };
@@ -345,6 +358,7 @@ pub fn card(ui: &mut Ui, set: &mut UserSettings) -> Option<Wish> {
     let (words, color, alive) = match (&stage, &newer) {
         (Stage::Looking, _) => ("Asking GitHub".to_owned(), BLUE, true),
         (Stage::Loading(share), _) => (format!("Loading, {:.0} %", share * 100.0), BLUE, true),
+        (Stage::NotStarted(_), _) => ("Close Pulse and open it again".to_owned(), AMBER, false),
         (Stage::Failed(_), None) => ("No answer".to_owned(), AMBER, false),
         (_, Some(release)) => (format!("{} is here", release.version), GREEN, true),
         _ if update::has_looked() => ("This is the newest version".to_owned(), GREEN, false),
