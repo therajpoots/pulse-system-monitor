@@ -419,6 +419,12 @@ A window, a full-screen dashboard, a slim bar and a small widget that stays on t
 
 ![Tiles are moved and resized](docs/widget.gif)
 
+### Find a program in any list
+
+Type a few letters into the small field behind the title, or press `Ctrl+F`: only what fits stays in the list, by name, file or signer. `Enter` opens the first line, `Esc` brings the others back.
+
+![A program is found by a few letters of its name, others by who has signed them](docs/search.gif)
+
 ### Everything in one card
 
 Double-click any card to open it large, with all its rows.
@@ -483,7 +489,8 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 | Key | What it does |
 |---|---|
 | `F11` | full-screen dashboard on and off |
-| `Esc` | leaves the full screen, a large card or the editing of tiles |
+| `Esc` | leaves the full screen, a large card or the editing of tiles; empties a search field |
+| `Ctrl+F` | search field of the page: every list of programs can be searched |
 | `Ctrl+Shift+O` | overlay on and off, also in a game |
 | `F9` in *Processes* | send a command |
 | `Del` in *Processes* | end the program |

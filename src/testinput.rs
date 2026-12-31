@@ -1,6 +1,6 @@
 //! A pretend mouse and keyboard for pictures and films of the program: only with `--screenshot` or while
 //! it is filmed, from
-//! `PULSE_TEST_INPUT="2 move 400,200; 2.5 click 500,300; 4 key Escape; 5 wheel 0,-90; 6 type cpu"`
+//! `PULSE_TEST_INPUT="2 move 400,200; 2.5 click 500,300; 4 key Escape; 5 wheel 0,-90; 6 key Ctrl+F; 7 type cpu"`
 //! (seconds after the start, positions in points).
 
 use eframe::egui::{pos2, vec2, Context, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput};
@@ -91,9 +91,13 @@ impl Script {
                     (t, Event::MouseWheel { unit: MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE })
                 })),
                 "key" => {
-                    if let Some(key) = rest.first().and_then(|name| Key::from_name(name)) {
+                    let name = rest.first().copied().unwrap_or_default();
+                    let (modifiers, name) = match name.strip_prefix("Ctrl+") {
+                        Some(name) => (Modifiers { ctrl: true, command: true, ..Modifiers::NONE }, name),
+                        None => (Modifiers::NONE, name),
+                    };
+                    if let Some(key) = Key::from_name(name) {
                         for (pressed, t) in [(true, t), (false, t + APART)] {
-                            let modifiers = Modifiers::NONE;
                             steps.push((t, Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }));
                         }
                     }
@@ -139,10 +143,11 @@ mod tests {
 
     #[test]
     fn reads_a_script() {
-        let script = Script::parse("3 click 10,20; 1 move 5,6 ; nonsense; 2 key Escape; 4 type two words", QUICK_DRAG);
+        let script = Script::parse("3 click 10,20; 1 move 5,6 ; nonsense; 2 key Escape; 4 type two words; 5 key Ctrl+F", QUICK_DRAG);
         let times: Vec<i32> = script.steps.iter().map(|(t, _)| (t * 100.0).round() as i32).collect();
-        assert_eq!(times, [100, 200, 206, 300, 306, 312, 400]);
+        assert_eq!(times, [100, 200, 206, 300, 306, 312, 400, 500, 506]);
         assert!(matches!(&script.steps[0].1, Event::PointerMoved(at) if *at == pos2(5.0, 6.0)));
         assert!(matches!(&script.steps[6].1, Event::Text(t) if t == "two words"));
+        assert!(matches!(&script.steps[7].1, Event::Key { key: Key::F, pressed: true, modifiers, .. } if modifiers.command));
     }
 }

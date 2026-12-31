@@ -11,6 +11,7 @@ use crate::alerts::Level;
 use crate::chart::{self, Readout};
 use crate::dashboard::panel;
 use crate::datause::{spoken, Amount};
+use crate::finder::{self, Finder};
 use crate::icons::{self, Icon};
 use crate::privacy::{self, Sense as Organ};
 use crate::program_panel::menu_row;
@@ -458,7 +459,20 @@ fn hero(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, sheet: 
 
 // ---- the programs ---------------------------------------------------------------------------------------
 
+/// The list, and what was typed into its search field.
+pub(crate) const PROGRAMS: &str = "trail_programs";
+
 fn programs(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, height: f32) {
+    if page.view.picture.rows.is_empty() {
+        let (title, text) = if page.view.busy || page.view.picture.question.today == 0 { ("Reading", "Windows has counted for weeks already.") } else { ("Nothing yet", "Every program that sends something gets a line here.") };
+        nothing_to_show(ui, Icon::Data, title, text);
+        return;
+    }
+    let lines = page.view.picture.rows.len();
+    finder::over(ui, PROGRAMS, "Search a program", lines, height, |ui, find, height| program_lines(ui, cx, state, page, find, height));
+}
+
+fn program_lines(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, find: &Finder, height: f32) {
     const COLUMNS: [Column; 6] = [
         words("Program", 0.0, 0, "Click one to see where its data went"),
         words("Share", 54.0, 3, "Compared with the one that has sent most"),
@@ -468,11 +482,6 @@ fn programs(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, hei
         numbers("Places", 48.0, 1, "Other computers it talked to, as far as Pulse has written them down"),
     ];
     let rows = &page.view.picture.rows;
-    if rows.is_empty() {
-        let (title, text) = if page.view.busy || page.view.picture.question.today == 0 { ("Reading", "Windows has counted for weeks already.") } else { ("Nothing yet", "Every program that sends something gets a line here.") };
-        nothing_to_show(ui, Icon::Data, title, text);
-        return;
-    }
     let sort = page.programs;
     let mut order: Vec<&Row> = rows.iter().collect();
     match sort.column {
@@ -485,11 +494,16 @@ fn programs(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, hei
     if sort.reversed {
         order.reverse();
     }
+    let doubt_of = |row: &Row| page.doubts.get(&row.family).map_or("", |doubt| doubt.short);
+    if !find.sift(ui, &mut order, |find, row| find.finds_program(&row.name, &row.file, &[&row.note, doubt_of(row)])) {
+        return;
+    }
     let most = rows.iter().map(|row| row.amount.up).max().unwrap_or(0).max(1) as f64;
     let chosen = page.view.row().map(|row| row.family.clone());
-    let mut table = Table::new("trail_programs", &COLUMNS, height);
+    let mut table = Table::new(PROGRAMS, &COLUMNS, height);
     table.clicks = Clicks::Choose;
     table.sort = Some(sort);
+    table.jump = find.jump();
     table.least = 470.0;
     let answer = table.show(ui, order.len(), &mut |i, pen| {
         let row = order[i];
@@ -523,14 +537,14 @@ fn programs(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, hei
             }
         });
     }
-    let clicked = answer.clicked.map(|i| order[i].family.clone());
+    let clicked = answer.clicked.or(find.first()).map(|i| order[i].family.clone());
     page.programs.click(answer.heading.filter(|heading| *heading != 1));
     if let Some(family) = clicked {
         page.choose(family);
     }
     match wish {
         Some((_, _, family, Wish::Elsewhere)) => {
-            state.data.choose(family);
+            state.data.choose(ui.ctx(), family);
             state.actions.open_tab = Some(Tab::Data);
         }
         Some((file, name, _, what)) => tabs_data::fulfil(ui.ctx(), cx, state, &file, &name, what),
@@ -981,7 +995,7 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
             }
         }
         if ghost_button(ui, Some(Icon::Data), "By the day", accent()).on_hover_text("How much it has loaded and sent, on the page \"Data usage\"").clicked() {
-            state.data.choose(family);
+            state.data.choose(ui.ctx(), family);
             state.actions.open_tab = Some(Tab::Data);
         }
         if file && ghost_button(ui, Some(Icon::List), "In Processes", accent()).on_hover_text("What it uses now, how to end it and how to limit it").clicked() {

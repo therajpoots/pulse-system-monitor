@@ -92,6 +92,7 @@ mod drive_card;
 mod drives;
 mod edid;
 mod engine;
+mod finder;
 mod flash;
 mod flow;
 mod footer;

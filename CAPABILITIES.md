@@ -207,6 +207,7 @@ Everything about the hardware, like CPU-Z: processor with caches and instruction
 
 - **Window** with all pages, cards arrange themselves in one to four columns
 - **Full screen** (`F11`): a dashboard in your own arrangement, nothing scrolls but the cards that hold more than they show
+- **Search** in every list of programs, with a small field behind its title: by name, file and signer, on the FPS page also by the title of the window. `Ctrl+F` leads there, `Enter` takes the first line, `Esc` brings all of them back
 - **Bar:** a slim strip or a small block
 - **Widget:** a window of its own, 29 kinds of tiles on a grid, any shape, with its own colour, opacity and pace. The tiles fill the window at every size. It can stay alone when the main window is closed, and Pulse then reads much less
 - **Overlay** for games: nine places or dragged anywhere, size, opacity, and nine lines to choose from. `Ctrl+Shift+O`
