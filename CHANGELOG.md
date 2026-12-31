@@ -6,7 +6,7 @@ Find a program in every list.
 
 ### New
 
-- **Every list of programs can be searched.** A small field stands behind the title: type a few letters, and only what fits stays in the list. It looks at the name, the file and who has signed the program, on the FPS page also at the title of the window. Enter takes the first line, the cross or Esc brings all of them back. It is there for *Where your data goes*, data usage, FPS and the games so far, screen time and websites, camera and microphone, programs worth a look, programs at rest and in the background, what starts with Windows and what holds the start up, the programs on a graphics card, and those that need the most processor, memory and drive
+- **Every list of programs can be searched.** From four lines on, a small field stands behind the title: type a few letters, and only what fits stays in the list. It looks at the name, the file and who has signed the program, on the FPS page also at the title of the window. Enter takes the first line, the cross or Esc brings all of them back. It is there for *Where your data goes*, data usage, FPS and the games so far, screen time and websites, camera and microphone, programs worth a look, programs at rest and in the background, what starts with Windows and what holds the start up, the programs on a graphics card, and those that need the most processor, memory and drive
 - **`Ctrl+F`** leads to the search field of a page, and from there to the next one
 
 ## 0.12.1 - 2026-12-31

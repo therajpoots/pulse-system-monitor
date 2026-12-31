@@ -419,6 +419,12 @@ A window, a full-screen dashboard, a slim bar and a small widget that stays on t
 
 ![Tiles are moved and resized](docs/widget.gif)
 
+### Find a program in any list
+
+Type a few letters into the small field behind the title, or press `Ctrl+F`: only what fits stays in the list, by name, file or signer. `Enter` opens the first line, `Esc` brings the others back.
+
+![A program is found by a few letters of its name, others by who has signed them](docs/search.gif)
+
 ### Everything in one card
 
 Double-click any card to open it large, with all its rows.
