@@ -226,6 +226,15 @@ impl Day {
         day
     }
 
+    /// The name an address gives itself is found out in the background: whoever was seen only once gets it here.
+    fn name_places(&mut self) {
+        for place in self.programs.values_mut().flat_map(|program| program.places.values_mut()).filter(|place| place.host.is_empty()) {
+            if let Some(name) = place.ip.and_then(nets::host_name) {
+                place.host = name;
+            }
+        }
+    }
+
     /// Whether anybody was at the PC in an hour; none when Pulse did not look.
     pub fn somebody(&self, hour: usize) -> Option<bool> {
         /// Pulse has to look for five minutes, and a hand on the mouse for a few seconds is enough.
@@ -291,6 +300,13 @@ pub struct State {
     /// Hours that Windows tells of the past: how many days are read, and how many there are.
     pub reading: Option<(usize, usize)>,
     busy: bool,
+}
+
+impl State {
+    /// The hours of a day are being read from Windows at this moment.
+    pub fn reads(&self) -> bool {
+        self.busy
+    }
 }
 
 pub fn hub() -> MutexGuard<'static, State> {
@@ -412,7 +428,9 @@ impl Keeper {
         }
         for (pid, path, bytes) in read {
             let Some(file) = file_of(pid) else { continue };
-            if !reads::is_own(&file, &path) {
+            // many programs try whether a file is there at all
+            let there = bytes > 0 || std::path::Path::new(&*path).is_file();
+            if there && !reads::is_own(&file, &path) {
                 today.program(&file).read(&path, bytes, now);
             }
         }
@@ -428,6 +446,7 @@ impl Keeper {
         self.warn(services, set, now, number);
         if (now - self.saved).abs() > SAVE_EVERY_S {
             self.saved = now;
+            hub().today.name_places();
             save_now();
         }
     }

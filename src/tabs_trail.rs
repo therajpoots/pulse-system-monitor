@@ -35,6 +35,8 @@ use crate::{appicon, geo, owners, trail, when, zoom};
 
 const BETWEEN: f32 = 10.0;
 const DAY_S: f64 = 86_400.0;
+/// So much of what was sent has to have its hour before anything is said about the hours.
+const TIMED: f32 = 0.9;
 /// Somebody was at the PC, nobody was, nobody knows.
 const HERE: Color32 = BLUE;
 const AWAY: Color32 = AMBER;
@@ -81,20 +83,20 @@ impl Doubt {
         }
         let mut why: Vec<String> = Vec::new();
         if let Some(folder) = secrets {
-            why.push(format!("it has {} \"{}\"", if folder.bytes > 0 { "read" } else { "opened" }, folder.name));
+            why.push(format!("{} the {}{}", if folder.bytes > 0 { "read" } else { "opened" }, folder.name[..1].to_lowercase(), &folder.name[1..]));
         }
         if unsigned {
-            why.push(if seal == Some(&Seal::None) { "nobody has signed it".to_owned() } else { "its signature does not hold".to_owned() });
+            why.push(if seal == Some(&Seal::None) { "not signed".to_owned() } else { "its signature does not hold".to_owned() });
         }
         if row.away >= MUCH {
-            why.push(format!("{} went out while nobody was here", spoken(row.away)));
+            why.push(format!("{} sent while nobody was here", spoken(row.away)));
         }
         if program_origin(&row.file) == "TEMP folder" {
-            why.push("it runs from a folder for temporary files".to_owned());
+            why.push("runs from the TEMP folder".to_owned());
         }
         let nameless: u64 = row.places.iter().filter(|place| place.host.is_empty() && place.ip.is_some_and(|ip| !nets::is_local(&ip))).map(|place| place.amount.up).sum();
         if nameless >= MUCH {
-            why.push(format!("{} went to addresses without a name", spoken(nameless)));
+            why.push(format!("{} sent to addresses without a name", spoken(nameless)));
         }
         let mut text = format!("Worth a look: {}.", why.join(", "));
         let scanner = secrets.is_some() && matches!(seal, Some(Seal::Good(_)));
@@ -310,6 +312,10 @@ fn sentence(view: &View) -> String {
         Some(share) if share >= 0.98 => ", and Pulse knows which programs sent it.".to_owned(),
         _ => format!(". Of {} Windows does not say which program it was.", spoken(nameless)),
     };
+    // nothing is said about hours that are not read yet
+    if picture.timed() < TIMED {
+        return words;
+    }
     let away = picture.away();
     let most = picture.rows.iter().max_by_key(|row| row.away).filter(|row| row.away > 0);
     if let Some(most) = most {
@@ -330,7 +336,11 @@ fn hero(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, sheet: 
     let places: usize = picture.rows.iter().map(|row| row.places.iter().filter(|place| place.host != OTHERS).count()).sum();
     let tiles: Vec<(String, &str, Color32, String)> = vec![
         (spoken(picture.total.up), "sent", HERE, "Everything that left this PC through its network adapters. What went to another PC in your own network is in it, too.".to_owned()),
-        (spoken(picture.away()), "while nobody was here", AWAY, "Sent in hours in which nobody has touched the mouse or the keyboard.".to_owned()),
+        if picture.timed() < TIMED {
+            (dash(), "while nobody was here", AWAY, "The hours are still being read out of the record of Windows. That is done once for every day.".to_owned())
+        } else {
+            (spoken(picture.away()), "while nobody was here", AWAY, "Sent in hours in which nobody has touched the mouse or the keyboard.".to_owned())
+        },
         (picture.rows.len().to_string(), "programs", PURPLE, "Programs that have sent or received something in this time.".to_owned()),
         (places.to_string(), "places", CYAN, "Other computers they talked to, as far as Pulse has written them down. Of a browser only the companies.".to_owned()),
     ];
@@ -507,7 +517,8 @@ fn remark(row: &Row, exact: bool) -> Option<String> {
 fn name_of(place: &Place) -> String {
     match place.ip {
         _ if !place.host.is_empty() => place.host.clone(),
-        Some(ip) => ip.to_string(),
+        // found out in the background, so it is there a moment later
+        Some(ip) => nets::host_name(ip).unwrap_or_else(|| ip.to_string()),
         None => "unknown".to_owned(),
     }
 }
@@ -526,14 +537,14 @@ fn places(ui: &mut Ui, cx: &TabCtx, page: &mut Page, height: f32) {
         nothing_to_show(ui, Icon::Globe, "No program yet", "Click a program in the list.");
         return;
     };
-    let top = ui.cursor().top();
-    if let Some(words) = remark(row, exact) {
-        small(ui, &words);
-    }
     if row.places.is_empty() {
         let text = if row.seen.sum() == 0 { "Pulse has not seen this program at work yet. Windows keeps the amounts of the past, but never the addresses." } else { "It has talked to nobody outside of this PC." };
         nothing_to_show(ui, Icon::Globe, "No place is known", text);
         return;
+    }
+    let top = ui.cursor().top();
+    if let Some(words) = remark(row, exact) {
+        small(ui, &words);
     }
     let height = height - (ui.cursor().top() - top);
     let counted = row.places.iter().any(|place| place.amount.sum() > 0);
@@ -767,6 +778,15 @@ fn hours(ui: &mut Ui, view: &View, height: f32) {
     if plot.height() < 20.0 || plot.width() < 100.0 || days == 0 {
         return;
     }
+    if most == 0 {
+        let words = match (row.amount.up > 0, trail::hub().reads()) {
+            (true, true) => "The hours are being read out of the record of Windows",
+            (true, false) => "The hours are not known",
+            _ => "It has sent nothing in this time",
+        };
+        painter.text(plot.center(), Align2::CENTER_CENTER, words, FontId::proportional(11.5), MUTED());
+        return;
+    }
     let slot = vec2(plot.width() / 24.0, plot.height() / days as f32);
     let there = |day: usize, hour: usize| view.picture.there.get(day).and_then(|hours| hours[hour]);
     if days == 1 {
@@ -840,7 +860,7 @@ fn uses(row: &Row, organ: Organ, now: f64, offset: i64) -> String {
 fn seal_words(seal: Option<&Seal>) -> (String, Color32) {
     match seal {
         Some(Seal::Good(signer)) if signer.is_empty() => ("signature is valid".to_owned(), GREEN),
-        Some(Seal::Good(signer)) => (signer.clone(), GREEN),
+        Some(Seal::Good(signer)) => (format!("signed: {signer}"), GREEN),
         Some(Seal::None) => ("not signed".to_owned(), AMBER),
         Some(seal @ Seal::Broken(..)) => (format!("signature: {}", seal.words()), RED),
         Some(Seal::Unread) | None => ("signature not read".to_owned(), MUTED()),
@@ -901,9 +921,7 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
         let share = (row.seen.up as f64 / row.amount.up as f64).min(1.0) as f32;
         list.push(("Places known", format!("for {} of what it sent", percent(share))));
     }
-    fact_rows(ui, &list, 1, 84.0);
     let (path, name, family) = (row.file.clone(), row.name.clone(), row.family.clone());
-    ui.add_space(1.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         if doubt.is_some() && action_button(ui, Some(Icon::Check), "I know it", GREEN, true).on_hover_text("It is no longer marked, and Pulse sends no messages about it.").clicked() {
@@ -925,6 +943,8 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
             state.actions.open_tab = Some(Tab::Processes);
         }
     });
+    ui.add_space(1.0);
+    fact_rows(ui, &list, 1, 84.0);
 }
 
 // ==== the ways into this PC ==============================================================================
@@ -1194,7 +1214,7 @@ mod tests {
             file: file.to_owned(),
             amount: Amount { down: 0, up },
             away: up / 2,
-            folders: vec![Folder { secret, ..Folder::default() }],
+            folders: vec![Folder { name: "Passwords of Chrome".to_owned(), secret, ..Folder::default() }],
             ..Row::default()
         };
         let (signed, none) = (Seal::Good("Somebody".to_owned()), Seal::None);
@@ -1205,9 +1225,9 @@ mod tests {
         assert_eq!(Doubt::of(&row(tool, 9_000_000, false), None), None);
         let doubt = Doubt::of(&row(tool, 9_000_000, false), Some(&none)).unwrap();
         assert!(!doubt.serious && doubt.short == "not signed");
-        assert_eq!(doubt.text, "Worth a look: nobody has signed it, 4 MB went out while nobody was here, it runs from a folder for temporary files.");
+        assert_eq!(doubt.text, "Worth a look: not signed, 4 MB sent while nobody was here, runs from the TEMP folder.");
         // whoever reads the passwords of a browser is looked at, signed or not
-        assert!(Doubt::of(&row(tool, 0, true), Some(&none)).is_some_and(|doubt| doubt.serious));
+        assert!(Doubt::of(&row(tool, 0, true), Some(&none)).is_some_and(|doubt| doubt.serious && doubt.text.contains("opened the passwords of Chrome")));
         assert!(Doubt::of(&row(tool, 0, true), Some(&signed)).is_some_and(|doubt| !doubt.serious && doubt.text.contains("Virus scanners")));
     }
 

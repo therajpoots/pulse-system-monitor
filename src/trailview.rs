@@ -99,6 +99,13 @@ impl Picture {
         self.rows.iter().map(|row| row.away).sum()
     }
 
+    /// Share of what the programs have sent whose hour is known, 0 to 1: Windows is asked for the hours of the
+    /// past one by one.
+    pub fn timed(&self) -> f32 {
+        let hours: u64 = self.rows.iter().flat_map(|row| row.cells.iter().flatten()).map(|hour| hour.up).sum();
+        if self.named.up == 0 { 1.0 } else { (hours as f64 / self.named.up as f64).min(1.0) as f32 }
+    }
+
     /// Share of what was sent that has a name, 0 to 1.
     pub fn accounted(&self) -> Option<f32> {
         (self.total.up > 0).then(|| (self.named.up as f64 / self.total.up as f64).min(1.0) as f32)
@@ -187,7 +194,7 @@ fn days_of(question: &Question, known: &Known) -> Vec<Arc<Parts>> {
 /// The folder a file is counted under, and whether it is a secret one.
 fn folder_of(file: &str, home: &str) -> (String, bool) {
     if let Some(whose) = reads::secret_of(file) {
-        return (format!("Passwords and history of {whose}"), true);
+        return (format!("Passwords of {whose}"), true);
     }
     let parent = file.rsplit_once('\\').map_or("", |(parent, _)| parent);
     let below = |folder: &str, depth: usize| folder.split('\\').take(depth).collect::<Vec<_>>().join("\\");
@@ -453,7 +460,7 @@ pub mod samples {
         reads: &'static [(&'static str, usize, u64)],
     }
 
-    const MADE: [Made; 8] = [
+    const MADE: [Made; 16] = [
         Made {
             id: r"C:\Program Files\Microsoft OneDrive\OneDrive.exe",
             up: 1.4,
@@ -487,7 +494,7 @@ pub mod samples {
             down: 0.002,
             often: 0.9,
             hours: 2..5,
-            places: &[("", "203.0.113.77", 8443, 0.97), ("", "198.51.100.23", 443, 0.03)],
+            places: &[("", "192.0.2.77", 8443, 0.97), ("", "198.51.100.23", 443, 0.03)],
             reads: &[
                 (r"C:\Users\demo\AppData\Local\Google\Chrome\User Data\Default\Login Data", 1, 40_960),
                 (r"C:\Users\demo\AppData\Local\Google\Chrome\User Data\Default\Network\Cookies", 1, 1_310_720),
@@ -512,6 +519,78 @@ pub mod samples {
             often: 0.3,
             hours: 15..24,
             places: &[("cache1-fra1.steamcontent.com", "155.133.226.68", 443, 0.95), ("api.steampowered.com", "23.40.36.130", 443, 0.05)],
+            reads: &[],
+        },
+        Made {
+            id: r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            up: 0.09,
+            down: 0.9,
+            often: 0.9,
+            hours: 8..24,
+            places: &[("Microsoft", "", 443, 0.6), ("Akamai", "", 443, 0.25), ("Google", "", 443, 0.15)],
+            reads: &[],
+        },
+        Made {
+            id: r"C:\Program Files\obs-studio\bin\64bit\obs64.exe",
+            up: 7.5,
+            down: 0.02,
+            often: 0.3,
+            hours: 19..23,
+            places: &[("fra02.contribute.live-video.net", "52.223.203.12", 443, 1.0)],
+            reads: &[(r"D:\Stream\intro #.mp4", 2, 31_000_000)],
+        },
+        Made {
+            id: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm",
+            up: 0.07,
+            down: 0.2,
+            often: 1.0,
+            hours: 9..24,
+            places: &[("media-fra5-2.cdn.whatsapp.net", "157.240.0.60", 443, 0.8), ("web.whatsapp.com", "157.240.0.61", 443, 0.2)],
+            reads: &[(r"C:\Users\demo\Pictures\Camera\IMG_#.jpg", 7, 4_300_000)],
+        },
+        Made {
+            id: r"C:\Users\demo\AppData\Local\Programs\Microsoft VS Code\Code.exe",
+            up: 0.03,
+            down: 0.16,
+            often: 0.7,
+            hours: 9..20,
+            places: &[("marketplace.visualstudio.com", "13.107.42.18", 443, 0.6), ("api.github.com", "140.82.121.6", 443, 0.4)],
+            reads: &[(r"D:\Work\shop\src\part #.ts", 40, 6_000)],
+        },
+        Made {
+            id: r"C:\Program Files\Git\mingw64\bin\git-remote-https.exe",
+            up: 0.05,
+            down: 0.09,
+            often: 0.6,
+            hours: 10..19,
+            places: &[("github.com", "140.82.121.4", 443, 1.0)],
+            reads: &[(r"D:\Work\shop\.git\objects\pack\pack-#.idx", 3, 900_000)],
+        },
+        Made {
+            id: "System",
+            up: 0.02,
+            down: 0.03,
+            often: 0.9,
+            hours: 9..23,
+            places: &[("living-room-tv", "192.168.1.20", 445, 0.9), ("everybody in your network", "224.0.0.251", 5353, 0.1)],
+            reads: &[],
+        },
+        Made {
+            id: r"C:\Program Files\Zoom\bin\Zoom.exe",
+            up: 0.6,
+            down: 0.8,
+            often: 0.3,
+            hours: 10..16,
+            places: &[("zoomfra121.fra.zoom.us", "144.195.9.121", 8801, 1.0)],
+            reads: &[],
+        },
+        Made {
+            id: r"C:\Program Files\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe",
+            up: 0.004,
+            down: 0.05,
+            often: 0.5,
+            hours: 9..22,
+            places: &[("gfe.nvidia.com", "152.199.4.33", 443, 1.0)],
             reads: &[],
         },
         Made {
@@ -653,7 +732,7 @@ mod tests {
         assert_eq!(of(r"C:\Users\Adam\Desktop\a.txt"), (r"C:\Users\Adam".to_owned(), false));
         assert_eq!(of(r"E:\Work\Film\cut\a.mov"), (r"E:\Work\Film".to_owned(), false));
         assert_eq!(of(r"E:\a.mov"), (r"E:\".to_owned(), false));
-        assert_eq!(of(r"C:\Users\Ada\AppData\Local\Google\Chrome\User Data\Default\Login Data"), ("Passwords and history of Chrome".to_owned(), true));
+        assert_eq!(of(r"C:\Users\Ada\AppData\Local\Google\Chrome\User Data\Default\Login Data"), ("Passwords of Chrome".to_owned(), true));
     }
 
     #[test]

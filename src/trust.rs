@@ -667,6 +667,12 @@ mod samples {
             signed(r"c:\program files\google\chrome\application\chrome.exe", "Google LLC"),
             signed(r"c:\program files (x86)\steam\steam.exe", "Valve Corp."),
             signed(r"c:\windows\system32\svchost.exe", "Microsoft Windows Publisher"),
+            signed(r"c:\program files (x86)\microsoft\edge\application\msedge.exe", "Microsoft Corporation"),
+            signed(r"c:\program files\obs-studio\bin\64bit\obs64.exe", "Hugh Bailey"),
+            signed(r"c:\users\demo\appdata\local\programs\microsoft vs code\code.exe", "Microsoft Corporation"),
+            signed(r"c:\program files\git\mingw64\bin\git-remote-https.exe", "Johannes Schindelin"),
+            signed(r"c:\program files\zoom\bin\zoom.exe", "Zoom Communications, Inc."),
+            signed(r"c:\program files\nvidia corporation\nvidia app\cef\nvidia app.exe", "NVIDIA Corporation"),
             (r"c:\users\demo\appdata\local\temp\7zs4a2\helper.exe".to_owned(), Some(Seal::None)),
         ]);
         State { asked, looks: book.looks(&running, &starts, now), running: 118, signed: 114, waiting: 0, version: 1, ..State::default() }

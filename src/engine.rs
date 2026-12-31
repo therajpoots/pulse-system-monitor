@@ -212,13 +212,15 @@ impl Worker {
         if services.persist || datause::for_a_picture() {
             self.data.tick(services, snap, &set);
         }
+        #[cfg(windows)]
+        if services.persist || datause::for_a_real_picture() {
+            self.trail.tick(services, snap, &set);
+        }
         if services.persist {
             self.health.tick(snap, info, services, &set);
             self.profiles.tick(services, snap, &set);
             self.hold.tick(&set, info, snap);
             self.screen.tick(snap.t_unix, &set, services.utc_offset);
-            #[cfg(windows)]
-            self.trail.tick(services, snap, &set);
             let gpu_job = services.training.lock().is_ok_and(|training| training.active.iter().any(|run| !run.idle()));
             self.clean.tick(services, &set, gpu_job);
             self.devices.tick(services, snap);

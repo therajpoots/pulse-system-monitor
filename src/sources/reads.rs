@@ -96,7 +96,10 @@ fn words(name: &[u8]) -> String {
 }
 
 fn is_part(path: &str) -> bool {
-    path.rsplit_once('.').is_some_and(|(_, ending)| PARTS.iter().any(|part| ending.eq_ignore_ascii_case(part)))
+    /// What Windows writes into folders to remember how they look.
+    const OF_WINDOWS: [&str; 2] = ["desktop.ini", "thumbs.db"];
+    let file = path.rsplit('\\').next().unwrap_or(path);
+    OF_WINDOWS.iter().any(|own| file.eq_ignore_ascii_case(own)) || file.rsplit_once('.').is_some_and(|(_, ending)| PARTS.iter().any(|part| ending.eq_ignore_ascii_case(part)))
 }
 
 impl Places {
@@ -239,6 +242,7 @@ mod tests {
             r"\Device\HarddiskVolume3\Users\Ada\AppData\Local\Chat\User Data\Default\Cookies",
             r"\Device\HarddiskVolume3\Users\Ada\NTUSER.DAT",
             r"\Device\HarddiskVolume5\Tools\lib.DLL",
+            r"\Device\HarddiskVolume3\Users\Ada\Documents\desktop.ini",
             r"\Device\HarddiskVolume5\pagefile.sys",
             r"\Device\HarddiskVolume3\Users\Ada\",
             r"\Device\HarddiskVolume5\$Extend\$UsnJrnl",
