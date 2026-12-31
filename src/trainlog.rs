@@ -989,7 +989,7 @@ mod tests {
             for epoch in 1..=3u32 {
                 for step in [50, 100] {
                     let (step, steps) = if of_all { ((epoch - 1) * 100 + step, 400) } else { (step, 100) };
-                    reader.line(&format!("Epoch {epoch}/4 | step {step}/{steps} | loss {:.3}", 1.0 / (epoch * 100 + step) as f32));
+                    reader.line(&format!("Epoch {epoch}/4 | step {step}/{steps} | loss {:.5}", 1.0 / (epoch * 1000 + step) as f32));
                 }
             }
             reader.progress
