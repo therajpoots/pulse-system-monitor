@@ -1410,8 +1410,8 @@ pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
                 ui.label(RichText::new("nothing to show right now").size(10.5).color(DIM()));
                 return;
             }
-            // a page that scrolls has no list that scrolls in it
-            let total = if room_left(ui).is_some() { top.len() } else { top.len().min(FIRST) };
+            // a page that scrolls has no list that scrolls in it, but whoever searches gets all that fits
+            let total = if room_left(ui).is_some() || find.is_on() { top.len() } else { top.len().min(FIRST) };
             let table = Table { jump: find.jump(), ..Table::new(title, columns, height) };
             table.show(ui, total, &mut |line, pen| {
                 let p = top[line];
