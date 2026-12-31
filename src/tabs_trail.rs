@@ -16,6 +16,7 @@ use crate::privacy::{self, Sense as Organ};
 use crate::program_panel::menu_row;
 use crate::savetable::Saver;
 use crate::settings::UserSettings;
+use crate::shell::notice;
 use crate::sources::nets::{self, program_origin};
 use crate::sources::{front, win};
 use crate::table::{numbers, words, Clicks, Column, Sort, Table, NOTHING};
@@ -42,24 +43,82 @@ pub struct Page {
     pub view: View,
     programs: Sort,
     places: Sort,
-    /// The card shows the files that were read instead of the places.
-    files: bool,
     /// The folder that is unfolded.
     folder: Option<String>,
     saver: Saver,
     /// Company and country of the addresses that were shown.
     owners: HashMap<IpAddr, (String, String)>,
+    /// The programs that are worth a second look, by their family, and why; and for which reading that was found.
+    doubts: HashMap<String, Doubt>,
+    judged: Option<u64>,
+    /// Programs whose signature is still being read.
+    unread: usize,
+}
+
+/// Why a program is worth a second look.
+#[derive(Clone, Debug, PartialEq)]
+struct Doubt {
+    serious: bool,
+    /// The main reason in two or three words, and all of them.
+    short: &'static str,
+    text: String,
+}
+
+impl Doubt {
+    fn color(&self) -> Color32 {
+        if self.serious { RED } else { AMBER }
+    }
+
+    /// `seal`: none while it is not read.
+    fn of(row: &Row, seal: Option<&Seal>) -> Option<Doubt> {
+        /// With less than this a program has told nobody much.
+        const MUCH: u64 = 1_000_000;
+        // what belongs to a program itself is not among them
+        let secrets = row.folders.iter().find(|folder| folder.secret);
+        let unsigned = matches!(seal, Some(Seal::None | Seal::Broken(..)));
+        if secrets.is_none() && !(unsigned && row.amount.up >= MUCH) {
+            return None;
+        }
+        let mut why: Vec<String> = Vec::new();
+        if let Some(folder) = secrets {
+            why.push(format!("it has {} \"{}\"", if folder.bytes > 0 { "read" } else { "opened" }, folder.name));
+        }
+        if unsigned {
+            why.push(if seal == Some(&Seal::None) { "nobody has signed it".to_owned() } else { "its signature does not hold".to_owned() });
+        }
+        if row.away >= MUCH {
+            why.push(format!("{} went out while nobody was here", spoken(row.away)));
+        }
+        if program_origin(&row.file) == "TEMP folder" {
+            why.push("it runs from a folder for temporary files".to_owned());
+        }
+        let nameless: u64 = row.places.iter().filter(|place| place.host.is_empty() && place.ip.is_some_and(|ip| !nets::is_local(&ip))).map(|place| place.amount.up).sum();
+        if nameless >= MUCH {
+            why.push(format!("{} went to addresses without a name", spoken(nameless)));
+        }
+        let mut text = format!("Worth a look: {}.", why.join(", "));
+        let scanner = secrets.is_some() && matches!(seal, Some(Seal::Good(_)));
+        if scanner {
+            text += " Virus scanners and backup programs do that, others have no reason to.";
+        }
+        Some(Doubt { serious: secrets.is_some() && !scanner, short: if secrets.is_some() { "read passwords" } else { "not signed" }, text })
+    }
 }
 
 impl Default for Page {
     fn default() -> Self {
-        Page { view: View::default(), programs: Sort::by(2), places: Sort::by(3), files: false, folder: None, saver: Saver::default(), owners: HashMap::new() }
+        Page { view: View::default(), programs: Sort::by(2), places: Sort::by(3), folder: None, saver: Saver::default(), owners: HashMap::new(), doubts: HashMap::new(), judged: None, unread: 0 }
     }
 }
 
 /// How much is above the line, for a place in the lists.
 fn amount_words(bytes: u64) -> String {
     if bytes == 0 { NOTHING.to_owned() } else { spoken(bytes) }
+}
+
+/// The same for a file: one that was opened and not read in pieces may have been read all the same.
+fn read_words(bytes: u64) -> String {
+    if bytes == 0 { "opened".to_owned() } else { spoken(bytes) }
 }
 
 /// "99.9 %": never more than it is.
@@ -87,6 +146,7 @@ pub fn trail_page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Pag
         return;
     }
     page.look_up();
+    page.judge(&state.settings, cx.snap.seq);
     if cx.fit {
         in_view(ui, cx, state, page);
     } else {
@@ -116,6 +176,43 @@ impl Page {
         }
     }
 
+    /// Finds the programs that are worth a second look, once for every reading.
+    fn judge(&mut self, set: &UserSettings, reading: u64) {
+        if self.judged == Some(reading) {
+            return;
+        }
+        self.judged = Some(reading);
+        let rows = &self.view.picture.rows;
+        let own = std::env::current_exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let theirs = || rows.iter().filter(|row| is_file(&row.file) && !privacy::is_known(set, &row.file) && row.file.to_lowercase() != own);
+        if set.signatures_on {
+            trust::ask_for(theirs().filter(|row| row.amount.up > 0).map(|row| row.file.as_str()));
+        }
+        self.unread = 0;
+        let mut doubts = HashMap::new();
+        for row in theirs() {
+            let seal = trust::seal_of(&row.file);
+            self.unread += (seal.is_none() && row.amount.up > 0) as usize;
+            if let Some(doubt) = Doubt::of(row, seal.as_ref()) {
+                doubts.insert(row.family.clone(), doubt);
+            }
+        }
+        self.doubts = doubts;
+    }
+
+    /// What the signatures and the files say about all of them together.
+    fn verdict(&self, set: &UserSettings) -> String {
+        let mut names: Vec<&Row> = self.view.picture.rows.iter().filter(|row| self.doubts.contains_key(&row.family)).collect();
+        names.sort_by_key(|row| !self.doubts[&row.family].serious);
+        match (&names[..], set.signatures_on, self.unread) {
+            ([], true, 0) if !self.view.picture.is_empty() => " Every program that sent something carries a valid signature.".to_owned(),
+            ([], ..) => String::new(),
+            ([one], ..) => format!(" Worth a look: {}.", one.name),
+            ([first, second], ..) => format!(" Worth a look: {} and {}.", first.name, second.name),
+            ([first, second, rest @ ..], ..) => format!(" Worth a look: {}, {} and {} more.", first.name, second.name, rest.len()),
+        }
+    }
+
     fn owner(&self, ip: Option<IpAddr>) -> (&str, &str) {
         ip.and_then(|ip| self.owners.get(&ip)).map_or((NOTHING, NOTHING), |(company, country)| (company, country))
     }
@@ -136,14 +233,17 @@ fn in_view(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page) {
         programs(ui, cx, state, page, height);
     });
     let name = page.view.row().map(|row| row.name.clone());
-    let split = right.top() + (right.height() * 0.53).floor();
-    panel(ui, right.with_max_y(split), page.title(), name.as_deref(), |ui| {
-        page.turn(ui);
+    let split = right.top() + (right.height() * 0.51).floor();
+    let edge = right.right() - (right.width() * 0.42).clamp(290.0, 520.0).floor();
+    let (top, below) = (right.with_max_y(split), right.with_min_y(split + BETWEEN));
+    panel(ui, top.with_max_x(edge - BETWEEN), "WHERE IT WENT", name.as_deref(), |ui| {
         let height = ui.available_height();
-        goes(ui, cx, state, page, height);
+        places(ui, cx, page, height);
     });
-    let below = right.with_min_y(split + BETWEEN);
-    let edge = below.right() - (below.width() * 0.44).clamp(290.0, 470.0).floor();
+    panel(ui, top.with_min_x(edge), "FILES IT HAS READ", None, |ui| {
+        let height = ui.available_height();
+        files(ui, cx, state, page, height);
+    });
     panel(ui, below.with_max_x(edge - BETWEEN), "WHEN IT SENT", name.as_deref(), |ui| {
         let height = ui.available_height();
         hours(ui, &page.view, height);
@@ -163,18 +263,22 @@ fn in_cards(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page) {
     });
     let name = page.view.row().map(|row| row.name.clone());
     flow.card(|ui| {
-        section(ui, page.title(), name.as_deref());
-        page.turn(ui);
-        let lines = page.view.row().map_or(0, |row| if page.files { row.folders.len() + 4 } else { row.places.len() });
-        goes(ui, cx, state, page, Table::natural(lines.max(6), 12, false) + 16.0);
+        section(ui, "WHERE IT WENT", name.as_deref());
+        let lines = page.view.row().map_or(0, |row| row.places.len());
+        places(ui, cx, page, Table::natural(lines.max(3), 12, false) + 28.0);
+    });
+    flow.card(|ui| {
+        section(ui, "THIS PROGRAM", None);
+        facts(ui, cx, state, page);
     });
     flow.card(|ui| {
         section(ui, "WHEN IT SENT", name.as_deref());
         hours(ui, &page.view, 200.0);
     });
     flow.card(|ui| {
-        section(ui, "THIS PROGRAM", None);
-        facts(ui, cx, state, page);
+        section(ui, "FILES IT HAS READ", name.as_deref());
+        let lines = page.view.row().map_or(0, |row| row.folders.len() + if page.folder.is_some() { 10 } else { 0 });
+        files(ui, cx, state, page, Table::natural(lines.max(3), 16, false));
     });
 }
 
@@ -184,23 +288,6 @@ impl View {
             Span::Today => "today".to_owned(),
             Span::Week => "last 7 days".to_owned(),
             Span::Month => "last 30 days".to_owned(),
-        }
-    }
-}
-
-impl Page {
-    fn title(&self) -> &'static str {
-        if self.files { "FILES IT HAS READ" } else { "WHERE IT WENT" }
-    }
-
-    /// The button in the title that turns the card around.
-    fn turn(&mut self, ui: &mut Ui) {
-        let (icon, words, tip) = match self.files {
-            false => (Icon::Folder, "Files it has read", "Which of your files this program has opened and read"),
-            true => (Icon::Globe, "Where it went", "The computers this program has talked to"),
-        };
-        if title_button(ui, icon, words, tip) {
-            self.files = !self.files;
         }
     }
 }
@@ -275,7 +362,7 @@ fn hero(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, sheet: 
                         };
                     });
                     if on {
-                        ui.add(egui::Label::new(RichText::new(sentence(&page.view)).size(11.5).color(MUTED())).wrap());
+                        ui.add(egui::Label::new(RichText::new(sentence(&page.view) + &page.verdict(&state.settings)).size(11.5).color(MUTED())).wrap());
                     }
                 });
                 if wide {
@@ -357,13 +444,18 @@ fn programs(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, hei
     let answer = table.show(ui, order.len(), &mut |i, pen| {
         let row = order[i];
         pen.about(&row.family, chosen.as_ref() == Some(&row.family));
-        pen.tip(|| if row.file.is_empty() { "Parts of Windows, and what it could not assign to a program".to_owned() } else { row.file.clone() });
+        let doubt = page.doubts.get(&row.family);
+        pen.tip(|| match doubt {
+            Some(doubt) => format!("{}\n{}", row.file, doubt.text),
+            None if row.file.is_empty() => "Parts of Windows, and what it could not assign to a program".to_owned(),
+            None => row.file.clone(),
+        });
         if is_file(&row.file) {
-            pen.file(&row.file, &row.name, &row.note);
+            pen.file(&row.file, &row.name, doubt.map_or(row.note.as_str(), |doubt| doubt.short));
         } else {
             pen.signed(if row.file.is_empty() || row.file == "System" { Icon::Gear } else { Icon::Grid }, MUTED(), &row.name, &row.note);
         }
-        pen.bar(row.amount.up as f64 / most, HERE);
+        pen.bar(row.amount.up as f64 / most, doubt.map_or(HERE, Doubt::color));
         pen.colored_number(&amount_words(row.amount.up), TEXT());
         pen.number(&amount_words(row.amount.down));
         pen.colored_number(&amount_words(row.away), AWAY);
@@ -398,17 +490,6 @@ fn programs(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, hei
 
 // ---- where it went --------------------------------------------------------------------------------------
 
-/// The card with two sides.
-fn goes(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, height: f32) {
-    if page.view.row().is_none() {
-        nothing_to_show(ui, Icon::Globe, "No program yet", "Click a program in the list.");
-    } else if page.files {
-        files(ui, cx, state, page, height);
-    } else {
-        places(ui, cx, page, height);
-    }
-}
-
 /// What the list cannot say by itself.
 fn remark(row: &Row, exact: bool) -> Option<String> {
     let counted = row.places.iter().any(|place| place.amount.sum() > 0);
@@ -433,15 +514,18 @@ fn name_of(place: &Place) -> String {
 
 fn places(ui: &mut Ui, cx: &TabCtx, page: &mut Page, height: f32) {
     const PLACE: Column = words("Place", 0.0, 0, "The name the program asked for, or the one its address gives itself. The right button of the mouse has more.");
-    const COMPANY: Column = words("Company", 112.0, 1, "Whose network the address belongs to");
-    const COUNTRY: Column = words("Country", 88.0, 3, "Where the server stands, as far as that is known");
-    const LAST: Column = words("Last", 96.0, 2, "When it was used last");
-    const COUNTED: [Column; 6] = [PLACE, COMPANY, COUNTRY, numbers("Sent", 72.0, 0, ""), numbers("Received", 74.0, 2, ""), LAST];
+    const COMPANY: Column = words("Company", 98.0, 1, "Whose network the address belongs to");
+    const COUNTRY: Column = words("Country", 84.0, 2, "Where the server stands, as far as that is known");
+    const LAST: Column = words("Last", 92.0, 3, "When it was used last");
+    const COUNTED: [Column; 6] = [PLACE, COMPANY, COUNTRY, numbers("Sent", 70.0, 0, ""), numbers("Received", 72.0, 4, ""), LAST];
     const SEEN: [Column; 5] = [PLACE, COMPANY, COUNTRY, numbers("Connected", 80.0, 0, "How long a connection was open"), LAST];
     let (exact, _) = trailview::reports();
     let (now, offset) = (cx.snap.t_unix, cx.utc_offset);
     let sort = page.places;
-    let Some(row) = page.view.row() else { return };
+    let Some(row) = page.view.row() else {
+        nothing_to_show(ui, Icon::Globe, "No program yet", "Click a program in the list.");
+        return;
+    };
     let top = ui.cursor().top();
     if let Some(words) = remark(row, exact) {
         small(ui, &words);
@@ -470,7 +554,7 @@ fn places(ui: &mut Ui, cx: &TabCtx, page: &mut Page, height: f32) {
     let mut table = Table::new("trail_places", columns, height);
     table.clicks = Clicks::Choose;
     table.sort = Some(sort);
-    table.rest = 170.0;
+    table.rest = 158.0;
     let answer = table.show(ui, order.len(), &mut |i, pen| {
         let place = order[i];
         let (company, country) = page.owner(place.ip);
@@ -552,12 +636,15 @@ enum Line<'a> {
 fn files(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, height: f32) {
     const COLUMNS: [Column; 4] = [
         words("Folder and file", 0.0, 0, "Click a folder to see its files"),
-        numbers("Files", 54.0, 1, ""),
-        numbers("Read", 78.0, 0, "How much of them it has read"),
-        words("Last", 100.0, 1, "When it read there last"),
+        numbers("Files", 46.0, 2, ""),
+        numbers("Read", 68.0, 0, "How much of them it has read. \"Opened\" means that Windows has reported no reading: the program only looked, or it has taken the file into its memory as a whole."),
+        words("Last", 92.0, 1, "When it read there last"),
     ];
     let (_, watched) = trailview::reports();
-    let Some(row) = page.view.row() else { return };
+    let Some(row) = page.view.row() else {
+        nothing_to_show(ui, Icon::Folder, "No program yet", "Click a program in the list.");
+        return;
+    };
     if row.folders.is_empty() {
         if state.settings.trail_files && (watched || cx.elevated) {
             nothing_to_show(ui, Icon::Folder, "None of your files", "Pulse has not seen this program read any file of yours. What it reads of Windows and of itself is left out.");
@@ -579,14 +666,14 @@ fn files(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, height
     }
     let mut table = Table::new("trail_files", &COLUMNS, height);
     table.clicks = Clicks::Choose;
-    table.rest = 200.0;
+    table.rest = 160.0;
     let answer = table.show(ui, lines.len(), &mut |i, pen| match &lines[i] {
         Line::Folder(folder) => {
             pen.about(&folder.name, page.folder.as_ref() == Some(&folder.name));
             let (icon, color) = if folder.secret { (Icon::Key, RED) } else { (Icon::Folder, AMBER) };
-            pen.signed(icon, color, &folder.name, if folder.secret { "nobody but the browser needs these" } else { "" });
+            pen.signed(icon, color, &folder.name, if folder.secret { "nobody else needs these" } else { "" });
             pen.number(&folder.files.len().to_string());
-            pen.colored_number(&amount_words(folder.bytes), TEXT());
+            pen.colored_number(&read_words(folder.bytes), TEXT());
             pen.text(&when::friendly(folder.last, now, offset));
         }
         Line::File(file, read) => {
@@ -596,7 +683,7 @@ fn files(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, height
             let name = file.rsplit('\\').next().unwrap_or(file);
             pen.name(&format!("        {name}"), "");
             pen.skip();
-            pen.number(&amount_words(read.bytes));
+            pen.number(&read_words(read.bytes));
             pen.text(&when::friendly(read.last, now, offset));
         }
         Line::More(n) => {
@@ -782,14 +869,15 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
         let (name, font) = fit_text(ui.painter(), &row.name, 14.0, 11.0, half, TEXT());
         ui.label(RichText::new(name).font(font).strong().color(TEXT()));
         if file {
-            if state.settings.signatures_on {
-                trust::ask_for(&row.file);
-            }
             let seal = trust::seal_of(&row.file);
             let (words, color) = seal_words(seal.as_ref());
             status_pill(ui, &words, color, false).on_hover_text("Who has signed the program file. A name here means that Windows has checked it and that nobody has changed the file since.");
         }
     });
+    let doubt = page.doubts.get(&row.family);
+    if let Some(doubt) = doubt {
+        notice(ui, Icon::Warn, doubt.color(), &doubt.text);
+    }
     let mut list: Vec<(&'static str, String)> = Vec::new();
     if file {
         list.push(("File", row.file.clone()));
@@ -801,7 +889,9 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
     let secret = row.folders.iter().any(|folder| folder.secret);
     list.push(("Your files", if count > 0 {
         let bytes: u64 = row.folders.iter().map(|folder| folder.bytes).sum::<u64>() + row.more;
-        format!("{} read, {}{}", if count == 1 { "1 file".to_owned() } else { format!("{} files", group_thousands(count as u64)) }, spoken(bytes), if secret { ", passwords of a browser among them" } else { "" })
+        let files = if count == 1 { "1 file".to_owned() } else { format!("{} files", group_thousands(count as u64)) };
+        let how = if bytes > 0 { format!("read, {}", spoken(bytes)) } else { "opened".to_owned() };
+        format!("{files} {how}{}", if secret { ", passwords of a browser among them" } else { "" })
     } else if state.settings.trail_files {
         "none was seen".to_owned()
     } else {
@@ -816,6 +906,9 @@ fn facts(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &Page) {
     ui.add_space(1.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        if doubt.is_some() && action_button(ui, Some(Icon::Check), "I know it", GREEN, true).on_hover_text("It is no longer marked, and Pulse sends no messages about it.").clicked() {
+            privacy::know(&mut state.settings, &path, true);
+        }
         if file {
             state.blocker.button(ui, &path, now);
             if ghost_button(ui, Some(Icon::Folder), "Show its file", accent()).clicked() {
@@ -938,7 +1031,7 @@ fn ways(ui: &mut Ui, doors: &[Door], height: Option<f32>) -> Option<Step> {
         nothing_to_show(ui, Icon::Shield, "Looking", "It takes a few seconds.");
         return None;
     }
-    let gap = 5.0;
+    let gap = 4.0;
     ui.spacing_mut().item_spacing.y = gap;
     let mut step = None;
     if ui.available_width() < 860.0 {
@@ -948,7 +1041,7 @@ fn ways(ui: &mut Ui, doors: &[Door], height: Option<f32>) -> Option<Step> {
         return step;
     }
     let count = doors.len() as f32;
-    let row = height.filter(|_| !zoom::in_sheet()).map_or(46.0, |height| ((height - 2.0 - gap * (count - 1.0)) / count).floor().clamp(42.0, 66.0));
+    let row = height.filter(|_| !zoom::in_sheet()).map_or(46.0, |height| ((height - 2.0 - gap * (count - 1.0)) / count).floor().clamp(38.0, 66.0));
     for door in doors {
         // the sheet has room for everything
         let lines = if zoom::in_sheet() { door.list.len() } else { 0 };
@@ -982,7 +1075,12 @@ fn way(ui: &mut Ui, door: &Door, height: f32) -> Option<Step> {
 
     let left = sign.right() + 12.0;
     let edge = rect.right() - 10.0 - BUTTON - SIGN;
-    let words_w = ((edge - left) * if door.list.is_empty() { 1.0 } else { 0.56 } - 14.0).floor();
+    // the list gets what it needs, the words get the rest
+    let longest = door.list.iter().map(|item| painter.layout_no_wrap(item.clone(), FontId::proportional(10.5), TEXT()).size().x).fold(0.0, f32::max) + 26.0;
+    let fits = ((height - 8.0) / 14.0).floor().max(1.0) as usize;
+    let all = edge - left - 14.0;
+    let list_w = if door.list.is_empty() { 0.0 } else { (longest * door.list.len().div_ceil(fits).min(3) as f32).clamp(150.0, all * 0.46) };
+    let words_w = (all - list_w).floor();
     let lines = ((height - 24.0) / 13.0).floor().max(1.0) as usize;
     let (text, mut cut) = few_lines(ui, &door.text, 10.5, MUTED(), words_w, lines);
     let high = 15.0 + text.size().y;
@@ -991,25 +1089,25 @@ fn way(ui: &mut Ui, door: &Door, height: f32) -> Option<Step> {
     painter.galley(pos2(left, top + 15.0), text, MUTED());
 
     if !door.list.is_empty() {
-        let list_x = left + words_w + 14.0;
-        let room = edge - list_x - 12.0;
-        let fits = ((height - 8.0) / 14.0).floor().max(1.0) as usize;
-        let shown = if door.list.len() > fits { fits - 1 } else { door.list.len() };
+        // short ones stand beside each other when there are too many for one column
+        let columns = if door.list.len() > fits { ((list_w / longest.min(list_w)).floor() as usize).max(1) } else { 1 };
+        let column_w = list_w / columns as f32;
+        let shown = if door.list.len() > fits * columns { fits * columns - 1 } else { door.list.len() };
         let mut lines: Vec<(String, bool)> = door.list.iter().take(shown).map(|item| (item.clone(), true)).collect();
         if shown < door.list.len() {
             cut = true;
             lines.push((if shown == 0 { format!("{} of them", door.list.len()) } else { format!("and {} more", door.list.len() - shown) }, false));
         }
-        let begin = rect.center().y - lines.len() as f32 * 7.0 + 7.0;
+        let begin = rect.center().y - lines.len().min(fits) as f32 * 7.0 + 7.0;
         for (n, (item, own)) in lines.iter().enumerate() {
-            let y = begin + n as f32 * 14.0;
+            let at = pos2(left + words_w + 14.0 + (n / fits) as f32 * column_w, begin + (n % fits) as f32 * 14.0);
             if *own {
-                painter.circle_filled(pos2(list_x + 3.0, y), 2.0, color);
+                painter.circle_filled(at + vec2(3.0, 0.0), 2.0, color);
             }
             let ink = if *own { TEXT() } else { DIM() };
-            let (words, font) = fit_text(painter, item, 10.5, 9.5, room - 12.0, ink);
+            let (words, font) = fit_text(painter, item, 10.5, 9.5, column_w - 20.0, ink);
             cut |= words != *item;
-            painter.text(pos2(list_x + 12.0, y), Align2::LEFT_CENTER, words, font, ink);
+            painter.text(at + vec2(12.0, 0.0), Align2::LEFT_CENTER, words, font, ink);
         }
     }
 
@@ -1088,6 +1186,29 @@ mod tests {
     #[test]
     fn a_share_is_never_made_larger() {
         assert_eq!([1.0, 0.99999, 0.9997, 0.5, 0.0].map(percent), ["100 %", "99.9 %", "99.9 %", "50.0 %", "0.0 %"]);
+    }
+
+    #[test]
+    fn a_second_look_has_its_reasons() {
+        let row = |file: &str, up: u64, secret: bool| Row {
+            file: file.to_owned(),
+            amount: Amount { down: 0, up },
+            away: up / 2,
+            folders: vec![Folder { secret, ..Folder::default() }],
+            ..Row::default()
+        };
+        let (signed, none) = (Seal::Good("Somebody".to_owned()), Seal::None);
+        let tool = r"C:\Users\a\AppData\Local\Temp\x\tool.exe";
+        assert_eq!(Doubt::of(&row(tool, 9_000_000, false), Some(&signed)), None);
+        // unsigned, but it has hardly said a word; or nobody has looked yet
+        assert_eq!(Doubt::of(&row(tool, 9_000, false), Some(&none)), None);
+        assert_eq!(Doubt::of(&row(tool, 9_000_000, false), None), None);
+        let doubt = Doubt::of(&row(tool, 9_000_000, false), Some(&none)).unwrap();
+        assert!(!doubt.serious && doubt.short == "not signed");
+        assert_eq!(doubt.text, "Worth a look: nobody has signed it, 4 MB went out while nobody was here, it runs from a folder for temporary files.");
+        // whoever reads the passwords of a browser is looked at, signed or not
+        assert!(Doubt::of(&row(tool, 0, true), Some(&none)).is_some_and(|doubt| doubt.serious));
+        assert!(Doubt::of(&row(tool, 0, true), Some(&signed)).is_some_and(|doubt| !doubt.serious && doubt.text.contains("Virus scanners")));
     }
 
     #[test]

@@ -9,17 +9,58 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// Open files and read ones that are remembered at a time.
 const MOST: usize = 30_000;
 
-/// What browsers keep of a person, below the folder for the data of programs: parts of the folders, and the
-/// names of the files with passwords, cookies, addresses and visited pages.
-const BROWSERS: [&str; 4] = ["\\user data\\", "\\opera software\\", "\\mozilla\\", "\\thunderbird\\"];
+/// Who keeps passwords and the like of a person below the folder for the data of programs: that folder, the
+/// beginning of the program file, and the name.
+const KEEPERS: [(&str, &str, &str); 8] = [
+    (r"\google\chrome\", "chrome", "Chrome"),
+    (r"\microsoft\edge\", "msedge", "Edge"),
+    (r"\bravesoftware\", "brave", "Brave"),
+    (r"\vivaldi\", "vivaldi", "Vivaldi"),
+    (r"\opera software\", "opera", "Opera"),
+    (r"\chromium\", "chrom", "Chromium"),
+    (r"\mozilla\firefox\", "firefox", "Firefox"),
+    (r"\thunderbird\", "thunderbird", "Thunderbird"),
+];
+/// The files with passwords, cookies, addresses and visited pages.
 const SECRETS: [&str; 11] =
     ["login data", "login data for account", "cookies", "web data", "history", "local state", "logins.json", "key4.db", "cookies.sqlite", "places.sqlite", "formhistory.sqlite"];
+/// Parts of programs, wherever they lie.
+const PARTS: [&str; 12] = ["dll", "exe", "sys", "mui", "ocx", "drv", "pdb", "pyc", "pyd", "node", "asar", "pak"];
 
-/// Passwords, cookies and the like of a browser, or a wallet.
-pub fn is_secret(path: &str) -> bool {
-    let path = path.to_lowercase();
+fn keeper(path: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
     let file = path.rsplit('\\').next().unwrap_or_default();
-    file == "wallet.dat" || SECRETS.contains(&file) && BROWSERS.iter().any(|folder| path.contains(folder))
+    KEEPERS.iter().find(|(folder, ..)| SECRETS.contains(&file) && path.contains(folder))
+}
+
+/// Whose passwords, cookies or visited pages stand in a file: the name of a browser, or a wallet.
+pub fn secret_of(path: &str) -> Option<&'static str> {
+    let path = path.to_lowercase();
+    if path.ends_with(r"\wallet.dat") {
+        return Some("a wallet");
+    }
+    keeper(&path).map(|(_, _, name)| *name)
+}
+
+/// Whether a program reads there what belongs to itself: a browser its own passwords, a game its own files.
+/// The virus scanner of Windows reads everything there is and is left out as well.
+pub fn is_own(program: &str, path: &str) -> bool {
+    /// Folders inside of the one a program was installed to.
+    const INSIDE: [&str; 10] = ["bin", "binaries", "x64", "x86", "win64", "win32", "release", "system", "app", "engine"];
+    let (program, path) = (program.to_lowercase(), path.to_lowercase());
+    if program.contains(r"\windows defender\") {
+        return true;
+    }
+    let mut folders: Vec<&str> = program.split('\\').collect();
+    let stem = folders.pop().unwrap_or_default();
+    if let Some((folder, file, _)) = keeper(&path) {
+        return stem.starts_with(file) || program.contains(folder);
+    }
+    while folders.last().is_some_and(|last| INSIDE.contains(last)) {
+        folders.pop();
+    }
+    // whoever lies on the desktop itself does not own the desktop
+    let least = if folders.get(1) == Some(&"users") { 5 } else { 2 };
+    folders.len() >= least && path.starts_with(&(folders.join("\\") + "\\"))
 }
 
 /// Where a person keeps files.
@@ -54,6 +95,10 @@ fn words(name: &[u8]) -> String {
     String::from_utf16_lossy(&units)
 }
 
+fn is_part(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ending)| PARTS.iter().any(|part| ending.eq_ignore_ascii_case(part)))
+}
+
 impl Places {
     /// `drives`: how the kernel calls each drive, and its letter: "\\device\\harddiskvolume3\\" and "C:\\".
     fn of(drives: &[(String, String)], home: &str, system: &str) -> Places {
@@ -75,19 +120,20 @@ impl Places {
         let after = |prefix: &[u16]| words(&name[prefix.len() * 2..]);
         if begins(name, &self.data) {
             let rest = after(&self.data);
-            return is_secret(&rest).then(|| format!("{}AppData\\{rest}", self.home_folder));
+            // with the slash that stands in front of it
+            return secret_of(&format!("\\{rest}")).map(|_| format!("{}AppData\\{rest}", self.home_folder));
         }
         if begins(name, &self.home) {
             let rest = after(&self.home);
             // the settings of a program, not in the folder for them
             let settled = ["ntuser.dat", "ntuser.ini"].iter().any(|own| rest.to_lowercase().starts_with(own));
-            return (!rest.is_empty() && !settled).then(|| self.home_folder.clone() + &rest);
+            return (!rest.is_empty() && !settled && !is_part(&rest)).then(|| self.home_folder.clone() + &rest);
         }
         let (device, letter) = self.drives.iter().find(|(device, _)| begins(name, device))?;
         let rest = after(device);
         // what Windows keeps on every drive
         let first = rest.split('\\').next().unwrap_or_default().to_lowercase();
-        (!rest.is_empty() && !first.starts_with('$') && first != "system volume information" && first != "pagefile.sys").then(|| letter.clone() + &rest)
+        (!rest.is_empty() && !first.starts_with('$') && first != "system volume information" && !is_part(&rest)).then(|| letter.clone() + &rest)
     }
 }
 
@@ -101,13 +147,21 @@ struct Store {
 }
 
 impl Store {
-    fn opened(&mut self, object: u64, name: &[u8]) {
+    fn opened(&mut self, pid: u32, object: u64, how: u32, name: &[u8]) {
+        /// The name has to be that of a file: whoever only wants to know its size or its date does not say so.
+        const AS_A_FILE: u32 = 0x40;
         match self.places.personal(name) {
             Some(file) => {
                 if self.open.len() >= MOST {
                     self.open.clear();
                 }
-                self.open.insert(object, file.into());
+                let file: Arc<str> = file.into();
+                self.open.insert(object, Arc::clone(&file));
+                // a file that is mapped into the memory of a program is never read in pieces: that it was opened
+                // is all there is to see
+                if how & AS_A_FILE != 0 && pid > 4 && self.read.len() < MOST {
+                    self.read.entry((pid, file)).or_default();
+                }
             }
             // the kernel uses the same place again for another file
             None => {
@@ -140,9 +194,9 @@ pub fn begin() {
     *store() = Store { places, ..Store::default() };
 }
 
-/// A file was opened, or somebody tried to.
-pub fn opened(object: u64, name: &[u8]) {
-    store().opened(object, name);
+/// A file was opened, or somebody tried to. `how`: the options of the kernel for that.
+pub fn opened(pid: u32, object: u64, how: u32, name: &[u8]) {
+    store().opened(pid, object, how, name);
 }
 
 /// A program has read so many bytes of it.
@@ -150,7 +204,7 @@ pub fn read(pid: u32, object: u64, bytes: u32) {
     store().read(pid, object, bytes);
 }
 
-/// What was read since the last question: the number of the program, the file, the bytes.
+/// What was opened and read since the last question: the number of the program, the file, the bytes.
 pub fn take() -> Vec<(u32, Arc<str>, u64)> {
     std::mem::take(&mut store().read).into_iter().map(|((pid, file), bytes)| (pid, file, bytes)).collect()
 }
@@ -182,7 +236,10 @@ mod tests {
             r"\Device\HarddiskVolume3\Users\Ada\AppData\Local\App\cache.bin",
             // a program of its own, built like a browser
             r"\Device\HarddiskVolume3\Users\Ada\AppData\Roaming\Chat\Network\Cookies",
+            r"\Device\HarddiskVolume3\Users\Ada\AppData\Local\Chat\User Data\Default\Cookies",
             r"\Device\HarddiskVolume3\Users\Ada\NTUSER.DAT",
+            r"\Device\HarddiskVolume5\Tools\lib.DLL",
+            r"\Device\HarddiskVolume5\pagefile.sys",
             r"\Device\HarddiskVolume3\Users\Ada\",
             r"\Device\HarddiskVolume5\$Extend\$UsnJrnl",
             r"\Device\HarddiskVolume5\System Volume Information\x",
@@ -194,10 +251,26 @@ mod tests {
     }
 
     #[test]
+    fn what_belongs_to_a_program_itself() {
+        let chrome = r"C:\Users\Ada\AppData\Local\Google\Chrome\User Data\Default\Login Data";
+        assert!(is_own(r"C:\Program Files\Google\Chrome\Application\chrome.exe", chrome));
+        assert!(!is_own(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", chrome));
+        assert!(!is_own(r"C:\Users\Ada\Downloads\tool.exe", chrome));
+        assert!(is_own(r"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18\MsMpEng.exe", chrome));
+        assert_eq!((secret_of(chrome), secret_of(r"D:\Coins\wallet.dat"), secret_of(r"D:\Login Data")), (Some("Chrome"), Some("a wallet"), None));
+
+        let game = r"E:\Games\Racer\Binaries\Win64\Racer.exe";
+        assert!(is_own(game, r"E:\Games\Racer\Content\track.bin") && !is_own(game, r"E:\Games\Other\a.txt") && !is_own(game, r"E:\Letters\a.txt"));
+        assert!(!is_own(r"C:\Users\Ada\Desktop\tool.exe", r"C:\Users\Ada\Desktop\secret.txt"));
+        assert!(is_own(r"C:\Users\Ada\Desktop\Tool\tool.exe", r"C:\Users\Ada\Desktop\Tool\set.txt"));
+        assert!(!is_own(r"E:\tool.exe", r"E:\a.txt"));
+    }
+
+    #[test]
     fn bytes_go_to_the_program_and_the_file() {
         let mut store = Store { places: places(), ..Store::default() };
-        store.opened(1, &name(r"\Device\HarddiskVolume5\a.txt"));
-        store.opened(2, &name(r"\Device\HarddiskVolume3\Windows\b.dll"));
+        store.opened(70, 1, 0, &name(r"\Device\HarddiskVolume5\a.txt"));
+        store.opened(70, 2, 0x60, &name(r"\Device\HarddiskVolume3\Windows\b.dll"));
         store.read(70, 1, 4096);
         store.read(70, 1, 100);
         store.read(70, 2, 4096);
@@ -205,8 +278,12 @@ mod tests {
         store.read(71, 3, 4096);
         assert_eq!(store.read, HashMap::from([((70, Arc::from(r"E:\a.txt")), 4196)]));
         // the same object is another file later
-        store.opened(1, &name(r"\Device\HarddiskVolume3\Windows\c.dll"));
+        store.opened(70, 1, 0x60, &name(r"\Device\HarddiskVolume3\Windows\c.dll"));
         store.read(70, 1, 4096);
         assert_eq!(store.read.len(), 1);
+        // only opened, as a file, and not by the core of Windows
+        store.opened(72, 5, 0x100_0060, &name(r"\Device\HarddiskVolume5\b.txt"));
+        store.opened(4, 6, 0x60, &name(r"\Device\HarddiskVolume5\c.txt"));
+        assert_eq!((store.read.len(), store.read[&(72, Arc::from(r"E:\b.txt"))]), (2, 0));
     }
 }

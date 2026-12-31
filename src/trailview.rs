@@ -186,11 +186,8 @@ fn days_of(question: &Question, known: &Known) -> Vec<Arc<Parts>> {
 
 /// The folder a file is counted under, and whether it is a secret one.
 fn folder_of(file: &str, home: &str) -> (String, bool) {
-    if reads::is_secret(file) {
-        let path = file.to_lowercase();
-        let browser = [("chrome", "Chrome"), (r"\edge", "Edge"), ("brave", "Brave"), ("vivaldi", "Vivaldi"), ("opera", "Opera"), ("firefox", "Firefox"), ("thunderbird", "Thunderbird")];
-        let whose = browser.iter().find(|(part, _)| path.contains(part)).map_or("a browser", |(_, name)| name);
-        return (if path.ends_with("wallet.dat") { "A wallet".to_owned() } else { format!("Passwords and history of {whose}") }, true);
+    if let Some(whose) = reads::secret_of(file) {
+        return (format!("Passwords and history of {whose}"), true);
     }
     let parent = file.rsplit_once('\\').map_or("", |(parent, _)| parent);
     let below = |folder: &str, depth: usize| folder.split('\\').take(depth).collect::<Vec<_>>().join("\\");

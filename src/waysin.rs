@@ -231,8 +231,9 @@ fn look(facts: &Now, now: f64, utc_offset: i64) -> Vec<Door> {
 
 /// What no program can promise.
 fn blind() -> Door {
-    let text = "What a program sends is encrypted: Pulse sees where to, when and how much, but not what. Who records the screen Windows does not tell reliably. And whatever sits in the core of Windows could hide from every program, from Pulse as well: an offline scan, which runs before Windows starts, can find it.";
-    Door::new("WHAT PULSE CANNOT SEE", Level::Info, "its limits", text).leads("Open the virus scan", "windowsdefender://threat")
+    let text = "What is in the data that a program sends: it is encrypted, so Pulse sees only where it goes, when and how much.";
+    let list = vec!["Who records the screen: Windows does not tell reliably".to_owned(), "What hides in the core of Windows: an offline scan can find it".to_owned()];
+    Door::new("WHAT PULSE CANNOT SEE", Level::Info, "its limits", text).of(list).leads("Open the virus scan", "windowsdefender://threat")
 }
 
 /// What is open stands in front, then what is worth knowing, and what is closed at the end.
@@ -433,7 +434,7 @@ fn roots(added: &[String]) -> Door {
     if added.is_empty() {
         return Door::new(TITLE, Level::Good, "none", "This PC trusts only the certificates that Microsoft lists. Nobody can read along in encrypted traffic with one of their own.").leads("Open the list", "certmgr.msc");
     }
-    let text = "They vouch for websites and programs although Microsoft does not list them. Whoever holds the key of one could read along. Virus scanners, companies and programmers add them; remove those you do not know.";
+    let text = "They vouch for websites although Microsoft does not list them: whoever holds the key of one could read along. Virus scanners and companies add them. Remove those you do not know.";
     Door::new(TITLE, Level::Warn, count(added.len(), "added", "added"), text).of(added.to_vec()).leads("Open the list", "certmgr.msc")
 }
 

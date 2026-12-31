@@ -398,10 +398,11 @@ unsafe extern "system" fn on_file(record: *mut EVENT_RECORD) {
     FILES.heard.store(clock(), Relaxed);
     let number = |at: usize| data.get(at..at + 8).and_then(|bytes| bytes.try_into().ok()).map(u64::from_le_bytes);
     match header.EventDescriptor.Id {
-        // the request, the object, the thread, three words, and the name
+        // the request, the object, the thread, how it is opened, two more words, and the name
         12 => {
-            if let (Some(object), Some(name)) = (number(8), data.get(32..)) {
-                reads::opened(object, name);
+            let how = data.get(20..24).and_then(|bytes| bytes.try_into().ok()).map(u32::from_le_bytes);
+            if let (Some(object), Some(how), Some(name)) = (number(8), how, data.get(32..)) {
+                reads::opened(header.ProcessId, object, how, name);
             }
         }
         // the place in the file, the request, the object, the key, the thread, and how many bytes

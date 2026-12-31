@@ -333,6 +333,8 @@ pub struct Keeper {
     sent: HashMap<String, u64>,
     /// Programs somebody was told about, with the day.
     told: HashMap<String, i64>,
+    /// Looks in a row without a report of the transfers, although there should be one.
+    blind: u32,
     files: etw::Files,
 }
 
@@ -382,7 +384,9 @@ impl Keeper {
         }
         let moved = flows::take_moved();
         let read = reads::take();
-        let links = if snap.net_ends_available { Vec::new() } else { links(snap) };
+        // the report begins a few seconds after Pulse does; until then nothing is made up
+        self.blind = if snap.net_ends_available || !etw::is_elevated() { 0 } else { self.blind + 1 };
+        let links = if snap.net_ends_available || (1..12).contains(&self.blind) { Vec::new() } else { links(snap) };
         let hour = ((now + services.utc_offset as f64).rem_euclid(DAY_S) / 3600.0) as usize % 24;
         let clock = flows::clock();
         let mut state = hub();
@@ -408,8 +412,7 @@ impl Keeper {
         }
         for (pid, path, bytes) in read {
             let Some(file) = file_of(pid) else { continue };
-            // a browser reads its own passwords
-            if !(front::is_browser(&file) && reads::is_secret(&path)) {
+            if !reads::is_own(&file, &path) {
                 today.program(&file).read(&path, bytes, now);
             }
         }
