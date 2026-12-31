@@ -361,7 +361,7 @@ fn hero(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, sheet: 
         (places.to_string(), "places", CYAN, "Other computers they talked to, as far as Pulse has written them down. Of a browser only the companies.".to_owned()),
     ];
     ui.horizontal(|ui| {
-        if ui.available_width() > 420.0 {
+        if on && ui.available_width() > 420.0 {
             let full = tabs::anim(ui, Id::new("trail_ring"), share.unwrap_or(0.0));
             let value = share.map_or_else(dash, percent);
             let ring = ui.scope(|ui| progress_ring(ui, 84.0, full.max(0.02), color, &value, "has a name")).response;
