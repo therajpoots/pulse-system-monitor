@@ -292,6 +292,8 @@ pub struct State {
     pub looks: Vec<Look>,
     /// Seals by the path in small letters.
     seals: HashMap<String, Seal>,
+    /// Those of programs that do not run now and that a page has asked for; none while the file is being read.
+    asked: HashMap<String, Option<Seal>>,
     /// Program files that run now: all of them, and the ones whose signature holds.
     pub running: usize,
     pub signed: usize,
@@ -314,7 +316,31 @@ pub fn hub() -> &'static Arc<Mutex<State>> {
 
 /// The signature of a file, once it has been read.
 pub fn seal_of(path: &str) -> Option<Seal> {
-    hub().lock().ok()?.seals.get(&path.to_lowercase()).cloned()
+    let key = path.to_lowercase();
+    let state = hub().lock().ok()?;
+    state.seals.get(&key).or_else(|| state.asked.get(&key)?.as_ref()).cloned()
+}
+
+/// Has the signature read of a program that may not run now. `seal_of` knows it a moment later.
+#[cfg(windows)]
+pub fn ask_for(path: &str) {
+    let key = path.to_lowercase();
+    {
+        let Ok(mut state) = hub().lock() else { return };
+        if state.seals.contains_key(&key) || state.asked.contains_key(&key) {
+            return;
+        }
+        state.asked.insert(key.clone(), None);
+    }
+    let path = path.to_owned();
+    let read = move || {
+        win::step_back(false);
+        let seal = examine(&path);
+        if let Ok(mut state) = hub().lock() {
+            state.asked.insert(key, Some(seal));
+        }
+    };
+    let _ = std::thread::Builder::new().name("one signature".to_owned()).spawn(read);
 }
 
 fn file() -> PathBuf {

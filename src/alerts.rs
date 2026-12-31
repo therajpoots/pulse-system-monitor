@@ -62,6 +62,7 @@ pub const RULES: &[Rule] = &[
     Rule { key: "camera", group: "Privacy", title: "A program uses the camera", what: "At the moment it begins, with the name of the program. Programs you know can be left out on the Privacy page." },
     Rule { key: "microphone", group: "Privacy", title: "A program uses the microphone", what: "At the moment it begins. Programs you know, for example the one for your calls, can be left out on the Privacy page." },
     Rule { key: "suspect", group: "Privacy", title: "A program worth a look", what: "A program without a valid signature keeps sending data, or its file was changed, or it hides behind the name of a part of Windows. Once for each program." },
+    Rule { key: "sent_away", group: "Privacy", title: "A program sends a lot while you are away", what: "More than 500 MB went out and nobody has touched the PC in that time. Once a day for each program, and never for the ones you know. Needs administrator rights." },
     Rule { key: "lan_new", group: "Privacy", title: "New device in your network", what: "A device joined that was never seen before. Only for networks you let Pulse watch, on the page Devices of the network window." },
     Rule { key: "ram", group: "System", title: "Memory nearly full", what: "Above your limit for a minute: Windows starts swapping to disk and everything slows down." },
     Rule { key: "disk_low", group: "System", title: "Disk nearly full", what: "Less free space than your limit on one of the drives: checkpoints and updates start to fail." },
@@ -74,10 +75,11 @@ pub const RULES: &[Rule] = &[
     Rule { key: "windows", group: "System", title: "Windows needs a repair", what: "Pulse looks once a day at Windows' files, its protection and missing DLLs. You hear of something serious once, when it is new." },
 ];
 
-/// The rules that can come true on this PC: the ones about crashes live from the log of Windows.
+/// The rules that can come true on this PC: the ones about crashes live from the log of Windows, and only
+/// Windows tells how much a program sends to where.
 pub fn rules() -> impl Iterator<Item = &'static Rule> + Clone {
-    let from_log = |key: &str| matches!(key, "gpu_reset" | "hw_error" | "crash" | "health_report" | "windows");
-    RULES.iter().filter(move |rule| eventlog::AVAILABLE || !from_log(rule.key))
+    let of_windows = |key: &str| matches!(key, "gpu_reset" | "hw_error" | "crash" | "health_report" | "windows" | "sent_away");
+    RULES.iter().filter(move |rule| eventlog::AVAILABLE || !of_windows(rule.key))
 }
 
 pub fn default_rules() -> Vec<String> {

@@ -67,12 +67,20 @@ impl Frames {
         false
     }
 
-    pub fn transfers(&self) -> bool {
-        false
-    }
-
     pub fn samples(&self, _own_pid: u32) -> Vec<FpsSample> {
         Vec::new()
+    }
+}
+
+/// Nobody tells what a program sends to where.
+#[derive(Default)]
+pub struct Traffic;
+
+impl Traffic {
+    pub fn tend(&mut self, _wanted: bool) {}
+
+    pub fn transfers(&self) -> bool {
+        false
     }
 }
 

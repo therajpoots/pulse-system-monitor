@@ -1,7 +1,7 @@
-//! Frame-rate capture for every process, without injection: a real-time ETW
-//! session listens to the DXGI / D3D9 / DxgKrnl "Present" events that every
-//! presented frame generates (the technique Intel PresentMon uses). Needs
-//! administrator rights to start the trace session.
+//! What Windows itself reports of every program while it happens (ETW), without going into any of them.
+//! Needs administrator rights. There are three sessions, each only as long as it is wanted: the frames
+//! (the DXGI / D3D9 / DxgKrnl "Present" events, the technique Intel PresentMon uses), the traffic (who
+//! sends how much to where, and which names it looks up), and the files that are read.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ptr::null;
@@ -18,9 +18,9 @@ use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerf
 use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 
 use super::flows::{self, Endpoint};
+use super::{nets, reads};
 use crate::framestats::{self, Minute, Recent, SECONDS};
 
-const SESSION_NAME: &str = "GpuWidgetPresentTrace";
 const EVENT_TRACE_REAL_TIME_MODE: u32 = 0x100;
 const PROCESS_TRACE_MODE_REAL_TIME: u32 = 0x100;
 const PROCESS_TRACE_MODE_EVENT_RECORD: u32 = 0x1000_0000;
@@ -57,15 +57,58 @@ const DXGKRNL_KEYWORDS: u64 = 0x1 | 0x800_0000;
 /// Microsoft-Windows-Kernel-Network: per-process TCP / UDP send and receive sizes.
 const KERNEL_NETWORK: GUID = guid(0x7DD42A49, 0x5329, 0x4832, [0x8D, 0xFD, 0x43, 0xD9, 0x79, 0x15, 0x3A, 0x88]);
 const KERNEL_NETWORK_KEYWORDS: u64 = 0x10 | 0x20; // IPv4 | IPv6
+/// Microsoft-Windows-Kernel-Process: a program that has ended after half a second has started, too.
+const KERNEL_PROCESS: GUID = guid(0x22FB2CD6, 0x0E7B, 0x422B, [0xA0, 0xC7, 0x2F, 0xAD, 0x1F, 0xD0, 0xE7, 0x16]);
+const KERNEL_PROCESS_KEYWORDS: u64 = 0x10;
+/// Microsoft-Windows-DNS-Client: the names that programs look up, with the addresses they get.
+const DNS_CLIENT: GUID = guid(0x1C95126E, 0x7EEA, 0x49A9, [0xA3, 0xFE, 0xA3, 0x78, 0xB0, 0x3D, 0xDB, 0x4D]);
+/// Microsoft-Windows-Kernel-File: files that are opened and read.
+const KERNEL_FILE: GUID = guid(0xEDD08927, 0x9CC4, 0x4E65, [0xB9, 0x70, 0xC2, 0x56, 0x0F, 0xB5, 0xC2, 0x89]);
+const KERNEL_FILE_KEYWORDS: u64 = 0x80 | 0x100; // create | read
 
-/// What is listened to: name, provider, keywords and the only events of it that are wanted. The
-/// kernel writes ten thousands of others per second while a game runs.
-const PROVIDERS: [(&str, &GUID, u64, &[u16]); 4] = [
-    ("DXGI", &DXGI, u64::MAX, &[42, 55]),
-    ("D3D9", &D3D9, u64::MAX, &[1]),
-    ("DxgKrnl", &DXGKRNL, DXGKRNL_KEYWORDS, &[184]),
-    ("Kernel-Network", &KERNEL_NETWORK, KERNEL_NETWORK_KEYWORDS, &[10, 11, 26, 27, 42, 43, 58, 59]),
-];
+/// Name, provider, keywords and the only events of it that are wanted. The kernel writes ten thousands
+/// of others per second while a game runs.
+type Provider = (&'static str, &'static GUID, u64, &'static [u16]);
+
+/// One kind of session: what it is called in Windows, who reports to it, and how it is doing.
+struct Kind {
+    name: &'static str,
+    providers: &'static [Provider],
+    /// Of so many of them, the first ones, at least one has to answer.
+    needed: usize,
+    take: unsafe extern "system" fn(*mut EVENT_RECORD),
+    /// Seconds of silence that are taken for a fault.
+    patience_s: f64,
+    /// When the last event was heard of (own clock), and how the reading thread ended: code + 1.
+    heard: AtomicI64,
+    ended: AtomicU32,
+}
+
+impl Kind {
+    const fn of(name: &'static str, providers: &'static [Provider], needed: usize, take: unsafe extern "system" fn(*mut EVENT_RECORD), patience_s: f64) -> Kind {
+        Kind { name, providers, needed, take, patience_s, heard: AtomicI64::new(0), ended: AtomicU32::new(0) }
+    }
+}
+
+static FRAMES: Kind = Kind::of(
+    "GpuWidgetPresentTrace",
+    &[("DXGI", &DXGI, u64::MAX, &[42, 55]), ("D3D9", &D3D9, u64::MAX, &[1]), ("DxgKrnl", &DXGKRNL, DXGKRNL_KEYWORDS, &[184])],
+    3,
+    on_frame,
+    15.0,
+);
+static TRAFFIC: Kind = Kind::of(
+    "PulseTrafficTrace",
+    &[
+        ("Kernel-Network", &KERNEL_NETWORK, KERNEL_NETWORK_KEYWORDS, &[10, 11, 26, 27, 42, 43, 58, 59]),
+        ("Kernel-Process", &KERNEL_PROCESS, KERNEL_PROCESS_KEYWORDS, &[1]),
+        ("DNS-Client", &DNS_CLIENT, u64::MAX, &[3008]),
+    ],
+    1,
+    on_traffic,
+    90.0,
+);
+static FILES: Kind = Kind::of("PulseFileTrace", &[("Kernel-File", &KERNEL_FILE, KERNEL_FILE_KEYWORDS, &[12, 15])], 1, on_file, 90.0);
 
 fn guid_eq(a: &GUID, b: &GUID) -> bool {
     a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
@@ -125,6 +168,10 @@ struct Tie {
 
 impl Tie {
     const STRETCH: i64 = 100_000_000;
+
+    const fn new() -> Tie {
+        Tie { distance: None, before: None, since: 0 }
+    }
 
     fn note(&mut self, stamp: i64, heard: i64) {
         if heard - self.since > Self::STRETCH {
@@ -196,11 +243,10 @@ struct Seen {
 }
 
 static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
-/// When the last event and the last transfer were heard of (own clock), and how the reading thread
-/// ended: code + 1.
-static HEARD: AtomicI64 = AtomicI64::new(0);
+/// When the last transfer was heard of (own clock).
 static MOVED: AtomicI64 = AtomicI64::new(0);
-static ENDED: AtomicU32 = AtomicU32::new(0);
+/// The clock of the traffic, which comes in a session of its own.
+static TRAFFIC_TIE: Mutex<Tie> = Mutex::new(Tie::new());
 
 fn store() -> &'static Mutex<Store> {
     STORE.get_or_init(|| Mutex::new(Store::default()))
@@ -279,10 +325,93 @@ fn on_transfer(id: u16, data: &[u8], happened: i64) {
     };
     // named at once: a short-lived program is gone before the next reading
     if first {
-        if let Some(path) = super::win::process_image_name(pid) {
+        if let Some(path) = super::win::process_image_name(pid).or_else(|| flows::file_of(pid)) {
             let file = path.rsplit('\\').next().unwrap_or(&path);
             flows::set_name(pid, file.strip_suffix(".exe").or(file.strip_suffix(".EXE")).unwrap_or(file).to_owned());
+            flows::set_file(pid, path);
         }
+    }
+}
+
+/// UTF-16 up to its zero, and what comes after it.
+fn text_at(data: &[u8]) -> Option<(String, &[u8])> {
+    let units: Vec<u16> = data.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).take_while(|unit| *unit != 0).collect();
+    let rest = data.get(units.len() * 2 + 2..)?;
+    Some((String::from_utf16_lossy(&units), rest))
+}
+
+/// A new process: its number stands in front. Where the file stands depends on the version of Windows, but
+/// it always begins with the name of a device.
+fn read_start(data: &[u8]) -> Option<(u32, String)> {
+    let pid = u32::from_le_bytes(data.get(..4)?.try_into().ok()?);
+    let mark: Vec<u8> = "\\Device\\".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let at = data.windows(mark.len()).position(|part| part == mark)?;
+    // a file that ends with the data has no zero behind it in some versions
+    let path = text_at(&data[at..]).map(|(path, _)| path);
+    let whole = || String::from_utf16_lossy(&data[at..].chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<u16>>());
+    Some((pid, path.unwrap_or_else(whole)))
+}
+
+/// A name was looked up: the name, its kind, the wishes and the outcome (4, 8 and 4 bytes), and what was
+/// found, like "type: 5 edge.example.net;::ffff:93.184.216.34;".
+fn read_answer(data: &[u8]) -> Option<(String, Vec<std::net::IpAddr>)> {
+    let (name, rest) = text_at(data)?;
+    let found = rest.get(16..)?;
+    let units: Vec<u16> = found.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).take_while(|unit| *unit != 0).collect();
+    let addresses: Vec<std::net::IpAddr> =
+        String::from_utf16_lossy(&units).split(';').filter_map(|part| part.trim().parse::<std::net::IpAddr>().ok()).map(|ip| ip.to_canonical()).collect();
+    (!name.is_empty() && !addresses.is_empty()).then(|| (name.trim_end_matches('.').to_ascii_lowercase(), addresses))
+}
+
+/// The bytes of an event.
+unsafe fn bytes_of(record: &EVENT_RECORD) -> &[u8] {
+    if record.UserData.is_null() { &[] } else { std::slice::from_raw_parts(record.UserData as *const u8, record.UserDataLength as usize) }
+}
+
+unsafe extern "system" fn on_traffic(record: *mut EVENT_RECORD) {
+    let record = &*record;
+    let header = &record.EventHeader;
+    let (id, data, heard) = (header.EventDescriptor.Id, bytes_of(record), clock());
+    TRAFFIC.heard.store(heard, Relaxed);
+    if guid_eq(&header.ProviderId, &KERNEL_NETWORK) {
+        let happened = {
+            let Ok(mut tie) = TRAFFIC_TIE.lock() else { return };
+            tie.note(header.TimeStamp, heard);
+            tie.place(header.TimeStamp)
+        };
+        on_transfer(id, data, happened);
+    } else if guid_eq(&header.ProviderId, &KERNEL_PROCESS) && id == 1 {
+        if let Some((pid, path)) = read_start(data) {
+            flows::set_file(pid, super::datause::file_of(&path));
+        }
+    } else if guid_eq(&header.ProviderId, &DNS_CLIENT) && id == 3008 {
+        if let Some((name, addresses)) = read_answer(data) {
+            nets::learn(header.ProcessId, &name, &addresses);
+        }
+    }
+}
+
+unsafe extern "system" fn on_file(record: *mut EVENT_RECORD) {
+    let record = &*record;
+    let header = &record.EventHeader;
+    let data = bytes_of(record);
+    FILES.heard.store(clock(), Relaxed);
+    let number = |at: usize| data.get(at..at + 8).and_then(|bytes| bytes.try_into().ok()).map(u64::from_le_bytes);
+    match header.EventDescriptor.Id {
+        // the request, the object, the thread, three words, and the name
+        12 => {
+            if let (Some(object), Some(name)) = (number(8), data.get(32..)) {
+                reads::opened(object, name);
+            }
+        }
+        // the place in the file, the request, the object, the key, the thread, and how many bytes
+        15 => {
+            let size = data.get(36..40).and_then(|bytes| bytes.try_into().ok()).map(u32::from_le_bytes);
+            if let (Some(object), Some(size)) = (number(16), size) {
+                reads::read(header.ProcessId, object, size);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -292,13 +421,13 @@ fn only_a_test(data: &[u8], pointer: usize) -> bool {
     data.get(pointer..pointer + 4).and_then(|b| b.try_into().ok()).is_some_and(|b| u32::from_le_bytes(b) & DXGI_PRESENT_TEST != 0)
 }
 
-unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
+unsafe extern "system" fn on_frame(record: *mut EVENT_RECORD) {
     let record = &*record;
     let header = &record.EventHeader;
     let id = header.EventDescriptor.Id;
-    let data = if record.UserData.is_null() { &[][..] } else { std::slice::from_raw_parts(record.UserData as *const u8, record.UserDataLength as usize) };
+    let data = bytes_of(record);
     let heard = clock();
-    HEARD.store(heard, Relaxed);
+    FRAMES.heard.store(heard, Relaxed);
     let Ok(mut store) = store().lock() else {
         return;
     };
@@ -309,13 +438,7 @@ unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
         entry.heard = heard;
         *entry.pids.entry(header.ProcessId).or_default() += 1;
     }
-    let source = if guid_eq(&header.ProviderId, &KERNEL_NETWORK) {
-        store.tie.note(header.TimeStamp, heard);
-        let happened = store.tie.place(header.TimeStamp);
-        drop(store);
-        on_transfer(id, data, happened);
-        return;
-    } else if guid_eq(&header.ProviderId, &DXGI) && (id == 42 || id == 55) {
+    let source = if guid_eq(&header.ProviderId, &DXGI) && (id == 42 || id == 55) {
         if only_a_test(data, if header.Flags & EVENT_HEADER_FLAG_32_BIT_HEADER != 0 { 4 } else { 8 }) {
             return;
         }
@@ -485,9 +608,11 @@ fn control(session: u64, name: &str, command: u32) -> u32 {
     unsafe { ControlTraceW(CONTROLTRACE_HANDLE { Value: session }, name.as_ptr(), properties.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES, command) }
 }
 
-/// Stops the session a killed Pulse has left behind.
+/// Stops the sessions a killed Pulse has left behind.
 pub fn stop_stale_session() {
-    control(0, SESSION_NAME, EVENT_TRACE_CONTROL_STOP);
+    for kind in [&FRAMES, &TRAFFIC, &FILES] {
+        control(0, kind.name, EVENT_TRACE_CONTROL_STOP);
+    }
 }
 
 /// Listens to one provider, to the wanted events of it only where Windows can do that.
@@ -510,17 +635,18 @@ fn enable(session: u64, provider: &GUID, keywords: u64, events: &[u16]) -> u32 {
 }
 
 struct Capture {
+    kind: &'static Kind,
     name: &'static str,
     session: u64,
     trace: u64,
     began: i64,
-    /// Answers of the providers in the order of `PROVIDERS`.
-    answers: [u32; PROVIDERS.len()],
+    /// Answers of the providers in their order.
+    answers: Vec<u32>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Capture {
-    fn start(name: &'static str) -> Result<Self, FpsStatus> {
+    fn start(kind: &'static Kind, name: &'static str) -> Result<Self, FpsStatus> {
         let left_over = control(0, name, EVENT_TRACE_CONTROL_STOP);
         let mut properties = properties();
         let wide_name = wide(name);
@@ -532,37 +658,43 @@ impl Capture {
             return Err(if refused { FpsStatus::NeedsAdmin } else { FpsStatus::Error(status) });
         }
         let session = session.Value;
-        let answers = PROVIDERS.map(|(_, provider, keywords, events)| enable(session, provider, keywords, events));
-        if answers[..3].iter().all(|answer| *answer != 0) {
+        let answers: Vec<u32> = kind.providers.iter().map(|(_, provider, keywords, events)| enable(session, provider, *keywords, events)).collect();
+        if answers[..kind.needed].iter().all(|answer| *answer != 0) {
             control(session, name, EVENT_TRACE_CONTROL_STOP);
             return Err(FpsStatus::Error(NO_PROVIDER));
         }
-        if let Ok(mut store) = store().lock() {
-            store.by_pid.clear();
-            store.tie = Tie::default();
-            store.newest = None;
+        if std::ptr::eq(kind, &FRAMES) {
+            if let Ok(mut store) = store().lock() {
+                store.by_pid.clear();
+                store.tie = Tie::default();
+                store.newest = None;
+            }
+        } else if std::ptr::eq(kind, &TRAFFIC) {
+            if let Ok(mut tie) = TRAFFIC_TIE.lock() {
+                *tie = Tie::default();
+            }
         }
-        ENDED.store(0, Relaxed);
+        kind.ended.store(0, Relaxed);
 
         let mut logfile: EVENT_TRACE_LOGFILEW = unsafe { std::mem::zeroed() };
         let mut logger_name = wide(name);
         logfile.LoggerName = logger_name.as_mut_ptr();
         logfile.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
-        logfile.Anonymous2.EventRecordCallback = Some(on_event);
+        logfile.Anonymous2.EventRecordCallback = Some(kind.take);
         let trace = unsafe { OpenTraceW(&mut logfile) }.Value;
         if trace == INVALID_PROCESSTRACE_HANDLE {
             control(session, name, EVENT_TRACE_CONTROL_STOP);
             return Err(FpsStatus::Error(NOT_OPENED));
         }
         let thread = std::thread::Builder::new()
-            .name("etw-present-trace".into())
+            .name(name.into())
             .spawn(move || {
                 let handles = [PROCESSTRACE_HANDLE { Value: trace }];
                 let answer = unsafe { ProcessTrace(handles.as_ptr(), 1, null(), null()) };
-                ENDED.store(answer.saturating_add(1), Relaxed);
+                kind.ended.store(answer.saturating_add(1), Relaxed);
             })
             .ok();
-        Ok(Self { name, session, trace, began: clock(), answers, thread })
+        Ok(Self { kind, name, session, trace, began: clock(), answers, thread })
     }
 
     /// Has Windows hand over the frames it still holds back (it does so once per second by itself).
@@ -572,11 +704,11 @@ impl Capture {
 
     /// Seconds without a single event.
     fn silence(&self) -> f64 {
-        (clock() - HEARD.load(Relaxed).max(self.began)) as f64 / STAMPS_PER_S
+        (clock() - self.kind.heard.load(Relaxed).max(self.began)) as f64 / STAMPS_PER_S
     }
 
     fn heard(&self) -> bool {
-        HEARD.load(Relaxed) > self.began
+        self.kind.heard.load(Relaxed) > self.began
     }
 }
 
@@ -592,9 +724,10 @@ impl Drop for Capture {
     }
 }
 
-/// Keeps the capture going for as long as it is wanted: starts it, tries again after a refusal, and
+/// Keeps a session going for as long as it is wanted: starts it, tries again after a refusal, and
 /// starts it afresh when it has ended or no longer reports anything.
-pub struct Frames {
+struct Session {
+    kind: &'static Kind,
     capture: Option<Capture>,
     status: FpsStatus,
     wanted: bool,
@@ -603,29 +736,25 @@ pub struct Frames {
     patience: f64,
 }
 
-impl Default for Frames {
-    fn default() -> Self {
-        Self { capture: None, status: FpsStatus::Off, wanted: false, again: None, patience: Self::PATIENCE_S }
+impl Session {
+    fn of(kind: &'static Kind) -> Session {
+        Session { kind, capture: None, status: FpsStatus::Off, wanted: false, again: None, patience: kind.patience_s }
     }
-}
 
-impl Frames {
-    const PATIENCE_S: f64 = 15.0;
-
-    /// Once per reading. `fresh` asks Windows for the newest frames at once.
-    pub fn tend(&mut self, wanted: bool, fresh: bool) {
+    /// Once per reading. `fresh` asks Windows for the newest events at once.
+    fn tend(&mut self, wanted: bool, fresh: bool) {
         if !wanted {
             if self.wanted {
-                *self = Self::default();
+                *self = Session::of(self.kind);
             }
             return;
         }
         self.wanted = true;
         if let Some(capture) = &self.capture {
-            let ended = ENDED.load(Relaxed);
+            let ended = self.kind.ended.load(Relaxed);
             if ended == 0 && capture.silence() < self.patience {
                 if capture.heard() {
-                    self.patience = Self::PATIENCE_S;
+                    self.patience = self.kind.patience_s;
                 }
                 if fresh {
                     capture.pull();
@@ -637,7 +766,7 @@ impl Frames {
         } else if self.again.is_some_and(|again| Instant::now() < again) {
             return;
         }
-        match Capture::start(SESSION_NAME) {
+        match Capture::start(self.kind, self.kind.name) {
             Ok(capture) => {
                 self.capture = Some(capture);
                 self.status = FpsStatus::Running;
@@ -651,22 +780,36 @@ impl Frames {
         }
     }
 
+    fn heard(&self) -> bool {
+        self.capture.as_ref().is_some_and(Capture::heard)
+    }
+}
+
+/// The frames of all programs.
+pub struct Frames(Session);
+
+impl Default for Frames {
+    fn default() -> Self {
+        Frames(Session::of(&FRAMES))
+    }
+}
+
+impl Frames {
+    pub fn tend(&mut self, wanted: bool, fresh: bool) {
+        self.0.tend(wanted, fresh);
+    }
+
     pub fn running(&self) -> bool {
-        self.capture.is_some() || (self.wanted && pretended())
+        self.0.capture.is_some() || (self.0.wanted && pretended())
     }
 
     pub fn status(&self) -> &FpsStatus {
-        &self.status
+        &self.0.status
     }
 
     /// Whether Windows has reported anything since the start.
     pub fn heard(&self) -> bool {
-        self.capture.as_ref().is_some_and(Capture::heard) || pretended()
-    }
-
-    /// Whether what the programs send and receive is reported too.
-    pub fn transfers(&self) -> bool {
-        self.capture.as_ref().is_some_and(|capture| MOVED.load(Relaxed) > capture.began)
+        self.0.heard() || pretended()
     }
 
     /// The programs that have drawn within the last minute, without this one.
@@ -679,6 +822,49 @@ impl Frames {
     }
 }
 
+/// What the programs send and receive, to and from where.
+pub struct Traffic(Session);
+
+impl Default for Traffic {
+    fn default() -> Self {
+        Traffic(Session::of(&TRAFFIC))
+    }
+}
+
+impl Traffic {
+    pub fn tend(&mut self, wanted: bool) {
+        self.0.tend(wanted, false);
+    }
+
+    /// Whether Windows has reported a transfer since the start.
+    pub fn transfers(&self) -> bool {
+        self.0.capture.as_ref().is_some_and(|capture| MOVED.load(Relaxed) > capture.began)
+    }
+}
+
+/// The files that programs read; `reads` keeps the ones that belong to a person.
+pub struct Files(Session);
+
+impl Default for Files {
+    fn default() -> Self {
+        Files(Session::of(&FILES))
+    }
+}
+
+impl Files {
+    pub fn tend(&mut self, wanted: bool) {
+        self.0.tend(wanted, false);
+    }
+
+    pub fn wanted(&self) -> bool {
+        self.0.wanted
+    }
+
+    pub fn running(&self) -> bool {
+        self.0.heard()
+    }
+}
+
 /// `--probe-frames <file> <seconds>`: what the capture gets to see, in words, for finding a fault.
 pub fn examine(seconds: u64) -> String {
     use std::fmt::Write;
@@ -686,11 +872,13 @@ pub fn examine(seconds: u64) -> String {
         store.seen = Some(BTreeMap::new());
     }
     let mut text = String::new();
-    let capture = match Capture::start("PulseProbeTrace") {
+    let capture = match Capture::start(&FRAMES, "PulseProbeTrace") {
         Ok(capture) => capture,
         Err(status) => return format!("start: {status:?}\n"),
     };
-    for ((name, ..), answer) in PROVIDERS.iter().zip(capture.answers) {
+    let traffic = Capture::start(&TRAFFIC, "PulseProbeTraffic");
+    let answers = capture.answers.iter().chain(traffic.iter().flat_map(|traffic| &traffic.answers));
+    for ((name, ..), answer) in FRAMES.providers.iter().chain(TRAFFIC.providers).zip(answers) {
         let _ = writeln!(text, "provider {name}: answer {answer}");
     }
     let name_of = |pid: u32| super::win::process_image_name(pid).map_or("?".to_owned(), |path| path.rsplit('\\').next().unwrap_or(&path).to_owned());
@@ -701,8 +889,11 @@ pub fn examine(seconds: u64) -> String {
         let samples = store().lock().map(|mut store| store.samples(clock(), crate::when::now(), 0)).unwrap_or_default();
         let list: Vec<String> =
             samples.iter().take(6).map(|s| format!("{} {} {:.1} fps {:.2} ms {:?} {:?}", s.pid, name_of(s.pid), s.fps, s.minute.median_ms, s.minute.pace, s.source)).collect();
-        let _ = writeln!(text, "{second} s, silence {:.2} s, ended {}: {}", capture.silence(), ENDED.load(Relaxed), if list.is_empty() { "nothing".to_owned() } else { list.join(" | ") });
+        let _ = writeln!(text, "{second} s, silence {:.2} s, ended {}: {}", capture.silence(), FRAMES.ended.load(Relaxed), if list.is_empty() { "nothing".to_owned() } else { list.join(" | ") });
     }
+    let moved = flows::talkers();
+    let _ = writeln!(text, "traffic: {} programs, {} bytes", moved.len(), moved.iter().map(|talker| talker.bytes.total()).sum::<u64>());
+    drop(traffic);
     if let Ok(store) = store().lock() {
         let _ = writeln!(text, "own clock {}, {} counts per second, tie {:?} / {:?}", clock(), counts_per_s(), store.tie.distance, store.tie.before);
         for ((provider, id), seen) in store.seen.iter().flatten() {
@@ -713,7 +904,7 @@ pub fn examine(seconds: u64) -> String {
         }
     }
     drop(capture);
-    let _ = writeln!(text, "reading thread ended with {}", ENDED.load(Relaxed) as i64 - 1);
+    let _ = writeln!(text, "reading thread ended with {}", FRAMES.ended.load(Relaxed) as i64 - 1);
     text
 }
 
@@ -801,6 +992,34 @@ mod tests {
     fn counter_and_clock_belong_together() {
         let now = clock();
         assert!((flows::seconds(counter_at(now)) - now as f64 / STAMPS_PER_S).abs() < 1e-3);
+    }
+
+    fn utf16(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn a_name_and_its_addresses_are_read() {
+        let event = |name: &str, found: &str| [utf16(name), vec![0; 2 + 16], utf16(found), vec![0; 2]].concat();
+        let (name, addresses) = read_answer(&event("Api.Example.com", "type: 5 edge.example.net;::ffff:93.184.216.34;2606:4700::1111;")).unwrap();
+        assert_eq!(name, "api.example.com");
+        assert_eq!(addresses, ["93.184.216.34".parse::<std::net::IpAddr>().unwrap(), "2606:4700::1111".parse().unwrap()]);
+        // nothing was found, or the event is cut
+        assert!(read_answer(&event("nowhere.example.com", "")).is_none());
+        assert!(read_answer(&utf16("api")).is_none() && read_answer(&[]).is_none());
+    }
+
+    #[test]
+    fn a_new_process_is_read() {
+        let mut event = 4242u32.to_le_bytes().to_vec();
+        // times, sessions and a sid in between, of an odd length
+        event.extend([7u8; 45]);
+        event.extend(utf16(r"\Device\HarddiskVolume3\Tools\short lived.exe"));
+        let expected = Some((4242, r"\Device\HarddiskVolume3\Tools\short lived.exe".to_owned()));
+        assert_eq!(read_start(&event), expected);
+        event.extend([0, 0, 1, 2, 3, 4]);
+        assert_eq!(read_start(&event), expected);
+        assert_eq!(read_start(&event[..30]), None);
     }
 
     #[test]

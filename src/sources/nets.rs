@@ -40,6 +40,41 @@ pub fn is_local(ip: &IpAddr) -> bool {
     }
 }
 
+// ---- names that were asked for --------------------------------------------------
+
+/// The names programs have looked up, with the addresses they got. They say where a program wanted to go,
+/// while the name an address gives itself often only tells whose computer it is.
+#[derive(Default)]
+struct Asked {
+    /// Many names can share an address, so it counts who asked.
+    by_program: HashMap<(u32, IpAddr), String>,
+    by_address: HashMap<IpAddr, String>,
+}
+
+static ASKED: Mutex<Option<Asked>> = Mutex::new(None);
+
+/// A program has looked up a name and got these addresses.
+pub fn learn(pid: u32, name: &str, addresses: &[IpAddr]) {
+    /// They are learned again soon enough.
+    const MOST: usize = 10_000;
+    let Ok(mut asked) = ASKED.lock() else { return };
+    let asked = asked.get_or_insert_with(Asked::default);
+    if asked.by_program.len() > MOST {
+        *asked = Asked::default();
+    }
+    for ip in addresses.iter().filter(|ip| !is_local(ip)) {
+        asked.by_program.insert((pid, *ip), name.to_owned());
+        asked.by_address.insert(*ip, name.to_owned());
+    }
+}
+
+/// The name under which a program looked this address up, or else any program.
+pub fn asked_name(pid: u32, ip: &IpAddr) -> Option<String> {
+    let asked = ASKED.lock().ok()?;
+    let asked = asked.as_ref()?;
+    asked.by_program.get(&(pid, *ip)).or_else(|| asked.by_address.get(ip)).cloned()
+}
+
 // ---- reverse DNS ------------------------------------------------------------
 
 #[derive(Default)]
@@ -80,6 +115,9 @@ fn look_up_names(names: &'static (Mutex<Names>, Condvar)) {
 pub fn host_name(ip: IpAddr) -> Option<String> {
     if is_local(&ip) {
         return None;
+    }
+    if let Some(name) = asked_name(0, &ip) {
+        return Some(name);
     }
     let names = NAMES.get_or_init(Default::default);
     WORKER.call_once(|| {

@@ -20,6 +20,8 @@ pub mod devices;
 #[cfg(windows)]
 pub mod display;
 #[cfg(windows)]
+pub mod doors;
+#[cfg(windows)]
 pub mod dxgi;
 #[cfg(windows)]
 pub mod etw;
@@ -77,6 +79,8 @@ pub mod powermode;
 pub mod proc;
 #[cfg(windows)]
 pub mod rawfile;
+#[cfg(windows)]
+pub mod reads;
 #[cfg(windows)]
 pub mod reg;
 #[cfg(windows)]

@@ -10,10 +10,11 @@ use crate::dataview::{Row, Span, Sum, Unit, View};
 use crate::icons::{self, Icon};
 use crate::limit_panel::Aim;
 use crate::program_panel::{menu_line, menu_row};
+use crate::savetable::Saver;
 use crate::settings::UserSettings;
 use crate::sources::{firewall, win};
 use crate::table::{numbers, words, Clicks, Column, Sort, Table, NOTHING};
-use crate::tabs::{self, TabCtx, TabState};
+use crate::tabs::{self, Tab, TabCtx, TabState};
 use crate::theme::*;
 use crate::when;
 use crate::widgets::*;
@@ -30,35 +31,37 @@ pub struct Page {
     networks: Sort,
     /// What the card with the limit needed last.
     limit_high: f32,
-    /// The table that is being written, or why it could not be.
-    saving: std::sync::Arc<std::sync::Mutex<Saving>>,
-}
-
-#[derive(Default, Clone, PartialEq)]
-enum Saving {
-    #[default]
-    Nothing,
-    Busy,
-    Failed(String),
+    saver: Saver,
 }
 
 impl Default for Page {
     fn default() -> Self {
-        Page { view: View::default(), programs: Sort::by(4), networks: Sort::by(4), limit_high: 0.0, saving: Default::default() }
+        Page { view: View::default(), programs: Sort::by(4), networks: Sort::by(4), limit_high: 0.0, saver: Default::default() }
+    }
+}
+
+impl Page {
+    /// Shows this program alone, by its family.
+    pub fn choose(&mut self, family: String) {
+        self.view.chosen = Some(family);
     }
 }
 
 pub fn data_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     let before = state.settings.clone();
     if !state.settings.data_on {
-        switched_off(ui, cx, &mut state.settings);
+        let words = "Pulse can show how much this PC has loaded and sent, by the hour, the network and the program. Everything stays on this PC.";
+        state.settings.data_on = switched_off(ui, cx.fit, Icon::Data, "Data usage is switched off", words);
     } else {
         datause::watched();
         let mut page = std::mem::take(&mut state.data);
         let (seq, now) = (cx.snap.seq, cx.snap.t_unix);
         page.view.follow(ui.ctx(), &state.settings, seq, now, cx.utc_offset);
         let today = when::day_number(now, cx.utc_offset);
-        card(ui, |ui| hero(ui, cx, &mut page, today));
+        if card(ui, |ui| hero(ui, cx, &mut page, today)) {
+            state.privacy.trail_of(page.view.chosen.clone());
+            state.actions.open_tab = Some(Tab::Privacy);
+        }
         ui.add_space(BETWEEN - ui.spacing().item_spacing.y);
         if cx.fit {
             in_view(ui, cx, state, &mut page, today);
@@ -280,10 +283,12 @@ fn sentence(view: &View, today: i64) -> String {
 
 // ---- switched off -----------------------------------------------------------------------------------
 
-fn switched_off(ui: &mut Ui, cx: &TabCtx, set: &mut UserSettings) {
+/// What a page shows while it is switched off. True when somebody wants it on.
+pub(crate) fn switched_off(ui: &mut Ui, fit: bool, icon: Icon, title: &str, words: &str) -> bool {
     let room = ui.available_width();
     let width = room.min(560.0);
-    if cx.fit {
+    let mut wanted = false;
+    if fit {
         ui.add_space((ui.available_height() * 0.5 - 130.0).max(10.0));
     }
     ui.horizontal(|ui| {
@@ -295,26 +300,26 @@ fn switched_off(ui: &mut Ui, cx: &TabCtx, set: &mut UserSettings) {
                 ui.add_space(6.0);
                 let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
                 ui.painter().circle_filled(head.center(), 28.0, accent().gamma_multiply(0.18));
-                icons::draw(ui.painter(), Rect::from_center_size(head.center(), vec2(28.0, 28.0)), Icon::Data, accent());
+                icons::draw(ui.painter(), Rect::from_center_size(head.center(), vec2(28.0, 28.0)), icon, accent());
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Data usage is switched off").size(17.0).strong().color(TEXT()));
-                    let words = "Pulse can show how much this PC has loaded and sent, by the hour, the network and the program. Everything stays on this PC.";
+                    ui.label(RichText::new(title).size(17.0).strong().color(TEXT()));
                     ui.add(egui::Label::new(RichText::new(words).size(12.0).color(MUTED())).wrap());
-                    if action_button(ui, Some(Icon::Play), "Switch it on", accent(), true).clicked() {
-                        set.data_on = true;
-                    }
+                    wanted = action_button(ui, Some(Icon::Play), "Switch it on", accent(), true).clicked();
                 });
                 ui.add_space(6.0);
             });
         });
     });
+    wanted
 }
 
 // ---- the band at the top ------------------------------------------------------------------------------
 
-fn hero(ui: &mut Ui, cx: &TabCtx, page: &mut Page, today: i64) {
+/// True when somebody wants to know where the data went.
+fn hero(ui: &mut Ui, cx: &TabCtx, page: &mut Page, today: i64) -> bool {
     let mut wanted = None;
     let mut turn = 0;
+    let mut where_to = false;
     ui.horizontal(|ui| {
         if ui.available_width() > 420.0 {
             ring(ui, &page.view);
@@ -379,7 +384,13 @@ fn hero(ui: &mut Ui, cx: &TabCtx, page: &mut Page, today: i64) {
                         page.view.chosen = None;
                     }
                 }
-                save_button(ui, cx, page, today);
+                let tip = "A line for every day, network and program of what is shown here, for Excel and others.";
+                let something = page.view.sums.total.sum() > 0;
+                page.saver.button(ui, "data-usage", tip, cx.utc_offset, something, || page.view.table(today));
+                if cfg!(windows) && something {
+                    let tip = "The computers every program has sent to, and whether anybody was at the PC then";
+                    where_to = ghost_button(ui, Some(Icon::Eye), "Where did it go?", accent()).on_hover_text(tip).clicked();
+                }
             });
         });
     });
@@ -389,6 +400,7 @@ fn hero(ui: &mut Ui, cx: &TabCtx, page: &mut Page, today: i64) {
     if turn != 0 {
         page.view.go(page.view.span, page.view.back + turn);
     }
+    where_to
 }
 
 fn shortened(name: &str) -> String {
@@ -450,37 +462,6 @@ fn tiles(view: &View) -> Vec<(String, &'static str, Color32, String)> {
         tiles.push((spoken(sums.total.sum() / sums.days as u64), "a day on average", ORANGE, format!("Down and up together, over the {days} on which something passed.")));
     }
     tiles
-}
-
-fn save_button(ui: &mut Ui, cx: &TabCtx, page: &mut Page, today: i64) {
-    let saving = page.saving.lock().map(|saving| saving.clone()).unwrap_or_default();
-    if saving == Saving::Busy {
-        status_pill(ui, "writing the table", BLUE, true);
-        return;
-    }
-    let tip = "A line for every day, network and program of what is shown here, for Excel and others.";
-    if page.view.sums.total.sum() > 0 && ghost_button(ui, Some(Icon::Tray), "Save as a table", accent()).on_hover_text(tip).clicked() {
-        let (table, slot, offset, ctx) = (page.view.table(today), page.saving.clone(), cx.utc_offset, ui.ctx().clone());
-        if let Ok(mut slot) = slot.lock() {
-            *slot = Saving::Busy;
-        }
-        let write = move || {
-            let result = crate::report::save_table("data-usage", &table(), offset);
-            if let Ok(path) = &result {
-                win::show_in_folder(path);
-            }
-            if let Ok(mut slot) = slot.lock() {
-                *slot = result.err().map_or(Saving::Nothing, |why| Saving::Failed(why.to_string()));
-            }
-            ctx.request_repaint();
-        };
-        if let Err(why) = std::thread::Builder::new().name("table of data".to_owned()).spawn(write) {
-            log::warn!("no thread for the table: {why}");
-        }
-    }
-    if let Saving::Failed(why) = saving {
-        status_pill(ui, &format!("The table could not be written: {why}"), RED, false);
-    }
 }
 
 // ---- the bars -------------------------------------------------------------------------------------------
@@ -770,12 +751,65 @@ fn so_far(ui: &mut Ui, view: &mut View, height: f32) {
 
 // ---- the programs ---------------------------------------------------------------------------------------
 
-/// What somebody wants of a program in the list.
-enum Wish {
+/// What somebody wants of a program in a list.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Wish {
     Limit,
     Block(bool),
     Folder,
     Ask,
+    /// The other page that knows something about it: how much it was, or where it went.
+    Elsewhere,
+}
+
+/// The menu of a program in a list. `elsewhere`: sign and words of the way to the other page.
+pub(crate) fn program_menu(ui: &mut Ui, id: &str, rules: Option<&firewall::Rules>, elsewhere: Option<(Icon, &str)>) -> Option<Wish> {
+    let mut wish = None;
+    let mut line = |ui: &mut Ui, icon: Icon, color: Color32, words: &str, what: Wish| {
+        if menu_row(ui, icon, color, true, words) {
+            wish = Some(what);
+            ui.close_menu();
+        }
+    };
+    ui.set_min_width(236.0);
+    let is_file = id.contains(['\\', '/']);
+    if let Some((icon, words)) = elsewhere {
+        line(ui, icon, accent(), words, Wish::Elsewhere);
+        menu_line(ui);
+    }
+    if is_file {
+        line(ui, Icon::Gauge, accent(), "Limit its speed…", Wish::Limit);
+    }
+    if is_file && firewall::AVAILABLE {
+        match rules.and_then(|rules| rules.of(id)) {
+            Some(rule) if rule.by_pulse => line(ui, Icon::Globe, GREEN, "Allow internet again", Wish::Block(false)),
+            None if firewall::refused(id).is_none() => line(ui, Icon::Block, ORANGE, "Block internet", Wish::Block(true)),
+            _ => {}
+        }
+    }
+    if is_file {
+        menu_line(ui);
+        line(ui, Icon::Folder, MUTED(), "Show its file", Wish::Folder);
+    }
+    line(ui, Icon::Search, MUTED(), "What is this? (web search)", Wish::Ask);
+    wish
+}
+
+/// Does what was chosen in the menu, except for the way to the other page.
+pub(crate) fn fulfil(ctx: &egui::Context, cx: &TabCtx, state: &mut TabState, id: &str, name: &str, wish: Wish) {
+    match wish {
+        Wish::Limit => {
+            let running = cx.snap.processes.iter().find(|p| win::process_image_name(p.pid).is_some_and(|path| path.eq_ignore_ascii_case(id)));
+            state.limits.open(ctx, running.map_or(0, |p| p.pid), name, id, Aim::File);
+        }
+        Wish::Block(block) => state.blocker.set(ctx, id, block, cx.snap.t_unix),
+        Wish::Folder => win::show_in_folder(std::path::Path::new(id)),
+        Wish::Ask => {
+            let file = id.rsplit(['\\', '/']).next().filter(|file| !file.is_empty()).unwrap_or(name);
+            win::search_web(&crate::words::here(format!("what is {file} in Windows")));
+        }
+        Wish::Elsewhere => {}
+    }
 }
 
 fn by_program(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, today: i64, height: f32) {
@@ -832,42 +866,12 @@ fn by_program(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, t
     });
     let mut wish = None;
     let rules = answer.rows.iter().any(|(_, response)| response.context_menu_opened()).then(|| state.blocker.rules(ui.ctx(), now)).flatten();
+    let elsewhere = cfg!(windows).then_some((Icon::Eye, "Where its data went"));
     for (i, response) in &answer.rows {
         let sum = order[*i];
-        let is_file = sum.id.contains(['\\', '/']);
         response.context_menu(|ui| {
-            ui.set_min_width(236.0);
-            if is_file && menu_row(ui, Icon::Gauge, accent(), true, "Limit its speed…") {
-                wish = Some((sum.clone(), Wish::Limit));
-                ui.close_menu();
-            }
-            if is_file && firewall::AVAILABLE {
-                match rules.as_ref().and_then(|rules| rules.of(&sum.id)) {
-                    Some(rule) if rule.by_pulse => {
-                        if menu_row(ui, Icon::Globe, GREEN, true, "Allow internet again") {
-                            wish = Some((sum.clone(), Wish::Block(false)));
-                            ui.close_menu();
-                        }
-                    }
-                    None if firewall::refused(&sum.id).is_none() => {
-                        if menu_row(ui, Icon::Block, ORANGE, true, "Block internet") {
-                            wish = Some((sum.clone(), Wish::Block(true)));
-                            ui.close_menu();
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if is_file {
-                menu_line(ui);
-                if menu_row(ui, Icon::Folder, MUTED(), true, "Show its file") {
-                    wish = Some((sum.clone(), Wish::Folder));
-                    ui.close_menu();
-                }
-            }
-            if menu_row(ui, Icon::Search, MUTED(), true, "What is this? (web search)") {
-                wish = Some((sum.clone(), Wish::Ask));
-                ui.close_menu();
+            if let Some(what) = program_menu(ui, &sum.id, rules.as_deref(), elsewhere) {
+                wish = Some((sum.id.clone(), sum.name.clone(), sum.family.clone(), what));
             }
         });
     }
@@ -876,19 +880,13 @@ fn by_program(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, t
     if let Some(family) = clicked {
         view.chosen = if view.chosen.as_ref() == Some(&family) { None } else { Some(family) };
     }
-    if let Some((sum, wish)) = wish {
-        match wish {
-            Wish::Limit => {
-                let running = cx.snap.processes.iter().find(|p| win::process_image_name(p.pid).is_some_and(|path| path.eq_ignore_ascii_case(&sum.id)));
-                state.limits.open(ui.ctx(), running.map_or(0, |p| p.pid), &sum.name, &sum.id, Aim::File);
-            }
-            Wish::Block(block) => state.blocker.set(ui.ctx(), &sum.id, block, now),
-            Wish::Folder => win::show_in_folder(std::path::Path::new(&sum.id)),
-            Wish::Ask => {
-                let file = sum.id.rsplit(['\\', '/']).next().filter(|file| !file.is_empty()).unwrap_or(&sum.name);
-                win::search_web(&crate::words::here(format!("what is {file} in Windows")));
-            }
+    match wish {
+        Some((_, _, family, Wish::Elsewhere)) => {
+            state.privacy.trail_of(Some(family));
+            state.actions.open_tab = Some(Tab::Privacy);
         }
+        Some((id, name, _, what)) => fulfil(ui.ctx(), cx, state, &id, &name, what),
+        None => {}
     }
 }
 

@@ -242,8 +242,13 @@ static NAMES: Mutex<Option<Names>> = Mutex::new(None);
 /// Changes when more names are known.
 static NAMED: AtomicU64 = AtomicU64::new(0);
 
+/// How often more names have become known.
+pub fn named() -> u64 {
+    NAMED.load(Ordering::Relaxed)
+}
+
 /// Name and note: at first after its file, later as it calls itself.
-fn name(id: &str) -> (String, String) {
+pub fn name(id: &str) -> (String, String) {
     let known = NAMES.lock().ok().and_then(|names| names.as_ref()?.known.get(id).cloned());
     known.unwrap_or_else(|| tidy(datause::name_of(id)))
 }
@@ -271,7 +276,8 @@ fn title(id: &str) -> (String, String) {
     tidy((own, note))
 }
 
-fn look_up(ids: impl Iterator<Item = String>) {
+/// Has a thread find out how these programs call themselves.
+pub fn look_up(ids: impl Iterator<Item = String>) {
     let Ok(mut guard) = NAMES.lock() else { return };
     let names = guard.get_or_insert_with(Names::default);
     let new: Vec<String> = ids.filter(|id| !names.known.contains_key(id) && !names.asked.contains(id)).collect();

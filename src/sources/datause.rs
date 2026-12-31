@@ -129,7 +129,7 @@ pub fn guid_number(id: &windows_sys::core::GUID) -> u128 {
 }
 
 /// The name of each drive for the kernel, and its letter.
-fn drives() -> Vec<(String, String)> {
+pub(super) fn drives() -> Vec<(String, String)> {
     use windows_sys::Win32::Storage::FileSystem::{GetLogicalDrives, QueryDosDeviceW};
     let present = unsafe { GetLogicalDrives() };
     (0..26u8)
@@ -151,6 +151,18 @@ fn with_letter(id: &str, drives: &[(String, String)]) -> String {
         Some((kernel, letter)) => format!("{letter}{}", id.get(kernel.len()..).unwrap_or_default()),
         None => id.replace(['\t', '\n', '\r'], " "),
     }
+}
+
+/// The same for the files that Windows names in its reports; asks for the drives now and then only.
+pub(super) fn file_of(kernel_path: &str) -> String {
+    use std::time::{Duration, Instant};
+    type Known = Option<(Instant, Vec<(String, String)>)>;
+    static DRIVES: std::sync::Mutex<Known> = std::sync::Mutex::new(None);
+    let Ok(mut known) = DRIVES.lock() else { return kernel_path.to_owned() };
+    if known.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(60)) {
+        *known = Some((Instant::now(), drives()));
+    }
+    with_letter(kernel_path, known.as_ref().map_or(&[], |(_, drives)| drives))
 }
 
 #[cfg(test)]

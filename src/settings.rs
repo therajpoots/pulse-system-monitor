@@ -244,6 +244,11 @@ pub struct UserSettings {
     /// The networks that count (none = all), and whether only what comes down does.
     pub data_plan_nets: Vec<String>,
     pub data_plan_down: bool,
+    /// Where the programs send data (`trail`): whether that is written down, for how many days, and whether
+    /// the files they read are, too.
+    pub trail_on: bool,
+    pub trail_days: u32,
+    pub trail_files: bool,
 
     /// Active profile ("" = none), automatic switching, the three definitions and what
     /// was set before a profile was switched on (see `profiles`).
@@ -536,6 +541,9 @@ impl Default for UserSettings {
             data_plan_from: 0,
             data_plan_nets: Vec::new(),
             data_plan_down: false,
+            trail_on: true,
+            trail_days: 60,
+            trail_files: false,
             map_home: String::new(),
             update_check: true,
             update_skip: String::new(),
@@ -927,6 +935,9 @@ impl UserSettings {
             data_plan_from: store.get("data_plan_from").and_then(|v| v.parse().ok()).unwrap_or(0),
             data_plan_nets: store.get("data_plan_nets").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             data_plan_down: b("data_plan_down", false),
+            trail_on: b("trail_on", d.trail_on),
+            trail_days: f("trail_days", d.trail_days as f32).clamp(7.0, 4000.0) as u32,
+            trail_files: b("trail_files", d.trail_files),
             fps_not: store.get("fps_not").map(|v| v.split('|').filter(|name| !name.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             map_home: text("map_home", &d.map_home),
             update_check: b("update_check", d.update_check),
@@ -1124,6 +1135,9 @@ impl UserSettings {
         store.set("data_plan_from", self.data_plan_from.to_string());
         store.set("data_plan_nets", one_line(&self.data_plan_nets.join("|")));
         store.set("data_plan_down", flag(self.data_plan_down));
+        store.set("trail_on", flag(self.trail_on));
+        store.set("trail_days", self.trail_days.to_string());
+        store.set("trail_files", flag(self.trail_files));
         store.set("map_home", one_line(&self.map_home));
         store.set("update_check", flag(self.update_check));
         store.set("update_skip", self.update_skip.clone());

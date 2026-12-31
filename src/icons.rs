@@ -86,6 +86,28 @@ pub enum Icon {
     Data,
 }
 
+/// The pages about where the data goes and which ways lead into the PC.
+fn of_a_way(title: &str) -> Option<Icon> {
+    Some(match title {
+        "WHERE IT WENT" => Icon::Globe,
+        "FILES IT HAS READ" | "SHARED FOLDERS" => Icon::Folder,
+        "WHEN IT SENT" => Icon::Clock,
+        "THIS PROGRAM" => Icon::Info,
+        "REMOTE DESKTOP" => Icon::Tv,
+        "REMOTE CONTROL" => Icon::Mouse,
+        "SIGN-INS FROM OUTSIDE" => Icon::Key,
+        "WHO MAY SIGN IN" => Icon::User,
+        "REMOTE COMMANDS" => Icon::Keyboard,
+        "FIREWALL" => Icon::Shield,
+        "OPEN TO THE NETWORK" => Icon::Net,
+        "PROXY AND DETOURS" => Icon::Globe,
+        "WHO SEES YOUR WEBSITES" => Icon::Search,
+        "ADDED CERTIFICATES" => Icon::Check,
+        "WHAT PULSE CANNOT SEE" => Icon::Eye,
+        _ => return None,
+    })
+}
+
 /// Icon that fits a card title (first matching keyword wins).
 pub fn for_title(title: &str) -> Icon {
     let t = title.to_ascii_uppercase();
@@ -148,6 +170,8 @@ pub fn for_title(title: &str) -> Icon {
         Icon::Chart
     } else if t == "PROGRAMS WORTH A LOOK" {
         Icon::Shield
+    } else if let Some(icon) = of_a_way(&t) {
+        icon
     } else if t == "WATCHING" {
         Icon::Sliders
     } else if t == "GAMES" {

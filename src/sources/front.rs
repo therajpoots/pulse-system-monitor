@@ -39,6 +39,12 @@ const BROWSERS: [&str; 17] = [
     "chrome", "msedge", "brave", "opera", "opera_gx", "vivaldi", "chromium", "thorium", "browser", "arc", "iron", "firefox", "librewolf", "waterfox", "floorp", "zen", "palemoon",
 ];
 
+/// Whether a program file is one of the browsers.
+pub fn is_browser(file: &str) -> bool {
+    let name = file.rsplit(['\\', '/']).next().unwrap_or(file).to_ascii_lowercase();
+    BROWSERS.contains(&name.strip_suffix(".exe").unwrap_or(&name))
+}
+
 /// Remembers the names of programs, and the browser that is being asked.
 #[derive(Default)]
 pub struct Eyes {

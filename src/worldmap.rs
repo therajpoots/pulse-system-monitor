@@ -1088,7 +1088,7 @@ fn chip(painter: &egui::Painter, middle: Pos2, words: &str, color: Color32) {
 
 /// Without an administrator only the open connections are known.
 fn explain(ui: &mut Ui, area: Rect, cx: &TabCtx, state: &mut TabState, measure: impl FnOnce(&mut Ui, &mut TabState)) {
-    if !cfg!(windows) || cx.elevated && cx.want_fps.load(Relaxed) && cx.snap.fps.error.is_none() {
+    if !cfg!(windows) || cx.snap.net_ends_available || cx.elevated && cx.want_fps.load(Relaxed) && cx.snap.fps.error.is_none() {
         return;
     }
     let rect = Rect::from_min_max(pos2(area.right() - 318.0_f32.min(area.width() - 60.0), area.top() + 10.0), pos2(area.right() - 10.0, area.top() + 110.0));
