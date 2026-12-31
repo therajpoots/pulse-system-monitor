@@ -473,7 +473,7 @@ fn resting(ui: &mut Ui, cx: &TabCtx, state: &TabState, picture: Option<&Picture>
     };
     let largest = picture.resting.first().map_or(1, |rest| rest.memory).max(1) as f32;
     let now = when::now();
-    finder::over(ui, "optimize_resting", "Search a program", height, |ui, find, height| {
+    finder::over(ui, "optimize_resting", "Search a program", picture.resting.len(), height, |ui, find, height| {
         let mut resting: Vec<&Rest> = picture.resting.iter().collect();
         if !find.sift(ui, &mut resting, |find, rest| find.finds_program(&rest.name, &rest.path, &[])) {
             return;
@@ -546,7 +546,8 @@ fn background(ui: &mut Ui, state: &TabState, picture: Option<&Picture>, height: 
         nothing_to_show(ui, Icon::Check, "Quiet", "Nobody works in the background at this moment.");
         return;
     };
-    finder::over(ui, "optimize_background", "Search a program", height, |ui, find, height| {
+    // their number changes all the time, and the field shall not come and go
+    finder::over(ui, "optimize_background", "Search a program", usize::MAX, height, |ui, find, height| {
         let mut at_work: Vec<&Busy> = picture.background.iter().collect();
         if !find.sift(ui, &mut at_work, |find, busy| find.finds_program(&busy.name, &busy.path, &[])) {
             return;

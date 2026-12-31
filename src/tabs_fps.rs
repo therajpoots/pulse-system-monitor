@@ -847,7 +847,7 @@ fn programs(ui: &mut Ui, state: &mut TabState, view: &mut View, rows: &[&Row], c
         return;
     }
     let height = room(ui, list_height(rows.len()));
-    finder::over(ui, "fps_programs", "Search a program", height, |ui, find, height| {
+    finder::over(ui, "fps_programs", "Search a program", rows.len(), height, |ui, find, height| {
         let mut rows = rows.to_vec();
         view.over_list = false;
         if find.sift(ui, &mut rows, |find, row| row.fits(find)) {
@@ -1472,7 +1472,7 @@ fn start(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, rows: 
             nothing_to_show(ui, Icon::Fps, "No program is open", "Open programs show up here.");
         } else {
             let height = room(ui, list_height(rows.len()));
-            finder::over(ui, "fps_choose", "Search a program", height, |ui, find, height| {
+            finder::over(ui, "fps_choose", "Search a program", rows.len(), height, |ui, find, height| {
                 let mut all: Vec<&Row> = rows.iter().collect();
                 if find.sift(ui, &mut all, |find, row| row.fits(find)) {
                     choose(ui, state, view, &all, find, height);

@@ -242,7 +242,7 @@ fn programs(ui: &mut Ui, state: &mut TabState, list: &[Usual]) {
     const SHORT: usize = 7;
     let natural = Table::natural(list.len(), SHORT, false);
     let height = if list.len() <= SHORT { natural } else { zoom::list_height(ui, natural, Table::natural(list.len(), 14, false)) };
-    finder::over(ui, "start_programs", "Search a program", height, |ui, find, height| {
+    finder::over(ui, "start_programs", "Search a program", list.len(), height, |ui, find, height| {
         let mut list: Vec<&Usual> = list.iter().collect();
         if find.sift(ui, &mut list, |find, program| find.finds_program(&program.name, &program.path, &[&program.publisher])) {
             program_lines(ui, state, &list, most, find.jump(), height);

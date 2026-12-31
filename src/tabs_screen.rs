@@ -639,7 +639,8 @@ fn list(ui: &mut Ui, set: &mut UserSettings, view: &mut View, kind: Kind, height
         Kind::Program => ("screen_programs", "Search a program"),
         Kind::Site => ("screen_sites", "Search a website"),
     };
-    finder::over(ui, salt, what, height, |ui, find, height| list_lines(ui, set, view, kind, salt, find, height));
+    let lines = view.picture.list(kind).len();
+    finder::over(ui, salt, what, lines, height, |ui, find, height| list_lines(ui, set, view, kind, salt, find, height));
 }
 
 fn list_lines(ui: &mut Ui, set: &mut UserSettings, view: &mut View, kind: Kind, salt: &str, find: &Finder, height: f32) {

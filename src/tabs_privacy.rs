@@ -600,11 +600,12 @@ fn time_words(used: &Use, now: f64, utc_offset: i64) -> String {
 // ---- the list of uses ---------------------------------------------------------------------
 
 fn last_uses(ui: &mut Ui, cx: &TabCtx, set: &mut UserSettings, view: &mut View, height: f32) {
-    if !view.uses.iter().any(|used| view.lists(used)) {
+    let lines = view.uses.iter().filter(|used| view.lists(used)).count();
+    if lines == 0 {
         nothing_to_show(ui, Icon::List, "No use yet", "Every use is listed here with its time.");
         return;
     }
-    finder::over(ui, "privacy_uses", "Search a program", height, |ui, find, height| use_lines(ui, cx, set, view, find, height));
+    finder::over(ui, "privacy_uses", "Search a program", lines, height, |ui, find, height| use_lines(ui, cx, set, view, find, height));
 }
 
 fn use_lines(ui: &mut Ui, cx: &TabCtx, set: &mut UserSettings, view: &mut View, find: &Finder, height: f32) {
@@ -676,7 +677,8 @@ fn use_lines(ui: &mut Ui, cx: &TabCtx, set: &mut UserSettings, view: &mut View, 
 
 fn looks(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, height: f32) {
     let (running, signed, waiting) = view.counts;
-    if view.unknown(&state.settings).next().is_none() {
+    let lines = view.unknown(&state.settings).count();
+    if lines == 0 {
         let (title, text) = match (state.settings.signatures_on, running) {
             (false, _) => ("Not looked at", "Switch \"Check the signatures of programs\" on under \"Watching\".".to_owned()),
             (true, 0) => ("Reading", "Pulse reads the signature of every running program, one after the other.".to_owned()),
@@ -686,7 +688,7 @@ fn looks(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, height
         nothing_to_show(ui, Icon::Shield, title, &text);
         return;
     }
-    finder::over(ui, "privacy_looks", "Search a program", height, |ui, find, height| look_lines(ui, cx, state, view, find, height));
+    finder::over(ui, "privacy_looks", "Search a program", lines, height, |ui, find, height| look_lines(ui, cx, state, view, find, height));
 }
 
 fn look_lines(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, find: &Finder, height: f32) {

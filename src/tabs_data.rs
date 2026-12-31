@@ -834,7 +834,8 @@ fn by_program(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, t
         crate::tabs_processes::nothing_to_show(ui, Icon::List, title, text);
         return;
     }
-    finder::over(ui, PROGRAMS, "Search a program", height, |ui, find, height| program_lines(ui, cx, state, page, find, height));
+    let lines = view.programs.len();
+    finder::over(ui, PROGRAMS, "Search a program", lines, height, |ui, find, height| program_lines(ui, cx, state, page, find, height));
 }
 
 fn program_lines(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, find: &Finder, height: f32) {

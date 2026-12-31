@@ -855,7 +855,7 @@ fn startup_list(ui: &mut Ui, cx: &TabCtx, view: &mut View, found: Option<&Found>
         return;
     }
     let height = zoom::list_height(ui, found.items.len() as f32 * STARTS_ROW + 26.0, f32::INFINITY);
-    finder::over(ui, "startup_list", "Search a program", height, |ui, find, height| {
+    finder::over(ui, "startup_list", "Search a program", found.items.len(), height, |ui, find, height| {
         let mut lines: Vec<usize> = (0..found.items.len()).collect();
         let fits = |find: &Finder, line: &usize| {
             let item = &found.items[*line];

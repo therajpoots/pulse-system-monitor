@@ -250,7 +250,7 @@ const GAMES: [Column; 6] = [
 
 fn game_list(ui: &mut Ui, view: &mut View, games: &[Game]) {
     let height = ui.available_height();
-    finder::over(ui, "fps_games", "Search a game", height, |ui, find, height| {
+    finder::over(ui, "fps_games", "Search a game", games.len(), height, |ui, find, height| {
         let mut left: Vec<&Game> = games.iter().collect();
         if find.sift(ui, &mut left, |find, game| find.finds_program(plain_name(game.program), game.path, &[game.program])) {
             game_lines(ui, view, &left, find, height);

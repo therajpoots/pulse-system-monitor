@@ -31,12 +31,18 @@ pub struct Finder {
 
 /// Draws the field and below it the `list`, which gets the height that is left of `height`. To be called
 /// first after `section`. `salt` tells one list from the others: what was typed stays with it, also while
-/// another page is open. `what` stands in the empty field.
-pub fn over<R>(ui: &mut Ui, salt: &str, what: &str, height: f32, list: impl FnOnce(&mut Ui, &Finder, f32) -> R) -> R {
+/// another page is open. `what` stands in the empty field, and `lines` is how many lines there are without a
+/// search: a few are seen at a glance and need none.
+pub fn over<R>(ui: &mut Ui, salt: &str, what: &str, lines: usize, height: f32, list: impl FnOnce(&mut Ui, &Finder, f32) -> R) -> R {
+    const FEW: usize = 3;
     let id = key(salt);
     let mut find: Finder = ui.data_mut(|d| d.remove_temp(id)).unwrap_or_default();
     let top = ui.cursor().top();
-    find.field(ui, id, what);
+    if lines > FEW || find.is_on() {
+        find.field(ui, id, what);
+    } else {
+        find = Finder { high: find.high, ..Finder::default() };
+    }
     let left = height - (ui.cursor().top() - top);
     let result = list(ui, &find, left);
     find.keep(ui, top);
@@ -121,7 +127,15 @@ impl Finder {
         list.retain(|line| fits(self, line));
         self.tell(ui, list.len(), all);
         if list.is_empty() {
-            nothing_to_show(ui, Icon::Search, "Nothing found", &format!("Nothing here fits \"{}\". Empty the field to see all {all} again.", self.text.trim()));
+            let words = format!("Nothing here fits \"{}\". Empty the field to see all {all} again.", self.text.trim());
+            let high = self.high[usize::from(zoom::in_sheet())];
+            // a card of a few lines has no room for the sign
+            if ui.available_height() < 130.0 || (high > 0.0 && high < 130.0) {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(egui::RichText::new(words).size(11.0).color(MUTED())).wrap());
+            } else {
+                nothing_to_show(ui, Icon::Search, "Nothing found", &words);
+            }
         }
         !list.is_empty()
     }
@@ -149,11 +163,15 @@ impl Finder {
     /// With fewer lines the card stays as high as it was.
     fn keep(&mut self, ui: &mut Ui, top: f32) {
         let high = &mut self.high[usize::from(zoom::in_sheet())];
-        let now = ui.cursor().top() - top;
+        let now = ui.min_rect().bottom() - top;
         if self.words.is_empty() {
             *high = now;
-        } else if *high > now + 0.5 {
-            ui.add_space((*high - now).min(ui.available_height()));
+            return;
+        }
+        // the space begins below the gap that follows the last line
+        let less = (*high - now - ui.spacing().item_spacing.y).min(ui.available_height());
+        if less > 0.0 {
+            ui.add_space(less);
         }
     }
 }
@@ -175,6 +193,58 @@ mod tests {
         assert!(typed("").finds(&chrome));
         assert!(typed("  ").finds(&chrome));
         assert!(typed("ÖFFNER").finds(&["Dosenöffner"]));
+    }
+
+    const NAMES: [&str; 5] = ["steam", "obs-studio", "chrome", "python", "discord"];
+
+    /// One frame of a card with a list: the names that are left, what Enter has chosen, and the height of the card.
+    fn frame(ctx: &egui::Context, events: Vec<egui::Event>) -> (Vec<&'static str>, Option<usize>, f32) {
+        let mut seen = (Vec::new(), None, 0.0);
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+        let _ = ctx.run(egui::RawInput { events, screen_rect: Some(screen), ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let card = ui.vertical(|ui| {
+                    section(ui, "PROGRAMS", None);
+                    over(ui, "test", "Search a program", NAMES.len(), 300.0, |ui, find, _| {
+                        let mut names = NAMES.to_vec();
+                        if find.sift(ui, &mut names, |find, name| find.finds(&[name])) {
+                            names.iter().for_each(|name| drop(ui.label(*name)));
+                        }
+                        (seen.0, seen.1) = (names, find.first());
+                    });
+                });
+                seen.2 = card.response.rect.height();
+            });
+        });
+        seen
+    }
+
+    fn press(key: Key, command: bool) -> Vec<egui::Event> {
+        let modifiers = egui::Modifiers { ctrl: command, command, ..Default::default() };
+        vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]
+    }
+
+    #[test]
+    fn the_keys_search_choose_and_give_everything_back() {
+        let ctx = egui::Context::default();
+        let typed = |words: &str| vec![egui::Event::Text(words.to_owned())];
+        let (names, _, high) = frame(&ctx, Vec::new());
+        assert_eq!(names, NAMES);
+        // without the field nobody hears what is typed
+        assert_eq!(frame(&ctx, typed("st")).0, NAMES);
+        frame(&ctx, press(Key::F, true));
+        let (names, first, now) = frame(&ctx, typed("st"));
+        assert_eq!((names, first), (vec!["steam", "obs-studio"], None));
+        assert!((now - high).abs() < 0.5, "{now} instead of {high}");
+        assert_eq!(frame(&ctx, press(Key::Enter, false)).1, Some(0));
+        assert_eq!(frame(&ctx, Vec::new()), (vec!["steam", "obs-studio"], None, now));
+
+        frame(&ctx, press(Key::F, true));
+        let (names, _, now) = frame(&ctx, typed("zz"));
+        assert!(names.is_empty());
+        assert!((now - high).abs() < 0.5, "{now} instead of {high}");
+        assert_eq!(frame(&ctx, press(Key::Escape, false)).0, NAMES);
+        clear(&ctx, "test");
     }
 
     #[test]

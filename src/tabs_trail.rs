@@ -468,7 +468,8 @@ fn programs(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, hei
         nothing_to_show(ui, Icon::Data, title, text);
         return;
     }
-    finder::over(ui, PROGRAMS, "Search a program", height, |ui, find, height| program_lines(ui, cx, state, page, find, height));
+    let lines = page.view.picture.rows.len();
+    finder::over(ui, PROGRAMS, "Search a program", lines, height, |ui, find, height| program_lines(ui, cx, state, page, find, height));
 }
 
 fn program_lines(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, page: &mut Page, find: &Finder, height: f32) {

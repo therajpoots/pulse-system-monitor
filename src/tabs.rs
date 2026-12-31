@@ -1388,7 +1388,7 @@ pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
             return;
         }
         let height = zoom::list_height(ui, Table::natural(FIRST, FIRST, false), f32::INFINITY);
-        finder::over(ui, title, "Search a program", height, |ui, find, height| {
+        finder::over(ui, title, "Search a program", snap.processes.len(), height, |ui, find, height| {
             if !find.sift(ui, &mut top, |find, p| find.finds(&[&p.name, &p.pid.to_string()])) {
                 return;
             }
@@ -1745,7 +1745,7 @@ fn gpu_processes(ui: &mut Ui, gpu: &GpuSample, i: usize) {
     let height = zoom::list_height(ui, Table::natural(gpu.procs.len(), 14, false), f32::INFINITY);
     let salt = format!("gpu_procs_{i}");
     let vram = gpu_vram(gpu).1.max(1 << 30) as f64;
-    finder::over(ui, &salt, "Search a program", height, |ui, find, height| {
+    finder::over(ui, &salt, "Search a program", gpu.procs.len(), height, |ui, find, height| {
         let mut procs: Vec<&GpuProc> = gpu.procs.iter().collect();
         if !find.sift(ui, &mut procs, |find, p| find.finds(&[&p.name, &p.pid.to_string()])) {
             return;
