@@ -5,7 +5,7 @@ use egui::{emath::TSTransform, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, 
 use crate::brand;
 use crate::tabs::{gpu_load, gpu_temp, gpu_vram, short_gpu_name, TabCtx};
 use crate::theme::*;
-use crate::tile_art::{self, Art};
+use crate::tile_art::{self, Art, Tile, Words};
 use crate::widgets::*;
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -53,6 +53,12 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
         p.rect_filled(rect.translate(vec2(0.0, 2.0)), 9.0, palette().shadow);
     }
     p.rect_filled(rect, 9.0, CARD());
+    let h = rect.height();
+    // layout follows the height: icon shrinks, lines are dropped before they would collide with the bar
+    let bar_h = if h >= 52.0 { 4.0 } else { 0.0 };
+    let icon = (h - 14.0 - bar_h - 4.0).clamp(22.0, 58.0).min((h - 10.0).max(16.0));
+    let icon_rect = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top() + 6.0), vec2(icon, icon));
+    let text_left = icon_rect.right() + 8.0;
     let mut border = CARD_BORDER();
     let mut ground = CARD().to_opaque();
     let mut show = tile_art::Show::default();
@@ -60,20 +66,15 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
         border = lerp_color(border, card.color, 0.35);
         ground = lerp_color(ground, card.color, tile_art::TINT);
         p.rect_filled(rect, 9.0, card.color.gamma_multiply(tile_art::TINT));
-        // here the words stand over the whole picture, so that it is a fainter one
-        show = tile_art::follow(ui, response.id, response.contains_pointer(), card.frac.unwrap_or(0.0)).fainter(0.55);
-        art.draw(&p, rect, card.color, ground, card.frac.unwrap_or(0.0), show);
+        let load = card.frac.unwrap_or(0.0);
+        show = tile_art::follow(ui, response.id, response.contains_pointer(), load);
+        art.draw(&p, &Tile { rect, color: card.color, ground, load, words: Words::From(text_left - rect.left()) }, show);
     }
     p.rect_stroke(rect, 9.0, stroke(1.0, border), egui::StrokeKind::Inside);
     dot_grid(&p, rect);
     let t = ui.input(|i| i.time);
-    let h = rect.height();
-    // layout follows the height: icon shrinks, lines are dropped before they would collide with the bar
-    let bar_h = if h >= 52.0 { 4.0 } else { 0.0 };
-    let icon = (h - 14.0 - bar_h - 4.0).clamp(22.0, 58.0).min((h - 10.0).max(16.0));
-    let icon_rect = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top() + 6.0), vec2(icon, icon));
-    draw_shrunk(&p, icon_rect, &card.icon, t);
-    let text_left = icon_rect.right() + 8.0;
+    // the large picture takes the place of the small one
+    draw_shrunk(&tile_art::pale(&p, show), icon_rect, &card.icon, t);
     let clip = p.with_clip_rect(Rect::from_min_max(pos2(text_left, rect.top()), pos2(rect.right() - 4.0, rect.bottom() - bar_h - 4.0)).intersect(p.clip_rect()));
     let compact = h < 70.0;
     let value_size = if h < 44.0 { 13.5 } else if compact { 15.0 } else { 17.0 };
@@ -81,6 +82,8 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
     let write = |at: Pos2, text: String, font: FontId, color: Color32| tile_art::words(&clip, at, text, font, color, ground, show);
     let title_ink = if card.art.is_some() { tile_art::title_ink(card.color, show) } else { MUTED() };
     let (title, title_font) = fit_text(&clip, &card.title, 9.5, 8.0, max_w, title_ink);
+    // whether everything there is to say stands on the card, and whole
+    let mut told = title == card.title;
     write(pos2(text_left, rect.top() + 10.0), title, title_font, title_ink);
     let value_y = if h < 44.0 { (h * 0.5 + 6.0).min(h - 9.0) } else if compact { 26.0 } else { 29.0 };
     let mut first_line = rect.top() + if compact { 42.0 } else { 47.0 };
@@ -109,14 +112,19 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
         }
         _ => {
             let (value, value_font) = fit_text(&clip, &card.value, value_size, 11.0, max_w, TEXT());
+            told &= value == card.value;
             write(pos2(text_left, rect.top() + value_y), value, value_font, TEXT());
         }
     }
     let room = (((rect.bottom() - bar_h - 6.0) - first_line + 6.0) / 12.0).floor().clamp(0.0, 5.0) as usize;
     let mut y = first_line;
-    for line in spread(&clip, &card.lines, room, max_w) {
+    let lines = spread(&clip, &card.lines, room, max_w);
+    let joined = |lines: &[String]| lines.iter().filter(|line| !line.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
+    told &= joined(&lines) == joined(&card.lines);
+    for line in lines {
         let ink = lerp_color(MUTED(), TEXT(), 0.85 * show.shown);
         let (shown, font) = fit_text(&clip, &line, 9.5, 8.0, max_w, ink);
+        told &= shown == line;
         write(pos2(text_left, y), shown, font, ink);
         y += 12.0;
     }
@@ -125,7 +133,10 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
         p.rect_filled(bar, 2.0, TRACK());
         p.rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * f.clamp(0.0, 1.0)).max(2.0), bar.height())), 2.0, card.color);
     }
-    response.on_hover_text(format!("{}\n{}\n{}", card.title, card.value, card.lines.join("\n")));
+    // over a picture a second copy of the same words would only be in the way
+    if card.art.is_none() || !told {
+        response.on_hover_text(format!("{}\n{}\n{}", card.title, card.value, card.lines.join("\n")));
+    }
 }
 
 /// The lines of a card. Where there is room for more of them, what does not fit into one goes on in
@@ -148,6 +159,11 @@ fn spread(painter: &egui::Painter, lines: &[String], room: usize, max_w: f32) ->
     shown
 }
 
+/// From 75 °C on a chip gets red. Below it has its own colour: red is also the colour of AMD.
+fn heat(celsius: f32) -> f32 {
+    ((celsius - 75.0) / 20.0).clamp(0.0, 1.0)
+}
+
 fn fan(p: &egui::Painter, center: Pos2, r: f32, angle: f32, color: Color32) {
     p.circle_stroke(center, r, stroke(1.2, color.gamma_multiply(0.7)));
     p.circle_filled(center, r * 0.22, color.gamma_multiply(0.8));
@@ -162,8 +178,7 @@ fn fan(p: &egui::Painter, center: Pos2, r: f32, angle: f32, color: Color32) {
 fn gpu_icon(color: Color32, load: f32, temp: f32, vram: f32, fan_pct: Option<f32>) -> impl Fn(&egui::Painter, Rect, f64) {
     move |p, r, t| {
         let board = Rect::from_min_max(pos2(r.left() + 2.0, r.top() + 14.0), pos2(r.right() - 2.0, r.bottom() - 12.0));
-        let heat = ((temp - 50.0) / 45.0).clamp(0.0, 1.0);
-        let body = lerp_color(lerp_color(TRACK(), color, load * 0.5), RED, heat * 0.4);
+        let body = lerp_color(lerp_color(TRACK(), color, load * 0.5), RED, heat(temp) * 0.4);
         p.rect_filled(board, 4.0, body);
         p.rect_stroke(board, 4.0, stroke(1.0, lerp_color(BORDER(), color, load)), egui::StrokeKind::Inside);
         // bracket + connector
@@ -186,8 +201,7 @@ fn gpu_icon(color: Color32, load: f32, temp: f32, vram: f32, fan_pct: Option<f32
 fn cpu_icon(color: Color32, cores: Vec<f32>, util: f32, temp: f32) -> impl Fn(&egui::Painter, Rect, f64) {
     move |p, r, t| {
         let chip = r.shrink(10.0);
-        let heat = ((temp - 50.0) / 45.0).clamp(0.0, 1.0);
-        p.rect_filled(chip, 4.0, lerp_color(TRACK(), RED, heat * 0.35));
+        p.rect_filled(chip, 4.0, lerp_color(TRACK(), RED, heat(temp) * 0.35));
         p.rect_stroke(chip, 4.0, stroke(1.0, lerp_color(BORDER(), color, util)), egui::StrokeKind::Inside);
         // pins
         for i in 0..6 {

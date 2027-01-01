@@ -3,6 +3,7 @@
 //! all moves. The words stay in front: the picture fades towards them, and they get a dark edge.
 
 use std::f32::consts::TAU;
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Shape, Ui, Vec2};
@@ -22,18 +23,29 @@ pub enum Art {
     Card,
 }
 
+/// Where the words of a tile stand. The picture keeps to the other side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Words {
+    Left,
+    /// From this far behind the left edge on.
+    From(f32),
+}
+
+/// A tile with the colour of its maker and of its paper, and how busy the part is, 0 to 1.
+#[derive(Clone, Copy, Debug)]
+pub struct Tile {
+    pub rect: Rect,
+    pub color: Color32,
+    pub ground: Color32,
+    pub load: f32,
+    pub words: Words,
+}
+
 /// How much of the picture is to be seen, 0 to 1, and how far its parts have moved.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Show {
     pub shown: f32,
     turn: f32,
-}
-
-impl Show {
-    /// For a place where words stand over the whole picture.
-    pub fn fainter(self, share: f32) -> Show {
-        Show { shown: self.shown * share, ..self }
-    }
 }
 
 /// Follows the pointer. New pictures are asked for only while there is something to see.
@@ -67,19 +79,17 @@ impl Art {
         }
     }
 
-    /// Draws it on a tile whose paper has the colour `ground`.
-    pub fn draw(self, painter: &Painter, rect: Rect, color: Color32, ground: Color32, load: f32, show: Show) {
+    pub fn draw(self, painter: &Painter, tile: &Tile, show: Show) {
         if show.shown <= 0.0 {
             return;
         }
-        let mut p = painter.with_clip_rect(rect.shrink(1.0).intersect(painter.clip_rect()));
+        let mut p = painter.with_clip_rect(tile.rect.shrink(1.0).intersect(painter.clip_rect()));
         p.multiply_opacity(show.shown);
-        let load = load.clamp(0.0, 1.0);
         match self {
-            Art::Processor => processor(&p, rect, color, ground, load, show.turn),
-            Art::Card => card(&p, rect, color, show.turn),
+            Art::Processor => processor(&p, tile, show.turn),
+            Art::Card => card(&p, tile, show.turn),
         }
-        fade(&p, rect, ground, (rect.width() * 0.78).min(130.0));
+        fade(&p, tile);
     }
 }
 
@@ -97,16 +107,23 @@ fn along(path: &[Pos2], share: f32) -> Pos2 {
 }
 
 fn bright(color: Color32) -> Color32 {
-    lerp_color(color, if dark() { Color32::WHITE } else { Color32::BLACK }, 0.35)
+    if dark() { lerp_color(color, Color32::WHITE, 0.35) } else { lerp_color(color, Color32::BLACK, 0.10) }
 }
 
-fn processor(p: &Painter, rect: Rect, color: Color32, ground: Color32, load: f32, turn: f32) {
+fn processor(p: &Painter, tile: &Tile, turn: f32) {
     const PINS: i32 = 5;
     const CELLS: i32 = 4;
+    let Tile { rect, color, ground, load, words } = *tile;
+    let load = load.clamp(0.0, 1.0);
     let (w, h) = (rect.width(), rect.height());
-    let side = (h * 0.74).min(w * 0.52);
-    // beside the words where the tile is narrow, a little right of the middle where it is wide
-    let x = if w < 220.0 { (w - side * 0.5 - (w * 0.10).max(10.0)).max(w * 0.60) } else { w * 0.60 };
+    let (side, x) = match words {
+        Words::From(x) => ((h * 0.74).min((x - 20.0).max(8.0)), x * 0.5),
+        Words::Left => {
+            let side = (h * 0.74).min(w * 0.52);
+            // beside the words where the tile is narrow, a little right of the middle where it is wide
+            (side, if w < 220.0 { (w - side * 0.5 - (w * 0.10).max(10.0)).max(w * 0.60) } else { w * 0.60 })
+        }
+    };
     let body = Rect::from_center_size(pos2(rect.left() + x, rect.center().y), Vec2::splat(side));
 
     let mut tracks: Vec<Vec<Pos2>> = Vec::new();
@@ -157,48 +174,47 @@ fn processor(p: &Painter, rect: Rect, color: Color32, ground: Color32, load: f32
     }
 }
 
-fn card(p: &Painter, rect: Rect, color: Color32, turn: f32) {
+fn card(p: &Painter, tile: &Tile, turn: f32) {
     const BLADES: i32 = 7;
-    const PARTS: i32 = 4;
+    const PARTS: i32 = 5;
+    let Tile { rect, color, words, .. } = *tile;
     let (w, h) = (rect.width(), rect.height());
-    let high = (h * 0.74).min(w * 0.50);
-    let wide = (w * 0.84).min(high * 3.1);
-    let left = rect.left() + if w < 220.0 { w - wide - 7.0 } else { w * 0.60 - wide / 2.0 };
+    let (left, high, step, fans) = match words {
+        // the first fan stands in front of the words, the others behind them
+        Words::From(x) => {
+            let step = (x - 10.0).max(10.0);
+            (rect.left() + 12.0, (h * 0.74).min(step * 1.12), step, ((w - 20.0) / step).floor().clamp(2.0, 4.0))
+        }
+        Words::Left => {
+            let high = (h * 0.74).min(w * 0.50);
+            let wide = (w * 0.84).min(high * 3.1);
+            let fans = (wide / high / 1.02).round().clamp(1.0, 3.0);
+            (rect.left() + if w < 220.0 { w - wide - 7.0 } else { w * 0.60 - wide / 2.0 }, high, wide / fans, fans)
+        }
+    };
+    let wide = step * fans;
     let board = Rect::from_min_size(pos2(left, rect.center().y - high / 2.0 - 1.0), vec2(wide, high));
-    // the metal that holds it, and the contacts
+    // the metal that holds it, and the contacts, away from the words
     p.rect_filled(Rect::from_min_max(pos2(left - 5.0, board.top() - 3.0), pos2(left - 2.6, board.bottom() + 5.0)), 0.8, color.gamma_multiply(0.6));
-    let mut contact = left + wide * 0.16;
-    while contact < left + wide * 0.62 {
+    let contacts: RangeInclusive<f32> = if words == Words::Left { 0.56..=0.94 } else { 0.06..=0.40 };
+    let mut contact = left + wide * contacts.start();
+    while contact < left + wide * contacts.end() {
         p.rect_filled(Rect::from_min_size(pos2(contact, board.bottom()), vec2(2.2, 3.6)), 0.4, color.gamma_multiply(0.55));
         contact += 3.4;
     }
     p.rect_filled(board, 5.0, color.gamma_multiply(0.12));
     p.rect_stroke(board, 5.0, stroke(1.2, color.gamma_multiply(0.75)), egui::StrokeKind::Inside);
 
-    let fans = (wide / high / 1.02).round().clamp(1.0, 3.0) as i32;
-    let step = wide / fans as f32;
     let radius = (high * 0.41).min(step * 0.44);
-    for fan in 0..fans {
+    for fan in 0..fans as i32 {
         let middle = pos2(left + step * (fan as f32 + 0.5), board.center().y);
         // neighbours turn against each other, as in many cards
-        let angle = turn * 8.0 * if fan % 2 == 0 { 1.0 } else { -1.0 } + fan as f32;
+        let way = if fan % 2 == 0 { 1.0 } else { -1.0 };
         p.circle_stroke(middle, radius, stroke(1.1, color.gamma_multiply(0.65)));
         for blade in 0..BLADES {
-            let from = angle + blade as f32 * TAU / BLADES as f32;
-            let mut mesh = Mesh::default();
-            let ink = color.gamma_multiply(0.36);
-            for part in 0..=PARTS {
-                let share = part as f32 / PARTS as f32;
-                let (out, turned) = (radius * (0.26 + 0.66 * share), from + 0.55 * share);
-                mesh.colored_vertex(middle + out * Vec2::angled(turned), ink);
-                mesh.colored_vertex(middle + out * Vec2::angled(turned + 0.34 + 0.20 * share), ink);
-                if part > 0 {
-                    let at = part as u32 * 2;
-                    mesh.add_triangle(at - 2, at - 1, at);
-                    mesh.add_triangle(at - 1, at + 1, at);
-                }
-            }
-            p.add(Shape::mesh(mesh));
+            let from = turn * 8.0 * way + fan as f32 + blade as f32 * TAU / BLADES as f32;
+            let bow = (0..=PARTS).map(|part| part as f32 / PARTS as f32).map(|share| middle + radius * (0.36 + 0.50 * share) * Vec2::angled(from + 0.62 * share * way));
+            p.add(Shape::line(bow.collect(), stroke(radius * 0.27, color.gamma_multiply(0.40))));
         }
         p.circle_filled(middle, radius * 0.24, color.gamma_multiply(0.75));
         if fan > 0 {
@@ -206,29 +222,44 @@ fn card(p: &Painter, rect: Rect, color: Color32, turn: f32) {
             p.line_segment([pos2(x + 2.0, board.top() + 2.0), pos2(x - 2.0, board.bottom() - 2.0)], stroke(0.9, color.gamma_multiply(0.4)));
         }
     }
-    // a light that runs along the upper edge
-    let head = (turn * 0.5) % 1.3;
-    for part in 0..8 {
-        let share = head - part as f32 * 0.03;
+    edge_light(p, board, color, turn, if words == Words::Left { 0.50..=1.0 } else { 0.0..=0.34 });
+}
+
+/// A light that runs along the upper edge of the board, between these two shares of its width: where the
+/// title stands there is none.
+fn edge_light(p: &Painter, board: Rect, color: Color32, turn: f32, between: RangeInclusive<f32>) {
+    const PIECES: i32 = 8;
+    let head = (turn * 0.9) % 1.5;
+    for piece in 0..PIECES {
+        let share = head - piece as f32 * 0.05;
         if (0.0..=1.0).contains(&share) {
-            let x = left + 4.0 + (wide - 8.0) * share;
-            p.line_segment([pos2(x - 3.0, board.top() + 0.6), pos2(x + 3.0, board.top() + 0.6)], stroke(1.8, bright(color).gamma_multiply(0.9 - 0.1 * part as f32)));
+            let at = between.start() + (between.end() - between.start()) * share;
+            let x = board.left() + 5.0 + (board.width() - 10.0) * at;
+            p.line_segment([pos2(x - 2.0, board.top() + 0.6), pos2(x + 2.0, board.top() + 0.6)], stroke(1.8, bright(color).gamma_multiply(0.9 - 0.1 * piece as f32)));
         }
     }
 }
 
-/// The paper comes back towards the left edge, where the words stand, up to the point `until`.
-fn fade(p: &Painter, rect: Rect, ground: Color32, until: f32) {
+/// The paper comes back where the words stand.
+fn fade(p: &Painter, tile: &Tile) {
     const STEPS: u32 = 24;
     const MOST: f32 = 0.86;
+    let (rect, wide) = (tile.rect, tile.rect.width());
+    // where the paper is whole, and where nothing of it is left
+    let (whole, gone) = match tile.words {
+        Words::Left => (0.0, (wide * 0.78).min(130.0)),
+        Words::From(x) => (x + 26.0, x - 26.0),
+    };
+    let (from, to) = if gone > whole { (0.5, gone) } else { (gone.max(0.5), wide - 0.5) };
     let mut mesh = Mesh::default();
     for step in 0..=STEPS {
-        let x = (until * step as f32 / STEPS as f32).max(0.5);
-        let left = 1.0 - step as f32 / STEPS as f32;
-        let strength = (left * left * (3.0 - 2.0 * left) * 1.6).min(1.0) * MOST;
+        let x = from + (to - from) * step as f32 / STEPS as f32;
+        let share = ((x - gone) / (whole - gone)).clamp(0.0, 1.0);
+        let strength = (share * share * (3.0 - 2.0 * share) * 1.6).min(1.0) * MOST;
         // the corners of the tile stay round
-        let inset = if x < CORNER { CORNER - (CORNER * CORNER - (CORNER - x) * (CORNER - x)).sqrt() } else { 0.0 } + 1.0;
-        let ink = ground.gamma_multiply(strength);
+        let edge = CORNER - x.min(wide - x).clamp(0.0, CORNER);
+        let inset = CORNER - (CORNER * CORNER - edge * edge).sqrt() + 1.0;
+        let ink = tile.ground.gamma_multiply(strength);
         mesh.colored_vertex(pos2(rect.left() + x, rect.top() + inset), ink);
         mesh.colored_vertex(pos2(rect.left() + x, rect.bottom() - inset), ink);
         if step > 0 {
@@ -238,6 +269,13 @@ fn fade(p: &Painter, rect: Rect, ground: Color32, until: f32) {
         }
     }
     p.add(Shape::mesh(mesh));
+}
+
+/// For what makes room while the picture is there.
+pub fn pale(painter: &Painter, show: Show) -> Painter {
+    let mut pale = painter.clone();
+    pale.multiply_opacity(1.0 - show.shown);
+    pale
 }
 
 /// The title of a tile with a picture has the colour of its maker.
@@ -280,14 +318,16 @@ mod tests {
     /// At every size a picture is drawn, and nothing of it is painted outside of the tile.
     #[test]
     fn a_picture_stays_on_its_tile() {
-        for art in [Art::Processor, Art::Card] {
-            for size in [vec2(30.0, 16.0), vec2(92.0, 52.0), vec2(164.0, 66.0), vec2(300.0, 66.0), vec2(150.0, 150.0), vec2(520.0, 90.0)] {
+        let sizes = [vec2(30.0, 16.0), vec2(92.0, 52.0), vec2(164.0, 66.0), vec2(300.0, 66.0), vec2(150.0, 150.0), vec2(520.0, 90.0)];
+        let ways = [Words::Left, Words::From(30.0), Words::From(74.0)];
+        for (art, words) in ways.iter().flat_map(|words| [(Art::Processor, *words), (Art::Card, *words)]) {
+            for size in sizes {
                 let (mut parts, mut outside) = (0, Vec::new());
                 let _ = egui::Context::default().run(Default::default(), |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let tile = Rect::from_min_size(ui.cursor().min, size);
                         let first = ui.painter().add(Shape::Noop);
-                        art.draw(ui.painter(), tile, BLUE, CARD(), 0.7, Show { shown: 1.0, turn: 3.3 });
+                        art.draw(ui.painter(), &Tile { rect: tile, color: BLUE, ground: CARD(), load: 0.7, words }, Show { shown: 1.0, turn: 3.3 });
                         let mut index = 0;
                         (parts, outside) = (0, Vec::new());
                         ui.painter().for_each_shape(|clipped| {
@@ -302,7 +342,7 @@ mod tests {
                         });
                     });
                 });
-                assert!(parts > 12 && outside.is_empty(), "{art:?} at {size:?}: {parts} parts, outside {outside:?}");
+                assert!(parts > 12 && outside.is_empty(), "{art:?} {words:?} at {size:?}: {parts} parts, outside {outside:?}");
             }
         }
     }

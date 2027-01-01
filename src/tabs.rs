@@ -482,7 +482,7 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
         ground = lerp_color(ground, chip.color, tile_art::TINT);
         painter.rect_filled(rect, 8.0, chip.color.gamma_multiply(tile_art::TINT));
         show = tile_art::follow(ui, id, response.contains_pointer(), load);
-        art.draw(painter, rect, chip.color, ground, load, show);
+        art.draw(painter, &tile_art::Tile { rect, color: chip.color, ground, load, words: tile_art::Words::Left }, show);
         let edge = Rect::from_min_max(pos2(rect.left(), rect.top() + 8.0), pos2(rect.left() + 3.0, rect.bottom() - 8.0));
         painter.rect_stroke(rect, 8.0, stroke(1.0, lerp_color(CARD_BORDER(), chip.color, 0.35)), egui::StrokeKind::Inside);
         painter.rect_filled(edge, 1.5, chip.color);
@@ -493,6 +493,9 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     let brighter = |color: Color32, most: f32| lerp_color(color, TEXT(), most * show.shown);
     let write = |p: &egui::Painter, at: egui::Pos2, text: String, font: FontId, color: Color32| tile_art::words(p, at, text, font, color, ground, show);
     let h = rect.height();
+    // whether everything there is to say stands on the tile, and whole
+    let told = std::cell::Cell::new(h >= 64.0);
+    let compare = |shown: &str, full: &str| told.set(told.get() && shown == full);
     // the curve stands beside the words; a tall tile has room for it below them, over the whole width,
     // and a narrow one has none: the words take the width, the bar the bottom edge
     let (narrow, tall) = (rect.width() < 124.0, h >= 94.0);
@@ -511,6 +514,7 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     if titled {
         let ink = if art.is_some() { tile_art::title_ink(chip.color, show) } else { MUTED() };
         let (title, title_font) = fit_text(&text_painter, &chip.title, 9.5, 8.5, text_area.width() - 9.0, ink);
+        compare(&title, &chip.title);
         write(&text_painter, pos2(rect.left() + 9.0, rect.top() + 9.0), title, title_font, ink);
     }
     let x = rect.left() + 9.0;
@@ -565,12 +569,14 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
             };
             let max_w = (text_area.width() - 10.0).max(20.0);
             let (value, value_font) = fit_text(&text_painter, &chip.value, font, 11.0, max_w, TEXT());
+            compare(&value, &chip.value);
             write(&text_painter, pos2(x, rect.top() + y1), value, value_font, TEXT());
             let caption = |y: f32, text: &str, color: Color32| {
                 // under the sparkline (and its bar) the caption may run the full width
                 let below = rect.top() + y - 6.0 > spark_bottom + 12.0;
                 let (p, w) = if below { (&wide_painter, wide_w) } else { (&text_painter, max_w) };
                 let (shown, font) = fit_text(p, text, 9.5, 8.0, w, color);
+                compare(&shown, text);
                 write(p, pos2(x, rect.top() + y), shown, font, color);
             };
             if h >= 64.0 {
@@ -588,9 +594,7 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     };
     if beside || tall {
         // the curve makes room for the picture
-        let mut painter = painter.clone();
-        painter.multiply_opacity(1.0 - show.shown);
-        let painter = &painter;
+        let painter = &tile_art::pale(painter, show);
         sparkline_in(painter, spark_rect, &chip.spark, chip.spark_max, chip.color, chip.spark.len().max(90), true);
         if let Some(pair) = &chip.pair {
             sparkline_in(painter, spark_rect, &pair.spark2, chip.spark_max, pair.color2, pair.spark2.len().max(90), false);
@@ -605,6 +609,8 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
         } else {
             Rect::from_min_max(pos2(rect.right() - spark_w - 6.0, spark_rect.bottom() + 6.0), pos2(rect.right() - 7.0, spark_rect.bottom() + 11.0))
         };
+        // so does the bar, unless it is the lower edge of the tile
+        let painter = &if narrow { painter.clone() } else { tile_art::pale(painter, show) };
         painter.rect_filled(bar, 2.0, TRACK());
         let fill = Rect::from_min_size(bar.min, vec2((bar.width() * f).max(2.0), bar.height()));
         painter.rect_filled(fill, 2.0, chip.color);
@@ -617,6 +623,10 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
             painter.rect_filled(glow.intersect(fill), 2.0, Color32::WHITE.gamma_multiply(0.35));
             crate::theme::anim_tick(ui.ctx());
         }
+    }
+    // over a picture a second copy of the same words would only be in the way
+    if art.is_some() && told.get() {
+        return;
     }
     let hover = match &chip.pair {
         Some(pair) => format!("{}\ndown {}\nup {}\n{}\n{}", chip.title, chip.value, pair.value2, chip.line1, chip.line2),
@@ -1307,7 +1317,7 @@ fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
                     used.map(|u| format!("{:.2} GiB", u as f64 / GIB)).unwrap_or_else(dash),
                     "gpu0.vram",
                     (total as f64 / GIB) as f32,
-                    BLUE,
+                    PURPLE,
                 ),
             );
             if let Some(n) = &gpu.nvml {
