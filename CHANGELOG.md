@@ -1,5 +1,15 @@
 # What is new
 
+## 0.16.0 - 2027-01-02
+
+Every part of the PC comes up behind its tile.
+
+### New
+
+- **Point at a tile, and its part moves behind the numbers**, now for all of them and no longer only for processor and graphics card: a memory module that is lit as far as it is full, an SSD with data on its lanes or a hard disk with its platter and arm, a turning globe with what is loaded in green and what is sent in blue, a battery that fills or empties, the current from the wall, a screen for the FPS, a tray for the data of the day, and the list of what runs. The busier a part is, the faster it moves
+- **The same in the lists of programs:** memory, GPU memory, disk and network have their picture behind the number, as CPU and GPU had before. Each moves as fast as that program uses it
+- Every tile has the colour of its part, so that you find memory, drive or network without reading
+
 ## 0.15.0 - 2027-01-02
 
 See your other PCs from anywhere.

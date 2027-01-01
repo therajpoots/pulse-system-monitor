@@ -195,7 +195,7 @@ pub fn internet(p: &Painter, tile: &Tile, turn: f32) {
 
 /// A battery as full as it is. While it is charged, energy runs in along its line; while it is used, it runs out.
 pub fn battery(p: &Painter, tile: &Tile, turn: f32) {
-    const PARTS: u32 = 10;
+    const PARTS: u32 = 16;
     let Tile { rect, color, load, second, ground, .. } = *tile;
     let body = stage(tile, 1.75);
     let high = body.height();
@@ -210,9 +210,12 @@ pub fn battery(p: &Painter, tile: &Tile, turn: f32) {
     let inner = body.shrink(high * 0.11);
     let (level, ink) = (inner.left() + inner.width() * load.clamp(0.04, 1.0), color.gamma_multiply(0.62));
     let mut full = Mesh::default();
+    let mut surface = Vec::new();
     for part in 0..=PARTS {
-        let y = inner.top() + inner.height() * part as f32 / PARTS as f32;
-        let x = (level + high * 0.045 * (turn * 5.0 + part as f32 * 0.8).sin()).clamp(inner.left() + 0.5, inner.right());
+        let share = part as f32 / PARTS as f32;
+        let y = inner.top() + inner.height() * share;
+        let x = (level + high * 0.035 * (turn * 5.0 + share * TAU).sin()).clamp(inner.left() + 0.5, inner.right());
+        surface.push(pos2(x, y));
         full.colored_vertex(pos2(inner.left(), y), ink);
         full.colored_vertex(pos2(x, y), ink);
         if part > 0 {
@@ -222,6 +225,7 @@ pub fn battery(p: &Painter, tile: &Tile, turn: f32) {
         }
     }
     p.add(Shape::mesh(full));
+    p.add(Shape::line(surface, stroke(1.6, bright(color).gamma_multiply(0.8))));
     for quarter in 1..4 {
         let x = inner.left() + inner.width() * quarter as f32 / 4.0;
         p.line_segment([pos2(x, inner.top()), pos2(x, inner.bottom())], stroke(1.2, ground.gamma_multiply(0.75)));
