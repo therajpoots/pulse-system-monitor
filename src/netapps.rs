@@ -24,6 +24,7 @@ use crate::table::{numbers, unless_zero, words, Clicks, Column, Pen, Sort, Table
 use crate::tabs::{anim, TabCtx, TabState};
 use crate::tabs_processes::nothing_to_show;
 use crate::theme::*;
+use crate::tile_art::{of_speed, Art};
 use crate::trust::{self, Seal};
 use crate::widgets::*;
 use crate::{owners, zoom};
@@ -258,11 +259,7 @@ impl App {
             None => pen.colored(NOTHING, DIM()),
         }
         for (bps, color) in [(self.down, GREEN), (self.up, BLUE)] {
-            if bps < 1.0 {
-                pen.colored_number(NOTHING, DIM());
-            } else {
-                pen.colored_number(&fmt_net_rate(bps), color);
-            }
+            pen.part(Art::Internet, &if bps < 1.0 { NOTHING.to_owned() } else { fmt_net_rate(bps) }, of_speed(bps) * 100.0, 300.0, color);
         }
         let bytes = self.bytes();
         pen.number(&unless_zero(bytes.received as f64, || fmt_bytes(bytes.received)));

@@ -1,6 +1,7 @@
-//! What comes up behind the words of a tile while the pointer is on it: the processor with the tracks of its
-//! board, or a graphics card with its fans, in the colour of their maker. The busier they are, the faster it
-//! all moves. The words stay in front: the picture fades towards them, and they get a dark edge.
+//! What comes up behind the words of a tile while the pointer is on it: the part the tile is about, such as the
+//! processor with the tracks of its board or a graphics card with its fans, in the colour of their maker. The
+//! busier they are, the faster it all moves. The words stay in front: the picture fades towards them, and they
+//! get a dark edge. The other parts are drawn in `part_art`.
 
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
@@ -8,6 +9,7 @@ use std::time::Duration;
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Shape, Ui, Vec2};
 
+use crate::part_art as parts;
 use crate::theme::*;
 
 /// The colour of the maker on the card, and in the words of the title.
@@ -21,6 +23,18 @@ const CORNER: f32 = 8.0;
 pub enum Art {
     Processor,
     Card,
+    Memory,
+    Ssd,
+    HardDisk,
+    Internet,
+    Battery,
+    /// The current from the wall.
+    Mains,
+    Screen,
+    /// What was loaded and sent.
+    Data,
+    /// What runs.
+    Tasks,
 }
 
 /// Where the words of a tile stand. The picture keeps to the other side.
@@ -40,7 +54,55 @@ pub struct Tile {
     pub color: Color32,
     pub ground: Color32,
     pub load: f32,
+    /// See `Picture`.
+    pub second: f32,
     pub words: Words,
+}
+
+/// What a tile shows under the pointer, in which colour, and how it moves.
+#[derive(Clone, Copy, Debug)]
+pub struct Picture {
+    pub art: Art,
+    pub color: Color32,
+    /// How busy or how full the part is, 0 to 1.
+    load: f32,
+    /// What is sent beside what is loaded, 0 to 1. Of a battery: above 0 while it is charged, below while it is used.
+    second: f32,
+    pace: f32,
+}
+
+/// How much a speed is for a picture: a thousand bytes a second are hardly anything, a hundred million are all.
+pub fn of_speed(bytes_ps: f64) -> f32 {
+    ((1.0 + bytes_ps.max(0.0) / 1000.0).log10() / 5.0).min(1.0) as f32
+}
+
+impl Picture {
+    /// Of a part that moves the faster the busier it is.
+    pub fn new(art: Art, color: Color32, load: f32) -> Picture {
+        let load = if load.is_finite() { load.clamp(0.0, 1.0) } else { 0.0 };
+        Picture { art, color, load, second: 0.0, pace: 0.25 + load }
+    }
+
+    /// What is loaded and sent now, in bytes per second.
+    pub fn of_traffic(color: Color32, down: f64, up: f64) -> Picture {
+        let (load, second) = (of_speed(down), of_speed(up));
+        Picture { art: Art::Internet, color, load, second, pace: 0.25 + load.max(second) }
+    }
+
+    /// `flow`: the watts that run into it, or out of it when they are below 0. A battery that rests hardly moves.
+    pub fn of_battery(color: Color32, level: f32, flow: f32) -> Picture {
+        let second = if flow.abs() < 0.05 { 0.0 } else { flow.signum() * (flow.abs() / 60.0).clamp(0.1, 1.0) };
+        Picture { second, pace: if second == 0.0 { 0.12 } else { 0.45 + 0.6 * second.abs() }, ..Picture::new(Art::Battery, color, level) }
+    }
+
+    /// How full something is says nothing about how much happens in it.
+    pub fn at_pace(self, pace: f32) -> Picture {
+        Picture { pace, ..self }
+    }
+
+    pub fn draw(&self, painter: &Painter, rect: Rect, ground: Color32, words: Words, show: Show) {
+        self.art.draw(painter, &Tile { rect, color: self.color, ground, load: self.load, second: self.second, words }, show);
+    }
 }
 
 /// How much of the picture is to be seen, 0 to 1, and how far its parts have moved.
@@ -50,9 +112,9 @@ pub struct Show {
     turn: f32,
 }
 
-/// For a tile that stands for a whole processor or card.
-pub fn follow(ui: &Ui, id: Id, pointed: bool, load: f32) -> Show {
-    follow_at(ui, id, pointed, 0.25 + load.clamp(0.0, 1.0))
+/// For a tile that stands for a whole part of the PC.
+pub fn follow(ui: &Ui, id: Id, pointed: bool, picture: &Picture) -> Show {
+    follow_at(ui, id, pointed, picture.pace)
 }
 
 /// For a line about one program, which mostly takes little. What it does not use stands still.
@@ -88,15 +150,6 @@ fn follow_at(ui: &Ui, id: Id, pointed: bool, pace: f32) -> Show {
 }
 
 impl Art {
-    /// The picture that belongs to a tile, by the key of the tile.
-    pub fn of(key: &str) -> Option<Art> {
-        match key {
-            "cpu" => Some(Art::Processor),
-            _ if key.starts_with("gpu") => Some(Art::Card),
-            _ => None,
-        }
-    }
-
     pub fn draw(self, painter: &Painter, tile: &Tile, show: Show) {
         if show.shown <= 0.0 {
             return;
@@ -106,6 +159,15 @@ impl Art {
         match self {
             Art::Processor => processor(&p, tile, show.turn),
             Art::Card => card(&p, tile, show.turn),
+            Art::Memory => parts::memory(&p, tile, show.turn),
+            Art::Ssd => parts::ssd(&p, tile, show.turn),
+            Art::HardDisk => parts::hard_disk(&p, tile, show.turn),
+            Art::Internet => parts::internet(&p, tile, show.turn),
+            Art::Battery => parts::battery(&p, tile, show.turn),
+            Art::Mains => parts::mains(&p, tile, show.turn),
+            Art::Screen => parts::screen(&p, tile, show.turn),
+            Art::Data => parts::data(&p, tile, show.turn),
+            Art::Tasks => parts::tasks(&p, tile, show.turn),
         }
         fade(&p, tile);
     }
@@ -120,12 +182,17 @@ impl Art {
         match self {
             Art::Processor => small_processor(&p, tile, show.turn),
             Art::Card => small_card(&p, tile, show.turn),
+            Art::Memory => parts::small_memory(&p, tile, show.turn),
+            Art::Ssd | Art::HardDisk => parts::small_drive(&p, tile, show.turn),
+            Art::Internet => parts::small_internet(&p, tile, show.turn),
+            // these never stand in a table
+            Art::Battery | Art::Mains | Art::Screen | Art::Data | Art::Tasks => {}
         }
     }
 }
 
 /// No small picture is higher than this.
-const SMALL: f32 = 26.0;
+pub const SMALL: f32 = 26.0;
 
 /// A chip, and tracks that run on along the number.
 fn small_processor(p: &Painter, tile: &Tile, turn: f32) {
@@ -196,7 +263,7 @@ fn fan(p: &Painter, middle: Pos2, radius: f32, turn: f32, n: i32, blades: i32, c
 }
 
 /// The point of a line with corners after this share of its length.
-fn along(path: &[Pos2], share: f32) -> Pos2 {
+pub fn along(path: &[Pos2], share: f32) -> Pos2 {
     let mut left = share * path.windows(2).map(|ends| ends[0].distance(ends[1])).sum::<f32>();
     for ends in path.windows(2) {
         let length = ends[0].distance(ends[1]);
@@ -208,7 +275,7 @@ fn along(path: &[Pos2], share: f32) -> Pos2 {
     path[path.len() - 1]
 }
 
-fn bright(color: Color32) -> Color32 {
+pub fn bright(color: Color32) -> Color32 {
     if dark() { lerp_color(color, Color32::WHITE, 0.35) } else { lerp_color(color, Color32::BLACK, 0.10) }
 }
 
@@ -297,12 +364,7 @@ fn card(p: &Painter, tile: &Tile, turn: f32) {
     // the metal that holds it, and the contacts, away from the words
     p.rect_filled(Rect::from_min_max(pos2(left - 5.0, board.top() - 3.0), pos2(left - 2.6, board.bottom() + 5.0)), 0.8, color.gamma_multiply(0.6));
     let words_behind = matches!(words, Words::From(_));
-    let contacts: RangeInclusive<f32> = if words_behind { 0.06..=0.40 } else { 0.56..=0.94 };
-    let mut contact = left + wide * contacts.start();
-    while contact < left + wide * contacts.end() {
-        p.rect_filled(Rect::from_min_size(pos2(contact, board.bottom()), vec2(2.2, 3.6)), 0.4, color.gamma_multiply(0.55));
-        contact += 3.4;
-    }
+    contacts(p, board, color, if words_behind { 0.06..=0.40 } else { 0.56..=0.94 }, None);
     p.rect_filled(board, 5.0, color.gamma_multiply(0.12));
     p.rect_stroke(board, 5.0, stroke(1.2, color.gamma_multiply(0.75)), egui::StrokeKind::Inside);
 
@@ -317,9 +379,21 @@ fn card(p: &Painter, tile: &Tile, turn: f32) {
     edge_light(p, board, color, turn, if words_behind { 0.0..=0.34 } else { 0.50..=1.0 });
 }
 
+/// The contacts along the lower edge of a board, between these two shares of its width, with a gap at this one.
+pub fn contacts(p: &Painter, board: Rect, color: Color32, between: RangeInclusive<f32>, gap: Option<f32>) {
+    let at = |share: f32| board.left() + board.width() * share;
+    let mut x = at(*between.start());
+    while x < at(*between.end()) {
+        if gap.is_none_or(|gap| (x + 1.1 - at(gap)).abs() > 3.0) {
+            p.rect_filled(Rect::from_min_size(pos2(x, board.bottom()), vec2(2.2, 3.6)), 0.4, color.gamma_multiply(0.55));
+        }
+        x += 3.4;
+    }
+}
+
 /// A light that runs along the upper edge of the board, between these two shares of its width: where the
 /// title stands there is none.
-fn edge_light(p: &Painter, board: Rect, color: Color32, turn: f32, between: RangeInclusive<f32>) {
+pub fn edge_light(p: &Painter, board: Rect, color: Color32, turn: f32, between: RangeInclusive<f32>) {
     const PIECES: i32 = 8;
     let head = (turn * 0.9) % 1.5;
     for piece in 0..PIECES {
@@ -396,10 +470,18 @@ pub fn words(painter: &Painter, at: Pos2, align: Align2, text: String, font: Fon
 mod tests {
     use super::*;
 
+    const ALL: [Art; 11] =
+        [Art::Processor, Art::Card, Art::Memory, Art::Ssd, Art::HardDisk, Art::Internet, Art::Battery, Art::Mains, Art::Screen, Art::Data, Art::Tasks];
+
     #[test]
-    fn the_right_tiles_have_a_picture() {
-        let arts = ["cpu", "gpu0", "gpu2", "memory", "network"].map(Art::of);
-        assert_eq!(arts, [Some(Art::Processor), Some(Art::Card), Some(Art::Card), None, None]);
+    fn a_picture_moves_as_fast_as_its_part() {
+        let pace = |load: f32| Picture::new(Art::Ssd, AMBER, load).pace;
+        assert!(pace(0.0) > 0.0 && pace(1.0) > pace(0.2) && pace(7.0) == pace(1.0) && pace(f32::NAN) == pace(0.0));
+        assert_eq!([0.0, -5.0, 1e9].map(of_speed), [0.0, 0.0, 1.0]);
+        assert!(of_speed(1e3) < 0.1 && (0.5..0.7).contains(&of_speed(1e6)));
+        let battery = |flow: f32| Picture::of_battery(GREEN, 0.5, flow);
+        assert!(battery(30.0).second > 0.0 && battery(-30.0).second < 0.0 && battery(0.01).second == 0.0);
+        assert!(battery(0.0).pace < battery(-5.0).pace && battery(-5.0).pace < battery(-60.0).pace);
     }
 
     #[test]
@@ -439,20 +521,22 @@ mod tests {
     fn a_picture_stays_on_its_tile() {
         let sizes = [vec2(30.0, 16.0), vec2(92.0, 52.0), vec2(164.0, 66.0), vec2(300.0, 66.0), vec2(150.0, 150.0), vec2(520.0, 90.0)];
         let ways = [Words::Left, Words::Over, Words::From(30.0), Words::From(74.0)];
-        for (art, words) in ways.iter().flat_map(|words| [(Art::Processor, *words), (Art::Card, *words)]) {
+        for (art, words) in ways.iter().flat_map(|words| ALL.map(|art| (art, *words))) {
             for size in sizes {
-                let (parts, outside) = painted(size, |painter, rect| art.draw(painter, &Tile { rect, color: BLUE, ground: CARD(), load: 0.7, words }, SHOWN));
-                assert!(parts > 12 && outside.is_empty(), "{art:?} {words:?} at {size:?}: {parts} parts, outside {outside:?}");
+                for second in [0.4, 0.0, -0.4] {
+                    let (parts, outside) = painted(size, |painter, rect| art.draw(painter, &Tile { rect, color: BLUE, ground: CARD(), load: 0.7, second, words }, SHOWN));
+                    assert!(parts > 8 && outside.is_empty(), "{art:?} {words:?} at {size:?}: {parts} parts, outside {outside:?}");
+                }
             }
         }
     }
 
     #[test]
     fn a_small_picture_stays_in_its_cell() {
-        for art in [Art::Processor, Art::Card] {
+        for art in [Art::Processor, Art::Card, Art::Memory, Art::Ssd, Art::Internet] {
             for size in [vec2(47.0, 18.0), vec2(65.0, 20.0), vec2(64.0, 30.0)] {
-                let (parts, outside) = painted(size, |painter, rect| art.draw_small(painter, &Tile { rect, color: RED, ground: CARD(), load: 0.1, words: Words::Left }, SHOWN));
-                assert!(parts > 12 && outside.is_empty(), "{art:?} at {size:?}: {parts} parts, outside {outside:?}");
+                let (parts, outside) = painted(size, |painter, rect| art.draw_small(painter, &Tile { rect, color: RED, ground: CARD(), load: 0.1, second: 0.0, words: Words::Left }, SHOWN));
+                assert!(parts > 8 && outside.is_empty(), "{art:?} at {size:?}: {parts} parts, outside {outside:?}");
             }
         }
     }

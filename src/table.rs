@@ -338,8 +338,8 @@ impl Pen<'_> {
         self.digits(text, ink, (share > 0.0).then(|| color.gamma_multiply(tint(share))));
     }
 
-    /// A `share` for what a program takes of the processor or of a graphics card, in percent; `full` of it
-    /// gives the whole colour. While the pointer is on the line, the part itself comes up behind the number.
+    /// A `share` for what a program takes of a part of the PC, in percent; `full` of it gives the whole colour.
+    /// While the pointer is on the line, the part itself comes up behind the number.
     pub fn part(&mut self, art: Art, text: &str, percent: f32, full: f32, color: Color32) {
         let (share, load) = (percent / full, percent / 100.0);
         let show = tile_art::follow_line(self.ui, self.id().with(art), self.near, load);
@@ -351,7 +351,7 @@ impl Pen<'_> {
             painter.rect_filled(inner, 4.0, color.gamma_multiply(tinted));
         }
         let ground = lerp_color(CARD().to_opaque(), color, tinted);
-        art.draw_small(painter, &Tile { rect: inner, color, ground, load, words: Words::Left }, show);
+        art.draw_small(painter, &Tile { rect: inner, color, ground, load, second: 0.0, words: Words::Left }, show);
         let (text, font) = fit_mono(painter, text, 11.0, 8.5, cell.width() - PAD - 4.0, ink);
         let (at, align) = stand(cell, right);
         tile_art::words(painter, at, align, text, font, ink, ground, show);

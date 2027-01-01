@@ -130,6 +130,7 @@ mod optimize;
 mod outage;
 mod overlay;
 mod owners;
+mod part_art;
 mod peers;
 mod plot;
 mod privacy;
