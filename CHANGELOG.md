@@ -1,5 +1,25 @@
 # What is new
 
+## 0.14.0 - 2027-01-01
+
+Processor and graphics card are told apart at a glance.
+
+### New
+
+- **The colours of the makers.** The processor is blue when Intel has made it and red when it is from AMD; the graphics card is green for NVIDIA, blue for Intel and red for AMD. Tiles, dials, graphs, lists, the overlay over games, the widget, the number next to the clock and the cards of *My PCs* all use them, so that you see which part is meant before you have read a word. Where both parts are from one maker, the card has the lighter tone in graphs that show both
+- **Point at a tile, and its part comes up behind the numbers:** the processor with the tracks of its board, or the graphics card with its fans. The busier it is, the faster it moves. The picture fades towards the words, and the words get brighter and a dark edge, so that they stay in front
+- **The same in the list of processes:** point at a program, and a small processor comes up in its CPU cell and a card with three fans in its GPU cell. Each moves as fast as that program uses it, and stands still when it does not. The headings of both columns have it too, and so have the programs on a graphics card, the heaviest programs and the FPS page
+- **The graphics card has a sign of its own:** two fans on a board. Until now it had the same chip as the processor
+
+### Better
+
+- **GPU no longer reads like CPU.** The G in the letters of Pulse had no bar and looked like a C; now it has a clear one
+- Memory is purple on every page, because blue belongs to the processor
+
+### Fixed
+
+- A card like *AMD Radeon RX 7800 XT* had only a dot as its sign, and a processor like *Ryzen 7 5800H with Radeon Graphics* got the sign of a graphics card
+
 ## 0.13.1 - 2027-01-01
 
 The search finds every running program.

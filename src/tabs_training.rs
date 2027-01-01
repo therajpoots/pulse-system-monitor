@@ -7,6 +7,7 @@ use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichTex
 
 use crate::awake::{self, Phase};
 use crate::batteryrest;
+use crate::brand;
 use crate::engine::{self, Services, UiCmd};
 use crate::icons::{self, Icon};
 use crate::plot::{short, Across, Line, Plot};
@@ -244,7 +245,7 @@ fn live_hero(ui: &mut Ui, cx: &TabCtx, live: &Live, running: &[(u64, String, boo
         if width > 420.0 {
             match done {
                 Some(done) => ring(ui, "done", size, done as f32, accent(), &format!("{:.0} %", done * 100.0), "of the run"),
-                None => ring(ui, "load", size, load.unwrap_or(0.0) / 100.0, NV_GREEN, &opt_pct(load), "GPU load"),
+                None => ring(ui, "load", size, load.unwrap_or(0.0) / 100.0, brand::card(0), &opt_pct(load), "GPU load"),
             }
             ui.add_space(4.0);
         }
@@ -366,7 +367,7 @@ fn tiles(r: &Record, set: &UserSettings, now: f64) -> Vec<(String, &'static str,
     let mut out: Vec<(String, &str, Color32, String)> = Vec::new();
     out.push((fmt_duration(r.seconds(now)), "running time", BLUE, "From the start of the program to its end.".to_owned()));
     if let Some(load) = r.load.get() {
-        out.push((format!("{load:.0} %"), "average GPU load", NV_GREEN, "Average over the time Pulse measured this job.".to_owned()));
+        out.push((format!("{load:.0} %"), "average GPU load", brand::card(0), "Average over the time Pulse measured this job.".to_owned()));
     }
     if r.peak_vram > 0 {
         let of = r.vram_pct().map(|pct| format!(" That is {pct:.0} % of {}.", fmt_bytes(r.vram_total))).unwrap_or_default();
@@ -518,7 +519,7 @@ fn load_plot(ui: &mut Ui, id: Id, r: &Record, height: f32) {
     let end = r.watched_from + r.watched_s;
     let first = if r.ended == 0.0 || (end - r.ended).abs() < 120.0 { (r.watched_from - r.started).max(0.0) } else { 0.0 };
     let line = |index: usize, convert: &dyn Fn(f32) -> f32| -> Vec<(f64, f64)> { r.curve.iter().enumerate().map(|(i, p)| (first + (i as f64 + 0.5) * step, convert(p[index]) as f64)).collect() };
-    let mut lines = vec![Line::new("load", NV_GREEN, line(0, &|v| v), "%").decimals(0).area(), Line::new("GPU memory", PURPLE, line(1, &|v| v), "%").decimals(0)];
+    let mut lines = vec![Line::new("load", brand::card(0), line(0, &|v| v), "%").decimals(0).area(), Line::new("GPU memory", PURPLE, line(1, &|v| v), "%").decimals(0)];
     if r.temp.get().is_some() {
         let hot = fahrenheit();
         let convert = move |c: f32| if hot { c * 1.8 + 32.0 } else { c };
@@ -924,7 +925,7 @@ fn run_row(ui: &mut Ui, r: &Record, mark: Option<(&str, Color32)>, now: f64, utc
     if rect.width() > 380.0 && r.curve.len() > 2 {
         let graph = Rect::from_min_max(pos2(right - 92.0, rect.top() + 9.0), pos2(right, rect.bottom() - 9.0));
         let load: Vec<f32> = r.curve.iter().map(|p| p[0]).collect();
-        sparkline_in(painter, graph, &load, 100.0, NV_GREEN, load.len(), false);
+        sparkline_in(painter, graph, &load, 100.0, brand::card(0), load.len(), false);
         right -= 104.0;
     }
     let left = rect.left() + 15.0;

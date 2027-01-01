@@ -1,6 +1,7 @@
 //! How a PC does, in a few numbers: what one Pulse tells another about its PC, and what the page with all
 //! PCs shows of each. Names of programs are in it, but no files, no addresses and no websites.
 
+use crate::brand::Maker;
 use crate::diagnostics::{Finding, Severity};
 use crate::json::{json_string, Json};
 use crate::snapshot::{Snapshot, StaticInfo};
@@ -24,6 +25,8 @@ pub struct Card {
     pub total: u64,
     pub celsius: Option<f32>,
     pub watts: Option<f32>,
+    /// Not every short name says it: "T1200".
+    pub maker: Maker,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -88,6 +91,7 @@ impl Vitals {
                 total,
                 celsius: tabs::gpu_temp(gpu),
                 watts: gpu.nvml.as_ref().and_then(|n| n.power_w),
+                maker: Maker::of_card(gpu.vendor_id, &gpu.name),
             }
         });
         let drives = snap.volumes.iter().filter(|v| win::is_volume(&v.name)).filter_map(|v| {
@@ -145,7 +149,7 @@ impl Vitals {
         let number = |value: Option<f64>| value.filter(|v| v.is_finite()).map_or("null".to_owned(), |v| format!("{:.2}", v).trim_end_matches('0').trim_end_matches('.').to_owned());
         let small = |value: Option<f32>| number(value.map(f64::from));
         let list = |items: Vec<String>| format!("[{}]", items.join(","));
-        let cards = self.cards.iter().map(|c| format!("[{},{},{},{},{},{}]", json_string(&c.name), small(c.load), c.used, c.total, small(c.celsius), small(c.watts)));
+        let cards = self.cards.iter().map(|c| format!("[{},{},{},{},{},{},{}]", json_string(&c.name), small(c.load), c.used, c.total, small(c.celsius), small(c.watts), json_string(c.maker.word())));
         let drives = self.drives.iter().map(|d| format!("[{},{},{}]", json_string(&d.name), d.free, d.total));
         let programs = self.programs.iter().map(|p| format!("[{},{},{},{}]", json_string(&p.name), small(Some(p.cpu)), small(Some(p.gpu)), p.memory));
         let findings = self.findings.iter().map(|(level, title, text)| format!("[{level},{},{}]", json_string(title), json_string(text)));
@@ -215,6 +219,8 @@ impl Vitals {
                     total: amount(c.get(3)) as u64,
                     celsius: number(c.get(4)).map(|n| n as f32),
                     watts: number(c.get(5)).map(|n| n as f32),
+                    // an older Pulse does not say it
+                    maker: Maker::of_card(0, &format!("{} {}", word(c.get(6)), word(c.first()))),
                 })
                 .collect(),
             drives: items("drives", DRIVES).map(|d| Drive { name: word(d.first()), free: amount(d.get(1)) as u64, total: amount(d.get(2)) as u64 }).collect(),
@@ -247,7 +253,7 @@ pub mod samples {
     const GIB: u64 = 1 << 30;
 
     pub fn trainer() -> Vitals {
-        let card = |load: f32, used: u64, celsius: f32, watts: f32| Card { name: "RTX 4090".to_owned(), load: Some(load), used: used * GIB, total: 24 * GIB, celsius: Some(celsius), watts: Some(watts) };
+        let card = |load: f32, used: u64, celsius: f32, watts: f32| Card { name: "RTX 4090".to_owned(), load: Some(load), used: used * GIB, total: 24 * GIB, celsius: Some(celsius), watts: Some(watts), maker: Maker::Nvidia };
         let program = |name: &str, cpu: f32, gpu: f32, memory: u64| Program { name: name.to_owned(), cpu, gpu, memory: memory << 20 };
         Vitals {
             host: "TRAINER".to_owned(),
@@ -284,7 +290,7 @@ pub mod samples {
             cpu_celsius: Some(58.0),
             memory: 13 * GIB,
             memory_total: 32 * GIB,
-            cards: vec![Card { name: "RX 7800 XT".to_owned(), load: Some(88.0), used: 11 * GIB, total: 16 * GIB, celsius: None, watts: None }],
+            cards: vec![Card { name: "RX 7800 XT".to_owned(), load: Some(88.0), used: 11 * GIB, total: 16 * GIB, celsius: None, watts: None, maker: Maker::Amd }],
             drives: vec![Drive { name: "C:".to_owned(), free: 96 * GIB, total: 953 * GIB }],
             down: 4.1e6,
             up: 0.6e6,

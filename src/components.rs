@@ -2,8 +2,10 @@
 
 use egui::{emath::TSTransform, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Ui, Vec2};
 
+use crate::brand;
 use crate::tabs::{gpu_load, gpu_temp, gpu_vram, short_gpu_name, TabCtx};
 use crate::theme::*;
+use crate::tile_art::{self, Art, Tile, Words};
 use crate::widgets::*;
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -17,6 +19,8 @@ struct Card<'a> {
     icon: Box<dyn Fn(&egui::Painter, Rect, f64) + 'a>,
     /// Second value (network up) drawn under the first, each with a painted down / up arrow.
     pair: Option<(String, Color32)>,
+    /// What comes up behind the words under the pointer; such a card has the colour of its maker.
+    art: Option<Art>,
 }
 
 /// The drawings are laid out for a square of this size.
@@ -49,22 +53,41 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
         p.rect_filled(rect.translate(vec2(0.0, 2.0)), 9.0, palette().shadow);
     }
     p.rect_filled(rect, 9.0, CARD());
-    p.rect_stroke(rect, 9.0, stroke(1.0, CARD_BORDER()), egui::StrokeKind::Inside);
-    dot_grid(&p, rect);
-    let t = ui.input(|i| i.time);
     let h = rect.height();
     // layout follows the height: icon shrinks, lines are dropped before they would collide with the bar
     let bar_h = if h >= 52.0 { 4.0 } else { 0.0 };
     let icon = (h - 14.0 - bar_h - 4.0).clamp(22.0, 58.0).min((h - 10.0).max(16.0));
     let icon_rect = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top() + 6.0), vec2(icon, icon));
-    draw_shrunk(&p, icon_rect, &card.icon, t);
     let text_left = icon_rect.right() + 8.0;
+    let mut border = CARD_BORDER();
+    let mut ground = CARD().to_opaque();
+    let mut show = tile_art::Show::default();
+    if let Some(art) = card.art {
+        border = lerp_color(border, card.color, 0.35);
+        ground = lerp_color(ground, card.color, tile_art::TINT);
+        p.rect_filled(rect, 9.0, card.color.gamma_multiply(tile_art::TINT));
+        let load = card.frac.unwrap_or(0.0);
+        show = tile_art::follow(ui, response.id, response.contains_pointer(), load);
+        art.draw(&p, &Tile { rect, color: card.color, ground, load, words: Words::From(text_left - rect.left()) }, show);
+    }
+    p.rect_stroke(rect, 9.0, stroke(1.0, border), egui::StrokeKind::Inside);
+    dot_grid(&p, rect);
+    let t = ui.input(|i| i.time);
+    // the large picture takes the place of the small one
+    draw_shrunk(&tile_art::pale(&p, show), icon_rect, &card.icon, t);
     let clip = p.with_clip_rect(Rect::from_min_max(pos2(text_left, rect.top()), pos2(rect.right() - 4.0, rect.bottom() - bar_h - 4.0)).intersect(p.clip_rect()));
     let compact = h < 70.0;
     let value_size = if h < 44.0 { 13.5 } else if compact { 15.0 } else { 17.0 };
     let max_w = (rect.right() - 6.0 - text_left).max(20.0);
-    let (title, title_font) = fit_text(&clip, &card.title, 9.5, 8.0, max_w, MUTED());
-    clip.text(pos2(text_left, rect.top() + 10.0), Align2::LEFT_CENTER, title, title_font, MUTED());
+    let write = |at: Pos2, text: String, font: FontId, color: Color32| tile_art::words(&clip, at, Align2::LEFT_CENTER, text, font, color, ground, show);
+    let title_ink = if card.art.is_some() { tile_art::title_ink(card.color, show) } else { MUTED() };
+    let (title, title_font) = fit_text(&clip, &card.title, 9.5, 8.0, max_w, title_ink);
+    // what has no room on the card, or not all of it
+    let mut missing: Vec<&str> = Vec::new();
+    if title != card.title {
+        missing.push(&card.title);
+    }
+    write(pos2(text_left, rect.top() + 10.0), title, title_font, title_ink);
     let value_y = if h < 44.0 { (h * 0.5 + 6.0).min(h - 9.0) } else if compact { 26.0 } else { 29.0 };
     let mut first_line = rect.top() + if compact { 42.0 } else { 47.0 };
     match &card.pair {
@@ -92,14 +115,22 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
         }
         _ => {
             let (value, value_font) = fit_text(&clip, &card.value, value_size, 11.0, max_w, TEXT());
-            clip.text(pos2(text_left, rect.top() + value_y), Align2::LEFT_CENTER, value, value_font, TEXT());
+            if value != card.value {
+                missing.push(&card.value);
+            }
+            write(pos2(text_left, rect.top() + value_y), value, value_font, TEXT());
         }
     }
     let room = (((rect.bottom() - bar_h - 6.0) - first_line + 6.0) / 12.0).floor().clamp(0.0, 5.0) as usize;
     let mut y = first_line;
-    for line in spread(&clip, &card.lines, room, max_w) {
-        let (shown, font) = fit_text(&clip, &line, 9.5, 8.0, max_w, MUTED());
-        clip.text(pos2(text_left, y), Align2::LEFT_CENTER, shown, font, MUTED());
+    let lines = spread(&clip, &card.lines, room, max_w);
+    let joined = |lines: &[String]| lines.iter().filter(|line| !line.is_empty()).cloned().collect::<Vec<_>>().join("·").replace(' ', "");
+    let mut told = joined(&lines) == joined(&card.lines);
+    for line in lines {
+        let ink = lerp_color(MUTED(), TEXT(), 0.85 * show.shown);
+        let (shown, font) = fit_text(&clip, &line, 9.5, 8.0, max_w, ink);
+        told &= shown == line;
+        write(pos2(text_left, y), shown, font, ink);
         y += 12.0;
     }
     if let (Some(f), true) = (card.frac, bar_h > 0.0) {
@@ -107,7 +138,15 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
         p.rect_filled(bar, 2.0, TRACK());
         p.rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * f.clamp(0.0, 1.0)).max(2.0), bar.height())), 2.0, card.color);
     }
-    response.on_hover_text(format!("{}\n{}\n{}", card.title, card.value, card.lines.join("\n")));
+    if !told {
+        missing.extend(card.lines.iter().map(String::as_str));
+    }
+    if card.art.is_none() {
+        response.on_hover_text(format!("{}\n{}\n{}", card.title, card.value, card.lines.join("\n")));
+    } else if !missing.is_empty() {
+        // a second copy of the same words would only be in the way of the picture
+        response.on_hover_text(missing.join("\n"));
+    }
 }
 
 /// The lines of a card. Where there is room for more of them, what does not fit into one goes on in
@@ -117,7 +156,7 @@ fn spread(painter: &egui::Painter, lines: &[String], room: usize, max_w: f32) ->
     let mut shown: Vec<String> = lines.iter().filter(|line| !line.is_empty()).cloned().collect();
     let mut at = 0;
     while at < shown.len() && shown.len() < room {
-        let parts: Vec<&str> = shown[at].split(" · ").collect();
+        let parts: Vec<&str> = shown[at].split(" · ").map(str::trim).collect();
         if parts.len() > 1 && !fits(&shown[at]) {
             let count = (1..parts.len()).rev().find(|count| fits(&parts[..*count].join(" · "))).unwrap_or(1);
             let (line, rest) = (parts[..count].join(" · "), parts[count..].join(" · "));
@@ -128,6 +167,11 @@ fn spread(painter: &egui::Painter, lines: &[String], room: usize, max_w: f32) ->
     }
     shown.truncate(room);
     shown
+}
+
+/// From 75 °C on a chip gets red. Below it has its own colour: red is also the colour of AMD.
+fn heat(celsius: f32) -> f32 {
+    ((celsius - 75.0) / 20.0).clamp(0.0, 1.0)
 }
 
 fn fan(p: &egui::Painter, center: Pos2, r: f32, angle: f32, color: Color32) {
@@ -141,36 +185,34 @@ fn fan(p: &egui::Painter, center: Pos2, r: f32, angle: f32, color: Color32) {
     }
 }
 
-fn gpu_icon(load: f32, temp: f32, vram: f32, fan_pct: Option<f32>) -> impl Fn(&egui::Painter, Rect, f64) {
+fn gpu_icon(color: Color32, load: f32, temp: f32, vram: f32, fan_pct: Option<f32>) -> impl Fn(&egui::Painter, Rect, f64) {
     move |p, r, t| {
         let board = Rect::from_min_max(pos2(r.left() + 2.0, r.top() + 14.0), pos2(r.right() - 2.0, r.bottom() - 12.0));
-        let heat = ((temp - 50.0) / 45.0).clamp(0.0, 1.0);
-        let body = lerp_color(lerp_color(TRACK(), accent(), load * 0.5), RED, heat * 0.4);
+        let body = lerp_color(lerp_color(TRACK(), color, load * 0.5), RED, heat(temp) * 0.4);
         p.rect_filled(board, 4.0, body);
-        p.rect_stroke(board, 4.0, stroke(1.0, lerp_color(BORDER(), accent(), load)), egui::StrokeKind::Inside);
+        p.rect_stroke(board, 4.0, stroke(1.0, lerp_color(BORDER(), color, load)), egui::StrokeKind::Inside);
         // bracket + connector
         p.rect_filled(Rect::from_min_max(pos2(r.left() + 2.0, r.top() + 8.0), pos2(r.left() + 8.0, r.bottom() - 12.0)), 1.0, MUTED().gamma_multiply(0.6));
         p.rect_filled(Rect::from_min_max(pos2(r.left() + 16.0, r.bottom() - 11.0), pos2(r.right() - 10.0, r.bottom() - 8.0)), 1.0, AMBER.gamma_multiply(0.8));
         let spin = fan_pct.unwrap_or(load);
         let angle = if animations() { (t * (0.5 + 10.0 * spin as f64)) as f32 } else { 0.0 };
         let (fy, fr) = (board.center().y, board.height() * 0.36);
-        fan(p, pos2(board.left() + board.width() * 0.34, fy), fr, angle, lerp_color(MUTED(), accent(), spin));
-        fan(p, pos2(board.left() + board.width() * 0.72, fy), fr, angle + 1.1, lerp_color(MUTED(), accent(), spin));
+        fan(p, pos2(board.left() + board.width() * 0.34, fy), fr, angle, lerp_color(MUTED(), color, spin));
+        fan(p, pos2(board.left() + board.width() * 0.72, fy), fr, angle + 1.1, lerp_color(MUTED(), color, spin));
         // VRAM chips along the top edge
         for i in 0..5 {
             let on = (vram * 5.0 - i as f32).clamp(0.0, 1.0);
             let x = board.left() + 10.0 + i as f32 * 8.5;
-            p.rect_filled(Rect::from_min_size(pos2(x, board.top() + 2.0), vec2(6.0, 3.0)), 1.0, lerp_color(BORDER(), BLUE, on));
+            p.rect_filled(Rect::from_min_size(pos2(x, board.top() + 2.0), vec2(6.0, 3.0)), 1.0, lerp_color(BORDER(), PURPLE, on));
         }
     }
 }
 
-fn cpu_icon(cores: Vec<f32>, util: f32, temp: f32) -> impl Fn(&egui::Painter, Rect, f64) {
+fn cpu_icon(color: Color32, cores: Vec<f32>, util: f32, temp: f32) -> impl Fn(&egui::Painter, Rect, f64) {
     move |p, r, t| {
         let chip = r.shrink(10.0);
-        let heat = ((temp - 50.0) / 45.0).clamp(0.0, 1.0);
-        p.rect_filled(chip, 4.0, lerp_color(TRACK(), RED, heat * 0.35));
-        p.rect_stroke(chip, 4.0, stroke(1.0, lerp_color(BORDER(), BLUE, util)), egui::StrokeKind::Inside);
+        p.rect_filled(chip, 4.0, lerp_color(TRACK(), RED, heat(temp) * 0.35));
+        p.rect_stroke(chip, 4.0, stroke(1.0, lerp_color(BORDER(), color, util)), egui::StrokeKind::Inside);
         // pins
         for i in 0..6 {
             let k = chip.left() + 5.0 + i as f32 * (chip.width() - 10.0) / 5.0;
@@ -190,10 +232,10 @@ fn cpu_icon(cores: Vec<f32>, util: f32, temp: f32) -> impl Fn(&egui::Painter, Re
             let k = (c / 100.0).clamp(0.0, 1.0);
             let pulse = if animations() && k > 0.6 { 0.85 + 0.15 * ((t * 5.0 + i as f64).sin() as f32) } else { 1.0 };
             let cr = Rect::from_min_size(pos2(inner.left() + col as f32 * cell + 1.0, inner.top() + row as f32 * cell + 1.0), vec2(cell - 2.0, cell - 2.0));
-            p.rect_filled(cr, 1.5, lerp_color(BORDER(), BLUE, k * pulse));
+            p.rect_filled(cr, 1.5, lerp_color(BORDER(), color, k * pulse));
         }
         if cores.is_empty() {
-            p.rect_filled(inner, 2.0, lerp_color(BORDER(), BLUE, util));
+            p.rect_filled(inner, 2.0, lerp_color(BORDER(), color, util));
         }
     }
 }
@@ -360,7 +402,8 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
     // shrink to keep all cards on one row where possible (text fits itself to the card)
     let w = ((ui.available_width() - 8.0 * (n as f32 - 1.0)) / n as f32 - 1.0).clamp(150.0, 240.0);
     let mut cards: Vec<Card> = Vec::new();
-    for gpu in snap.gpus.iter().take(2) {
+    for (index, gpu) in snap.gpus.iter().enumerate().take(2) {
+        let color = brand::card(index);
         let load = gpu_load(gpu).unwrap_or(0.0);
         let temp = gpu_temp(gpu);
         let (used, total) = gpu_vram(gpu);
@@ -384,10 +427,11 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
             title: short_gpu_name(&gpu.name).to_uppercase(),
             value: format!("{load:.0}%"),
             lines,
-            color: if nv.is_some() { accent() } else { CYAN },
+            color,
             frac: Some(load / 100.0),
-            icon: Box::new(gpu_icon(load / 100.0, temp.unwrap_or(40.0), vram, nv.and_then(|n| n.fan).map(|f| f as f32 / 100.0))),
-        pair: None,
+            icon: Box::new(gpu_icon(color, load / 100.0, temp.unwrap_or(40.0), vram, nv.and_then(|n| n.fan).map(|f| f as f32 / 100.0))),
+            pair: None,
+            art: Some(Art::Card),
         });
     }
     let cpu = &snap.cpu;
@@ -398,10 +442,11 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
             format!("{} · {}", cpu.freq_mhz.map(|f| format!("{:.2} GHz", f / 1000.0)).unwrap_or_else(dash), cpu.temp_c.map(|t| fmt_temp(t, 0)).unwrap_or_else(|| "no temp".to_owned())),
             format!("{} cores · kernel {}", cpu.cores.len(), opt_pct(cpu.privileged)),
         ],
-        color: BLUE,
+        color: brand::processor(),
         frac: cpu.load.map(|u| u / 100.0),
-        icon: Box::new(cpu_icon(cpu.cores.clone(), cpu.load.unwrap_or(0.0) / 100.0, cpu.temp_c.unwrap_or(40.0))),
+        icon: Box::new(cpu_icon(brand::processor(), cpu.cores.clone(), cpu.load.unwrap_or(0.0) / 100.0, cpu.temp_c.unwrap_or(40.0))),
         pair: None,
+        art: Some(Art::Processor),
     });
     let mem = &snap.mem;
     let used = if mem.total > 0 { mem.used as f32 / mem.total as f32 } else { 0.0 };
@@ -419,6 +464,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         frac: Some(used),
         icon: Box::new(ram_icon(used, cx.info.smbios.memory.len().max(1))),
         pair: None,
+        art: None,
     });
     let disk = snap.disks.iter().find(|d| d.name != "_Total");
     let busy = disk.and_then(|d| d.busy_pct).unwrap_or(0.0).min(100.0);
@@ -437,6 +483,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         frac: Some(busy / 100.0),
         icon: Box::new(ssd_icon(busy / 100.0, health.and_then(|h| h.temperature_c).unwrap_or(35.0), health.and_then(|h| h.nvme.as_ref()).map(|n| (100 - n.percentage_used.min(100)) as f32 / 100.0))),
         pair: None,
+        art: None,
     });
     let pw = &snap.power;
     if pw.battery_present {
@@ -464,7 +511,8 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
             color: if charging { GREEN } else { accent() },
             frac: Some(pct),
             icon: Box::new(battery_icon(pct, charging, discharging)),
-        pair: None,
+            pair: None,
+            art: None,
         });
     }
     // network: down / up over all interfaces, the busiest adapter and its link
@@ -494,6 +542,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         frac: link.map(|l| ((rx + tx) / l) as f32),
         icon: Box::new(net_icon(rx, tx)),
         pair: Some((fmt_net_rate(tx), BLUE)),
+        art: None,
     });
     let sys = &snap.system;
     cards.push(Card {
@@ -511,6 +560,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         frac: sys.context_switches_ps.map(|v| (v / 100_000.0).min(1.0)),
         icon: Box::new(system_icon(cpu.load.unwrap_or(0.0) / 100.0)),
         pair: None,
+        art: None,
     });
     let draw = pw.battery.as_ref().and_then(|b| b.rate_mw).map(|r| r.unsigned_abs() as f32 / 1000.0).unwrap_or(0.0);
     cards.push(Card {
@@ -531,6 +581,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         frac: pw.gpu_power_w.map(|g| g / 100.0),
         icon: Box::new(power_icon(pw.ac_online == Some(true), draw)),
         pair: None,
+        art: None,
     });
 
     // a grid that uses the whole card: as many per row as fit at >= 150 pt, spread over the rows

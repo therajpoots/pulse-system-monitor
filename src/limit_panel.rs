@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use egui::{pos2, vec2, Align, Align2, Color32, Context, CursorIcon, FontId, Key, Layout, Rect, RichText, Sense, Ui, ViewportId, WidgetInfo};
 
+use crate::brand;
 use crate::icons::{self, Icon};
 use crate::limits::{self, Live, Rule, Target};
 use crate::shell::{notice, Popup};
@@ -70,17 +71,17 @@ impl What {
             What::Memory => Icon::Ram,
             What::Download => Icon::Globe,
             What::Upload => Icon::Net,
-            What::Graphics => Icon::Fps,
+            What::Graphics => Icon::Card,
         }
     }
 
     fn color(self) -> Color32 {
         match self {
-            What::Processor => BLUE,
+            What::Processor => brand::processor(),
             What::Memory => PURPLE,
             What::Download => GREEN,
             What::Upload => CYAN,
-            What::Graphics => NV_GREEN,
+            What::Graphics => brand::card(0),
         }
     }
 

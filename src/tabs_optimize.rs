@@ -5,6 +5,7 @@ use std::path::Path;
 
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichText, Sense, Ui};
 
+use crate::brand;
 use crate::dashboard::panel;
 use crate::engine;
 use crate::finder;
@@ -20,6 +21,7 @@ use crate::table::{numbers, words, Column, Table};
 use crate::tabs::{self, Tab, TabCtx, TabState};
 use crate::tabs_processes::nothing_to_show;
 use crate::theme::*;
+use crate::tile_art::Art;
 use crate::when;
 use crate::widgets::*;
 use crate::{tabs_leaks, zoom};
@@ -217,7 +219,7 @@ fn hero(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, picture: Option<&Picture
             let share = tabs::anim(ui, Id::new("optimize_memory"), used);
             progress_ring(ui, 84.0, share, if used >= TIGHT { AMBER } else { GREEN }, &format!("{:.0} %", used * 100.0), "of memory");
             let share = tabs::anim(ui, Id::new("optimize_load"), load / 100.0);
-            progress_ring(ui, 84.0, share, if load >= state.settings.step_from { AMBER } else { BLUE }, &format!("{load:.0} %"), "of processor");
+            progress_ring(ui, 84.0, share, if load >= state.settings.step_from { AMBER } else { brand::processor() }, &format!("{load:.0} %"), "of processor");
             ui.add_space(6.0);
         }
         ui.vertical(|ui| {
@@ -522,7 +524,7 @@ fn processor(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &View, height
     ui.spacing_mut().item_spacing.y = 7.0;
     let set = &mut state.settings;
     let now = cx.snap.t_unix;
-    let mut lines = vec![Line::new("Processor", BLUE, view.load.clone(), "%").decimals(0).area()];
+    let mut lines = vec![Line::new("Processor", brand::processor(), view.load.clone(), "%").decimals(0).area()];
     if set.step_on {
         lines.push(level("Busy from", set.step_from, now));
     }
@@ -559,7 +561,7 @@ fn background(ui: &mut Ui, state: &TabState, picture: Option<&Picture>, height: 
             let (words, color, tip) = pace_words(busy.pace);
             pen.tip(|| format!("{}\n{tip}", if busy.path.is_empty() { &busy.name } else { &busy.path }));
             pen.file(&busy.path, &busy.name, "");
-            pen.share(&format!("{:.1} %", busy.cpu), busy.cpu / 100.0, BLUE);
+            pen.part(Art::Processor, &format!("{:.1} %", busy.cpu), busy.cpu, 100.0, brand::processor());
             if matches!(busy.pace, Pace::Normal | Pace::Alone(_)) { pen.colored(words, color) } else { pen.tag(words, color) }
         });
         for (i, response) in &answer.rows {

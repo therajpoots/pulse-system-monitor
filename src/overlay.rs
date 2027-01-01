@@ -8,6 +8,7 @@ use egui::{
     pos2, vec2, Color32, ColorImage, FontId, Id, Mesh, Pos2, Rect, RichText, Sense, Shape, TextureHandle, TextureOptions, Ui, Vec2,
 };
 
+use crate::brand;
 use crate::chart;
 use crate::icons::Icon;
 use crate::settings::{self, UserSettings};
@@ -106,16 +107,16 @@ pub fn rows(snap: &Snapshot, set: &UserSettings, utc_offset: i64) -> Vec<Row> {
         let watts = gpu.and_then(|gpu| gpu.nvml.as_ref()).and_then(|card| card.power_w);
         let temp = gpu.and_then(tabs::gpu_temp);
         let parts = [Some(opt_pct(gpu.and_then(tabs::gpu_load))), temp.map(|t| fmt_temp(t, 0)), watts.map(|w| format!("{w:.0}W"))];
-        rows.push(Row::new("GPU", joined(parts), accent()));
+        rows.push(Row::new("GPU", joined(parts), brand::card(0)));
     }
     if let (true, Some(gpu)) = (set.overlay_on("vram"), gpu) {
         let (used, total) = tabs::gpu_vram(gpu);
-        rows.push(Row::new("VRAM", format!("{:.1}/{:.1}G", gib(used.unwrap_or(0)), gib(total)), BLUE));
+        rows.push(Row::new("VRAM", format!("{:.1}/{:.1}G", gib(used.unwrap_or(0)), gib(total)), PURPLE));
     }
     if set.overlay_on("cpu") {
         let clock = snap.cpu.freq_mhz.map(|mhz| format!("{:.1}GHz", mhz / 1000.0));
         let parts = [Some(opt_pct(snap.cpu.load)), clock, snap.cpu.temp_c.map(|t| fmt_temp(t, 0))];
-        rows.push(Row::new("CPU", joined(parts), BLUE));
+        rows.push(Row::new("CPU", joined(parts), brand::processor()));
     }
     if set.overlay_on("ram") {
         rows.push(Row::new("RAM", format!("{:.1}/{:.0}G", gib(snap.mem.used), gib(snap.mem.total)), PURPLE));
@@ -472,7 +473,7 @@ mod tests {
     use super::*;
 
     fn fonts(density: f32) -> Fonts {
-        let fonts = Fonts::new(density, 1024, egui::FontDefinitions::default());
+        let fonts = Fonts::new(density, 1024, crate::theme::fonts());
         fonts.begin_pass(density, 1024);
         fonts
     }

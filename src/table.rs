@@ -11,6 +11,7 @@ use egui::{pos2, vec2, Align2, Color32, CursorIcon, Id, Pos2, Rect, Response, Se
 use crate::appicon;
 use crate::icons::{self, Icon};
 use crate::theme::*;
+use crate::tile_art::{self, Art, Tile, Words};
 use crate::widgets::{fit_host, fit_mono, fit_text, named};
 use crate::zoom;
 
@@ -334,9 +335,26 @@ impl Pen<'_> {
     /// A number whose cell takes the more colour the larger its `share` (0 to 1) is.
     pub fn share(&mut self, text: &str, share: f32, color: Color32) {
         let ink = if self.quiet || share <= 0.0 { MUTED() } else { TEXT() };
-        // the root lets small values show without all big ones looking the same
-        let tint = share.min(1.0).sqrt() * if dark() { 0.42 } else { 0.38 };
-        self.digits(text, ink, (share > 0.0).then(|| color.gamma_multiply(tint)));
+        self.digits(text, ink, (share > 0.0).then(|| color.gamma_multiply(tint(share))));
+    }
+
+    /// A `share` for what a program takes of the processor or of a graphics card, in percent; `full` of it
+    /// gives the whole colour. While the pointer is on the line, the part itself comes up behind the number.
+    pub fn part(&mut self, art: Art, text: &str, percent: f32, full: f32, color: Color32) {
+        let (share, load) = (percent / full, percent / 100.0);
+        let show = tile_art::follow_line(self.ui, self.id().with(art), self.near, load);
+        let ink = if text == NOTHING { DIM() } else if self.quiet || share <= 0.0 { MUTED() } else { TEXT() };
+        let Some((cell, right)) = self.next() else { return };
+        let painter = self.ui.painter();
+        let (inner, tinted) = (cell.shrink2(vec2(1.5, 2.0)), tint(share));
+        if share > 0.0 {
+            painter.rect_filled(inner, 4.0, color.gamma_multiply(tinted));
+        }
+        let ground = lerp_color(CARD().to_opaque(), color, tinted);
+        art.draw_small(painter, &Tile { rect: inner, color, ground, load, words: Words::Left }, show);
+        let (text, font) = fit_mono(painter, text, 11.0, 8.5, cell.width() - PAD - 4.0, ink);
+        let (at, align) = stand(cell, right);
+        tile_art::words(painter, at, align, text, font, ink, ground, show);
     }
 
     fn digits(&mut self, text: &str, ink: Color32, back: Option<Color32>) {
@@ -375,6 +393,12 @@ impl Pen<'_> {
         painter.rect_filled(pill, size.y / 2.0, color.gamma_multiply(if dark() { 0.16 } else { 0.13 }));
         painter.galley(pos2(pill.left() + 6.0, pill.center().y - galley.size().y / 2.0), galley, color);
     }
+}
+
+/// How much colour a cell gets for a share of 0 to 1. The root lets small values show without all big
+/// ones looking the same.
+pub fn tint(share: f32) -> f32 {
+    share.clamp(0.0, 1.0).sqrt() * if dark() { 0.42 } else { 0.38 }
 }
 
 fn stand(cell: Rect, right: bool) -> (Pos2, Align2) {

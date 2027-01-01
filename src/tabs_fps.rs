@@ -9,6 +9,7 @@ use std::sync::Arc;
 use egui::epaint::Mesh;
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichText, Sense, Shape, Ui, Vec2};
 
+use crate::brand;
 use crate::chart::{self, Readout};
 use crate::dashboard::panel;
 use crate::finder::{self, Finder};
@@ -23,6 +24,7 @@ use crate::table::{numbers, words, Clicks, Column, Pen, Sort, Table, NOTHING};
 use crate::tabs::{self, Tab, TabCtx, TabState};
 use crate::tabs_processes::nothing_to_show;
 use crate::theme::*;
+use crate::tile_art::Art;
 use crate::widgets::*;
 use crate::{appicon, fps_past, when, zoom};
 
@@ -967,7 +969,7 @@ fn numbers_of(pen: &mut Pen, row: &Row, many_stutters: f32) {
         _ => pen.number(&text(8, &|count| format!("{count:.0}"))),
     }
     match row.card {
-        Some(load) if load >= 0.5 => pen.share(&format!("{load:.0} %"), load / 100.0, NV_GREEN),
+        Some(load) if load >= 0.5 => pen.part(Art::Card, &format!("{load:.0} %"), load, 100.0, brand::card(0)),
         _ => pen.number(NOTHING),
     }
     match row.value(10) {
@@ -1240,7 +1242,7 @@ fn verdict(held: Held, program: &FpsProcess, hz: f32, card: Option<f32>, on_batt
             let card = card.map_or(String::new(), |load| format!(" The graphics card works at {load:.0} % for it."));
             (Icon::Check, GREEN, format!("Faster than your screen, which shows {hz:.0} a second. A limit at {hz:.0} keeps the PC cooler and quieter.{card}"))
         }
-        Held::ByCard => (Icon::Chip, AMBER, "The graphics card is the limit. A lower resolution, or less shadows and effects, bring more frames.".to_owned()),
+        Held::ByCard => (Icon::Card, AMBER, "The graphics card is the limit. A lower resolution, or less shadows and effects, bring more frames.".to_owned()),
         Held::ByProcessor => (Icon::Chip, AMBER, "The processor is the limit: one of its threads is full. Less view distance, crowds or physics help; a lower resolution does not.".to_owned()),
         Held::ByCap(cap) => (Icon::Check, GREEN, format!("Held at {cap:.0} by a limit in the game or the driver, or by vertical sync.")),
         Held::Open => (Icon::Info, BLUE, "Neither the graphics card nor a processor thread is full. It waits for memory, disk or network, or it has a limit of its own.".to_owned()),
@@ -1500,7 +1502,7 @@ fn choose(ui: &mut Ui, state: &mut TabState, view: &mut View, rows: &[&Row], fin
         }
         pen.process(row.pid, row.shown(), row.note());
         match row.card {
-            Some(load) if load >= 0.5 => pen.share(&format!("{load:.0} %"), load / 100.0, NV_GREEN),
+            Some(load) if load >= 0.5 => pen.part(Art::Card, &format!("{load:.0} %"), load, 100.0, brand::card(0)),
             _ => pen.number(NOTHING),
         }
     });

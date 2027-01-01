@@ -6,6 +6,7 @@ use std::path::Path;
 
 use egui::Color32;
 
+use crate::brand;
 use crate::snapshot::Snapshot;
 use crate::theme::*;
 
@@ -18,7 +19,7 @@ pub struct MetricDef {
     pub label: &'static str,
     pub unit: &'static str,
     pub group: &'static str,
-    pub color: Color32,
+    color: Color32,
     /// Fixed upper bound for the chart (None = auto-scale).
     pub max: Option<f32>,
 }
@@ -27,17 +28,29 @@ const fn m(key: &'static str, label: &'static str, unit: &'static str, group: &'
     MetricDef { key, label, unit, group, color, max }
 }
 
+impl MetricDef {
+    /// The load of the processor and of each graphics card has the colour of its maker.
+    pub fn color(&self) -> Color32 {
+        let card = self.key.strip_prefix("gpu").and_then(|rest| rest.strip_suffix(".load"));
+        match card.and_then(|number| number.parse().ok()) {
+            Some(number) => brand::card(number),
+            None if self.key == "cpu.util" => brand::processor(),
+            None => self.color,
+        }
+    }
+}
+
 macro_rules! gpu_metrics {
     ($i:literal) => {
         [
             m(concat!("gpu", $i, ".load"), "Load", "%", "GPU", NV_GREEN, Some(100.0)),
-            m(concat!("gpu", $i, ".vram"), "VRAM used", "GiB", "GPU", BLUE, None),
-            m(concat!("gpu", $i, ".shared"), "Shared memory", "GiB", "GPU", PURPLE, None),
+            m(concat!("gpu", $i, ".vram"), "VRAM used", "GiB", "GPU", PURPLE, None),
+            m(concat!("gpu", $i, ".shared"), "Shared memory", "GiB", "GPU", TEAL, None),
             m(concat!("gpu", $i, ".temp"), "Temperature", "°C", "GPU", AMBER, Some(100.0)),
             m(concat!("gpu", $i, ".power"), "Power", "W", "GPU", ORANGE, None),
             m(concat!("gpu", $i, ".clock"), "Graphics clock", "MHz", "GPU", CYAN, None),
             m(concat!("gpu", $i, ".memclk"), "Memory clock", "MHz", "GPU", TEAL, None),
-            m(concat!("gpu", $i, ".memctrl"), "Memory controller", "%", "GPU", PURPLE, Some(100.0)),
+            m(concat!("gpu", $i, ".memctrl"), "Memory controller", "%", "GPU", PINK, Some(100.0)),
             m(concat!("gpu", $i, ".3d"), "3D engine", "%", "GPU", BLUE, Some(100.0)),
             m(concat!("gpu", $i, ".compute"), "Compute / CUDA engine", "%", "GPU", NV_GREEN, Some(100.0)),
             m(concat!("gpu", $i, ".copy"), "Copy engine", "%", "GPU", CYAN, Some(100.0)),
@@ -63,10 +76,10 @@ pub fn metrics() -> &'static [MetricDef] {
             m("cpu.kernel", "Kernel time", "%", "CPU", PURPLE, Some(100.0)),
             m("cpu.interrupt", "Interrupt + DPC time", "%", "CPU", PINK, Some(100.0)),
             m("cpu.queue", "Processor queue length", "", "CPU", MUTED(), None),
-            m("mem.used", "Memory in use", "GiB", "Memory", BLUE, None),
-            m("mem.pct", "Memory in use", "%", "Memory", BLUE, Some(100.0)),
-            m("mem.commit", "Commit charge", "GiB", "Memory", PURPLE, None),
-            m("mem.commit_pct", "Commit charge", "%", "Memory", PURPLE, Some(100.0)),
+            m("mem.used", "Memory in use", "GiB", "Memory", PURPLE, None),
+            m("mem.pct", "Memory in use", "%", "Memory", PURPLE, Some(100.0)),
+            m("mem.commit", "Commit charge", "GiB", "Memory", PINK, None),
+            m("mem.commit_pct", "Commit charge", "%", "Memory", PINK, Some(100.0)),
             m("mem.cache", "Standby cache", "GiB", "Memory", TEAL, None),
             m("mem.hard_faults", "Hard page faults", "/s", "Memory", RED, None),
             m("mem.page_faults", "Page faults", "/s", "Memory", AMBER, None),

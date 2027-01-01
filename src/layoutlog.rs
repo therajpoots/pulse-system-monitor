@@ -126,7 +126,9 @@ mod on {
             let seen = one.place.intersect(one.clip);
             for other in &words[i + 1..] {
                 let both = seen.intersect(other.place).intersect(other.clip);
-                if both.width() > 2.5 && both.height() > 3.0 {
+                // the same words a hair's breadth away are the edge around them
+                let edge = one.text == other.text && one.place.min.distance(other.place.min) < 2.5;
+                if both.width() > 2.5 && both.height() > 3.0 && !edge {
                     notes.push(format!("ON TOP: {} | {} {} {layer}", one.text, other.text, at(both)));
                 }
             }

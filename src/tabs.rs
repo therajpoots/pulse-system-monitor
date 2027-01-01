@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use egui::{pos2, vec2, Align2, Color32, FontId, Id, Rect, RichText, Sense, Ui};
 
 use crate::bench::BenchResult;
+use crate::brand;
 use crate::chart::{self, format_value};
 use crate::finder;
 use crate::heavy;
@@ -16,6 +17,7 @@ use crate::snapshot::*;
 use crate::sources;
 use crate::table::{numbers, unless_zero, words, Column, Table};
 use crate::theme::*;
+use crate::tile_art::{self, Art};
 use crate::widgets::*;
 use crate::zoom;
 
@@ -464,14 +466,40 @@ pub(crate) struct ChipPair {
 
 /// One overview chip drawn into an arbitrary rectangle (board tiles).
 pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
-    let response = ui.interact(rect, Id::new("chip_hover").with(index).with(rect.min.x as i32), Sense::hover());
+    let id = Id::new("chip_hover").with(index).with(rect.min.x as i32);
+    let response = ui.interact(rect, id, Sense::hover());
     let painter = ui.painter();
     if !dark() {
         painter.rect_filled(rect.translate(vec2(0.0, 2.0)), 8.0, palette().shadow);
     }
     painter.rect_filled(rect, 8.0, CARD());
-    painter.rect_stroke(rect, 8.0, stroke(1.0, CARD_BORDER()), egui::StrokeKind::Inside);
+    // the processor and the graphics cards have the colour of their maker, and under the pointer their picture
+    let art = Art::of(&chip.key).filter(|_| chip.frac.is_some());
+    let load = chip.frac.unwrap_or(0.0);
+    let mut show = tile_art::Show::default();
+    let mut ground = CARD().to_opaque();
+    if let Some(art) = art {
+        ground = lerp_color(ground, chip.color, tile_art::TINT);
+        painter.rect_filled(rect, 8.0, chip.color.gamma_multiply(tile_art::TINT));
+        show = tile_art::follow(ui, id, response.contains_pointer(), load);
+        art.draw(painter, &tile_art::Tile { rect, color: chip.color, ground, load, words: tile_art::Words::Left }, show);
+        let edge = Rect::from_min_max(pos2(rect.left(), rect.top() + 8.0), pos2(rect.left() + 3.0, rect.bottom() - 8.0));
+        painter.rect_stroke(rect, 8.0, stroke(1.0, lerp_color(CARD_BORDER(), chip.color, 0.35)), egui::StrokeKind::Inside);
+        painter.rect_filled(edge, 1.5, chip.color);
+    } else {
+        painter.rect_stroke(rect, 8.0, stroke(1.0, CARD_BORDER()), egui::StrokeKind::Inside);
+    }
+    // what is written stands out more while the picture is behind it
+    let brighter = |color: Color32, most: f32| lerp_color(color, TEXT(), most * show.shown);
+    let write = |p: &egui::Painter, at: egui::Pos2, text: String, font: FontId, color: Color32| tile_art::words(p, at, Align2::LEFT_CENTER, text, font, color, ground, show);
     let h = rect.height();
+    // what has no room on the tile, or not all of it
+    let missing = std::cell::RefCell::new(Vec::new());
+    let compare = |shown: &str, full: &str| {
+        if shown != full {
+            missing.borrow_mut().push(full.to_owned());
+        }
+    };
     // the curve stands beside the words; a tall tile has room for it below them, over the whole width,
     // and a narrow one has none: the words take the width, the bar the bottom edge
     let (narrow, tall) = (rect.width() < 124.0, h >= 94.0);
@@ -488,8 +516,10 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     // two arrows with their numbers say what they are where a title has no room above them
     let titled = chip.pair.is_none() || h >= 46.0;
     if titled {
-        let (title, title_font) = fit_text(&text_painter, &chip.title, 9.5, 8.5, text_area.width() - 9.0, MUTED());
-        text_painter.text(pos2(rect.left() + 9.0, rect.top() + 9.0), Align2::LEFT_CENTER, title, title_font, MUTED());
+        let ink = if art.is_some() { tile_art::title_ink(chip.color, show) } else { MUTED() };
+        let (title, title_font) = fit_text(&text_painter, &chip.title, 9.5, 8.5, text_area.width() - 9.0, ink);
+        compare(&title, &chip.title);
+        write(&text_painter, pos2(rect.left() + 9.0, rect.top() + 9.0), title, title_font, ink);
     }
     let x = rect.left() + 9.0;
     match &chip.pair {
@@ -543,19 +573,26 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
             };
             let max_w = (text_area.width() - 10.0).max(20.0);
             let (value, value_font) = fit_text(&text_painter, &chip.value, font, 11.0, max_w, TEXT());
-            text_painter.text(pos2(x, rect.top() + y1), Align2::LEFT_CENTER, value, value_font, TEXT());
+            compare(&value, &chip.value);
+            write(&text_painter, pos2(x, rect.top() + y1), value, value_font, TEXT());
             let caption = |y: f32, text: &str, color: Color32| {
                 // under the sparkline (and its bar) the caption may run the full width
                 let below = rect.top() + y - 6.0 > spark_bottom + 12.0;
                 let (p, w) = if below { (&wide_painter, wide_w) } else { (&text_painter, max_w) };
                 let (shown, font) = fit_text(p, text, 9.5, 8.0, w, color);
-                p.text(pos2(x, rect.top() + y), Align2::LEFT_CENTER, shown, font, color);
+                compare(&shown, text);
+                write(p, pos2(x, rect.top() + y), shown, font, color);
             };
             if h >= 64.0 {
-                caption(45.0, &chip.line1, MUTED());
-                caption(57.0, &chip.line2, DIM());
-            } else if with_caption {
-                caption(h - if narrow { 15.5 } else { 9.0 }, &chip.line1, MUTED());
+                caption(45.0, &chip.line1, brighter(MUTED(), 0.85));
+                caption(57.0, &chip.line2, brighter(DIM(), 0.7));
+            } else {
+                if with_caption {
+                    caption(h - if narrow { 15.5 } else { 9.0 }, &chip.line1, brighter(MUTED(), 0.85));
+                } else {
+                    compare("", &chip.line1);
+                }
+                compare("", &chip.line2);
             }
         }
     }
@@ -565,6 +602,8 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
         Rect::from_min_max(pos2(rect.right() - spark_w - 6.0, rect.top() + 8.0), pos2(rect.right() - 7.0, spark_bottom))
     };
     if beside || tall {
+        // the curve makes room for the picture
+        let painter = &tile_art::pale(painter, show);
         sparkline_in(painter, spark_rect, &chip.spark, chip.spark_max, chip.color, chip.spark.len().max(90), true);
         if let Some(pair) = &chip.pair {
             sparkline_in(painter, spark_rect, &pair.spark2, chip.spark_max, pair.color2, pair.spark2.len().max(90), false);
@@ -579,6 +618,8 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
         } else {
             Rect::from_min_max(pos2(rect.right() - spark_w - 6.0, spark_rect.bottom() + 6.0), pos2(rect.right() - 7.0, spark_rect.bottom() + 11.0))
         };
+        // so does the bar, unless it is the lower edge of the tile
+        let painter = &if narrow { painter.clone() } else { tile_art::pale(painter, show) };
         painter.rect_filled(bar, 2.0, TRACK());
         let fill = Rect::from_min_size(bar.min, vec2((bar.width() * f).max(2.0), bar.height()));
         painter.rect_filled(fill, 2.0, chip.color);
@@ -593,10 +634,14 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
         }
     }
     let hover = match &chip.pair {
+        // a second copy of the same words would only be in the way of the picture
+        _ if art.is_some() => missing.into_inner().join("\n"),
         Some(pair) => format!("{}\ndown {}\nup {}\n{}\n{}", chip.title, chip.value, pair.value2, chip.line1, chip.line2),
         None => format!("{}\n{}\n{}\n{}", chip.title, chip.value, chip.line1, chip.line2),
     };
-    response.on_hover_text(hover);
+    if !hover.is_empty() {
+        response.on_hover_text(hover);
+    }
 }
 
 /// Every chip the overview can show, regardless of the user's selection.
@@ -631,7 +676,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
         line2: top
             .map(|p| format!("top {} {:.0}%", p.name, p.cpu_pct))
             .unwrap_or_default(),
-        color: BLUE,
+        color: brand::processor(),
         spark: recent("cpu.util"),
         spark_max: 100.0,
         frac: snap.cpu.load.map(|u| u / 100.0),
@@ -647,7 +692,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
         value: mem_frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash),
         line1: format!("{:.1} / {:.1} GiB", mem.used as f64 / GIB, mem.total as f64 / GIB),
         line2: format!("commit {:.1} GiB", mem.commit_total as f64 / GIB),
-        color: mem_frac.map(|f| if f > 0.9 { RED } else if f > 0.8 { AMBER } else { BLUE }).unwrap_or(BLUE),
+        color: mem_frac.map(|f| if f > 0.9 { RED } else if f > 0.8 { AMBER } else { PURPLE }).unwrap_or(PURPLE),
         spark: recent("mem.pct"),
         spark_max: 100.0,
         frac: mem_frac,
@@ -688,7 +733,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
             value: opt_pct(load),
             line1,
             line2,
-            color: if gpu.nvml.is_some() { NV_GREEN } else { CYAN },
+            color: brand::card(g),
             spark: recent_gpu(g, 0),
             spark_max: 100.0,
             frac: load.map(|l| l / 100.0),
@@ -1052,6 +1097,7 @@ pub(crate) fn gpu_tflops(gpu: &GpuSample) -> Option<(f64, f64, f64)> {
     Some((now, peak, used))
 }
 
+/// `index`: the card, and in hundreds the page: the same card stands on several of them.
 pub(crate) fn gpu_rings(ui: &mut Ui, gpu: &GpuSample, index: usize, size: f32) {
     let load = gpu_load(gpu);
     let (used, total) = gpu_vram(gpu);
@@ -1067,7 +1113,7 @@ pub(crate) fn gpu_rings(ui: &mut Ui, gpu: &GpuSample, index: usize, size: f32) {
                 ui,
                 size,
                 f,
-                if nv.is_some() { NV_GREEN } else { CYAN },
+                brand::card(index % 100),
                 &opt_pct(load),
                 "LOAD",
                 if gpu.asleep { "asleep" } else if nv.is_some() { "CUDA kernels active" } else { "busiest engine" },
@@ -1080,7 +1126,7 @@ pub(crate) fn gpu_rings(ui: &mut Ui, gpu: &GpuSample, index: usize, size: f32) {
         let color = match frac {
             Some(f) if f > 0.92 => RED,
             Some(f) if f > 0.80 => AMBER,
-            _ => BLUE,
+            _ => PURPLE,
         };
         cols[1].vertical_centered(|ui| {
             let f = frac.map(|f| anim(ui, Id::new("ring_vram").with(index), f));
@@ -1185,7 +1231,7 @@ fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
         ui.columns(4, |cols| {
             cols[0].vertical_centered(|ui| {
                 let f = cpu.load.map(|u| anim(ui, Id::new("ring_cpu"), u / 100.0));
-                ring_gauge(ui, 74.0, f, BLUE, &opt_pct(cpu.load), "CPU", &format!("{} logical cores", cpu.cores.len()));
+                ring_gauge(ui, 74.0, f, brand::processor(), &opt_pct(cpu.load), "CPU", &format!("{} logical cores", cpu.cores.len()));
             });
             cols[1].vertical_centered(|ui| {
                 let f = cpu.perf_pct.map(|p| anim(ui, Id::new("ring_freq"), (p / 100.0).min(1.0)));
@@ -1206,7 +1252,7 @@ fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
                     ui,
                     74.0,
                     f,
-                    frac.map(|f| if f > 0.9 { RED } else { BLUE }).unwrap_or(BLUE),
+                    frac.map(|f| if f > 0.9 { RED } else { PURPLE }).unwrap_or(PURPLE),
                     &frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash),
                     "MEMORY",
                     &format!("{:.1} / {:.1} GiB", mem.used as f64 / GIB, mem.total as f64 / GIB),
@@ -1219,7 +1265,7 @@ fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
                     ui,
                     74.0,
                     f,
-                    PURPLE,
+                    PINK,
                     &frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash),
                     "COMMIT",
                     &format!("{:.1} / {:.1} GiB", mem.commit_total as f64 / GIB, mem.commit_limit as f64 / GIB),
@@ -1235,12 +1281,12 @@ fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
             ui,
             cx,
             &[
-                ("CPU load", "cpu.util", BLUE, Some(100.0), "%", 0),
+                ("CPU load", "cpu.util", brand::processor(), Some(100.0), "%", 0),
                 ("CPU clock", "cpu.freq", CYAN, None, " MHz", 0),
                 ("CPU temp", "cpu.temp", AMBER, Some(100.0), "°C", 0),
-                ("kernel time", "cpu.kernel", PURPLE, Some(100.0), "%", 0),
-                ("memory in use", "mem.pct", BLUE, Some(100.0), "%", 0),
-                ("commit", "mem.commit", PURPLE, None, " GiB", 1),
+                ("kernel time", "cpu.kernel", TEAL, Some(100.0), "%", 0),
+                ("memory in use", "mem.pct", PURPLE, Some(100.0), "%", 0),
+                ("commit", "mem.commit", PINK, None, " GiB", 1),
                 ("hard faults", "mem.hard_faults", RED, None, "/s", 0),
                 ("IRQ + DPC", "cpu.interrupt", PINK, None, "%", 1),
             ],
@@ -1252,8 +1298,8 @@ fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
         ui.spacing_mut().item_spacing.y = 4.0;
         section(ui, "LAST 90 SECONDS", Some("1 s resolution · see History tab for 24 h"));
         let mut rows: Vec<(&str, String, &str, f32, Color32)> = vec![
-            ("CPU", opt_pct(snap.cpu.load), "cpu.util", 100.0, BLUE),
-            ("MEMORY", format!("{:.1} GiB", snap.mem.used as f64 / GIB), "mem.used", (snap.mem.total as f64 / GIB) as f32, BLUE),
+            ("CPU", opt_pct(snap.cpu.load), "cpu.util", 100.0, brand::processor()),
+            ("MEMORY", format!("{:.1} GiB", snap.mem.used as f64 / GIB), "mem.used", (snap.mem.total as f64 / GIB) as f32, PURPLE),
             (
                 "DISK",
                 snap.disks.iter().find(|d| d.name == "_Total").and_then(|d| d.busy_pct).map(|b| format!("{:.0}%", b.min(100.0))).unwrap_or_else(dash),
@@ -1271,7 +1317,7 @@ fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
             ),
         ];
         if let Some(gpu) = snap.gpus.first() {
-            rows.insert(0, ("GPU LOAD", opt_pct(gpu_load(gpu)), "gpu0.load", 100.0, NV_GREEN));
+            rows.insert(0, ("GPU LOAD", opt_pct(gpu_load(gpu)), "gpu0.load", 100.0, brand::card(0)));
             let (used, total) = gpu_vram(gpu);
             rows.insert(
                 1,
@@ -1280,7 +1326,7 @@ fn overview_tab(ui: &mut Ui, cx: &TabCtx) {
                     used.map(|u| format!("{:.2} GiB", u as f64 / GIB)).unwrap_or_else(dash),
                     "gpu0.vram",
                     (total as f64 / GIB) as f32,
-                    BLUE,
+                    PURPLE,
                 ),
             );
             if let Some(n) = &gpu.nvml {
@@ -1362,7 +1408,7 @@ const TOP_CPU: [Column; 6] = [
     numbers("ID", 50.0, 4, "The number Windows gave the process."),
     numbers("Threads", 58.0, 5, ""),
     numbers("Memory", 74.0, 3, "Memory only this process uses."),
-    numbers("CPU", 58.0, 0, "Share of the whole processor, all cores together."),
+    numbers("CPU", 64.0, 0, "Share of the whole processor, all cores together."),
     words("", 96.0, 1, ""),
 ];
 
@@ -1389,7 +1435,7 @@ pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
     const FIRST: usize = 10;
     let snap = cx.snap;
     let (title, color, columns): (_, _, &[Column]) = match by {
-        TopBy::Cpu => ("TOP CPU CONSUMERS", BLUE, &TOP_CPU),
+        TopBy::Cpu => ("TOP CPU CONSUMERS", brand::processor(), &TOP_CPU),
         TopBy::Memory => ("TOP MEMORY CONSUMERS", PURPLE, &TOP_MEMORY),
         TopBy::Io => ("TOP DISK I/O", AMBER, &TOP_IO),
     };
@@ -1422,7 +1468,7 @@ pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
                     TopBy::Cpu => {
                         pen.number(&p.threads.to_string());
                         pen.number(&fmt_bytes(p.ws_private));
-                        pen.colored_number(&format!("{:.1}%", p.cpu_pct), color);
+                        pen.part(Art::Processor, &format!("{:.1}%", p.cpu_pct), p.cpu_pct, 100.0, color);
                     }
                     TopBy::Memory => {
                         pen.number(&fmt_bytes(p.ws));
@@ -1511,6 +1557,8 @@ pub(crate) fn core_grid(ui: &mut Ui, cores: &[f32], least: f32, tall: f32) {
     if bar_h < 24.0 {
         return;
     }
+    let own = brand::processor();
+    let towards = if own == RED { ORANGE } else { CYAN };
     for (row_i, row) in cores.chunks(per_row).enumerate() {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
@@ -1518,7 +1566,7 @@ pub(crate) fn core_grid(ui: &mut Ui, cores: &[f32], least: f32, tall: f32) {
                 let idx = row_i * per_row + i;
                 let f = anim(ui, Id::new("core").with(idx), v / 100.0);
                 let name = if bar_h >= 46.0 { idx.to_string() } else { String::new() };
-                vbar(ui, f, lerp_color(BLUE, CYAN, (idx as f32 / cores.len().max(1) as f32) * 0.6), &name, vec2(bar_w, bar_h));
+                vbar(ui, f, lerp_color(own, towards, (idx as f32 / cores.len().max(1) as f32) * 0.6), &name, vec2(bar_w, bar_h));
             }
         });
     }
@@ -1544,7 +1592,7 @@ fn gpu_tab(ui: &mut Ui, cx: &TabCtx) {
 fn gpu_card(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(&gpu.name).size(14.0).strong());
-        tag(ui, &gpu.vendor, if gpu.nvml.is_some() { NV_GREEN } else { CYAN });
+        tag(ui, &gpu.vendor, brand::card(i));
         if let Some(n) = &gpu.nvml {
             tag(ui, &format!("NVML · driver {}", n.driver), MUTED());
             tag(ui, &format!("CUDA {}", n.cuda), MUTED());
@@ -1720,8 +1768,8 @@ fn gpu_graphs(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
             ui,
             cx,
             &[
-                ("load", &load, NV_GREEN, Some(100.0), "%", 0),
-                ("VRAM", &vram, BLUE, Some((gpu.dedicated_total as f64 / GIB) as f32), " GiB", 2),
+                ("load", &load, brand::card(i), Some(100.0), "%", 0),
+                ("VRAM", &vram, PURPLE, Some((gpu.dedicated_total as f64 / GIB) as f32), " GiB", 2),
                 ("temp", &temp, AMBER, Some(100.0), "°C", 0),
                 ("power", &power, ORANGE, None, " W", 1),
                 ("clock", &clock, CYAN, None, " MHz", 0),
@@ -1732,8 +1780,8 @@ fn gpu_graphs(ui: &mut Ui, cx: &TabCtx, gpu: &GpuSample, i: usize) {
             ui,
             cx,
             &[
-                ("load", &load, CYAN, Some(100.0), "%", 0),
-                ("memory", &shared, BLUE, None, " GiB", 2),
+                ("load", &load, brand::card(i), Some(100.0), "%", 0),
+                ("memory", &shared, PURPLE, None, " GiB", 2),
                 ("temp", &temp, AMBER, Some(100.0), "°C", 0),
             ],
         );
@@ -1744,7 +1792,7 @@ const GPU_PROCESSES: [Column; 8] = [
     words("Program", 0.0, 0, ""),
     numbers("ID", 50.0, 5, "The number Windows gave the process."),
     words("Engine", 92.0, 6, "The part of the graphics card it uses most."),
-    numbers("Load", 58.0, 0, "Load of that engine, as Windows counts it."),
+    numbers("Load", 66.0, 0, "Load of that engine, as Windows counts it."),
     numbers("Kernels", 58.0, 1, "How busy it keeps the compute cores, as the driver says."),
     numbers("Dedicated", 74.0, 2, "Memory of the graphics card itself."),
     numbers("Shared", 74.0, 3, "Normal memory the card uses."),
@@ -1763,6 +1811,7 @@ fn gpu_processes(ui: &mut Ui, gpu: &GpuSample, i: usize) {
     let height = zoom::list_height(ui, Table::natural(gpu.procs.len(), 14, false), f32::INFINITY);
     let salt = format!("gpu_procs_{i}");
     let vram = gpu_vram(gpu).1.max(1 << 30) as f64;
+    let color = brand::card(i);
     finder::over(ui, &salt, "Search a program", gpu.procs.len(), height, |ui, find, height| {
         let mut procs: Vec<&GpuProc> = gpu.procs.iter().collect();
         if !find.sift(ui, &mut procs, |find, p| find.finds(&[&p.name, &p.pid.to_string()])) {
@@ -1777,7 +1826,7 @@ fn gpu_processes(ui: &mut Ui, gpu: &GpuSample, i: usize) {
             pen.number(&p.pid.to_string());
             pen.text(&p.engine);
             let load = if p.pct < 0.05 { 0.0 } else { p.pct };
-            pen.share(&unless_zero(load as f64, || format!("{load:.1}%")), load / 60.0, NV_GREEN);
+            pen.part(Art::Card, &unless_zero(load as f64, || format!("{load:.1}%")), load, 60.0, color);
             let known = driver.and_then(|n| n.procs.iter().find(|of| of.pid == p.pid));
             if driver.is_some() {
                 let kernels = known.and_then(|n| n.sm).unwrap_or(0);
@@ -1807,7 +1856,7 @@ fn cpu_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         ui.columns(4, |cols| {
             cols[0].vertical_centered(|ui| {
                 let f = cpu.load.map(|u| anim(ui, Id::new("cpu_ring_util"), u / 100.0));
-                ring_gauge(ui, 74.0, f, BLUE, &opt_pct(cpu.load), "LOAD", "time the cores work");
+                ring_gauge(ui, 74.0, f, brand::processor(), &opt_pct(cpu.load), "LOAD", "time the cores work");
             });
             cols[1].vertical_centered(|ui| {
                 let f = cpu.perf_pct.map(|p| anim(ui, Id::new("cpu_ring_perf"), (p / 100.0).min(1.0)));
@@ -1862,7 +1911,7 @@ fn cpu_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ui,
             cx,
             &[
-                ("load", "cpu.util", BLUE, Some(100.0), "%", 0),
+                ("load", "cpu.util", brand::processor(), Some(100.0), "%", 0),
                 ("clock", "cpu.freq", CYAN, None, " MHz", 0),
                 ("temp", "cpu.temp", AMBER, Some(100.0), "°C", 0),
                 ("kernel", "cpu.kernel", PURPLE, Some(100.0), "%", 0),
@@ -2092,7 +2141,7 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             let used_frac = (mem.total > 0).then(|| mem.used as f32 / mem.total as f32);
             cols[0].vertical_centered(|ui| {
                 let f = used_frac.map(|f| anim(ui, Id::new("mem_ring_used"), f));
-                ring_gauge(ui, 74.0, f, BLUE, &used_frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash), "IN USE", &fmt_gib(mem.used));
+                ring_gauge(ui, 74.0, f, PURPLE, &used_frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash), "IN USE", &fmt_gib(mem.used));
             });
             cols[1].vertical_centered(|ui| {
                 let f = used_frac.map(|f| anim(ui, Id::new("mem_ring_avail"), 1.0 - f));
@@ -2105,7 +2154,7 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                     ui,
                     74.0,
                     f,
-                    PURPLE,
+                    PINK,
                     &commit_frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash),
                     "COMMIT",
                     &format!("{} / {}", fmt_gib(mem.commit_total), fmt_gib(mem.commit_limit)),
@@ -2128,7 +2177,7 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             let painter = ui.painter();
             painter.rect_filled(rect, 4.0, TRACK());
             let mut x = rect.left();
-            for (bytes, color) in [(in_use, BLUE), (modified, ORANGE), (standby, TEAL), (free, DIM())] {
+            for (bytes, color) in [(in_use, PURPLE), (modified, ORANGE), (standby, TEAL), (free, DIM())] {
                 let w = (bytes / total) as f32 * rect.width();
                 if w > 0.5 {
                     painter.rect_filled(Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height())), 2.0, color);
@@ -2136,7 +2185,7 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
                 x += w;
             }
             ui.horizontal_wrapped(|ui| {
-                for (label, bytes, color) in [("in use", in_use, BLUE), ("modified", modified, ORANGE), ("standby", standby, TEAL), ("free", free, DIM())] {
+                for (label, bytes, color) in [("in use", in_use, PURPLE), ("modified", modified, ORANGE), ("standby", standby, TEAL), ("free", free, DIM())] {
                     tag(ui, &format!("{label} {}", fmt_gib(bytes as u64)), color);
                 }
             });
@@ -2146,12 +2195,12 @@ fn memory_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             ui,
             cx,
             &[
-                ("in use", "mem.pct", BLUE, Some(100.0), "%", 0),
-                ("commit", "mem.commit", PURPLE, None, " GiB", 1),
+                ("in use", "mem.pct", PURPLE, Some(100.0), "%", 0),
+                ("commit", "mem.commit", PINK, None, " GiB", 1),
                 ("hard faults", "mem.hard_faults", RED, None, "/s", 0),
                 ("standby cache", "mem.cache", TEAL, None, " GiB", 1),
                 ("page faults", "mem.page_faults", AMBER, None, "/s", 0),
-                ("commit %", "mem.commit_pct", PURPLE, Some(100.0), "%", 0),
+                ("commit %", "mem.commit_pct", PINK, Some(100.0), "%", 0),
             ],
         );
     });
@@ -2682,8 +2731,8 @@ pub(crate) fn memory_graphs(ui: &mut Ui, cx: &TabCtx) {
     let of = |used: u64, all: u64| if all > 0 { format!("{:.0}%", 100.0 * used as f64 / all as f64) } else { dash() };
     let faults = |rate: Option<f32>| rate.map(|v| format_value(v, "/s", 0)).unwrap_or_else(dash);
     live_graphs(ui, cx, &[
-        ("in use", "mem.pct", of(mem.used, mem.total), Some(100.0), BLUE),
-        ("commit", "mem.commit_pct", of(mem.commit_total, mem.commit_limit), Some(100.0), PURPLE),
+        ("in use", "mem.pct", of(mem.used, mem.total), Some(100.0), PURPLE),
+        ("commit", "mem.commit_pct", of(mem.commit_total, mem.commit_limit), Some(100.0), PINK),
         ("hard faults", "mem.hard_faults", faults(mem.hard_faults_ps), None, RED),
         ("page faults", "mem.page_faults", faults(mem.page_faults_ps), None, AMBER),
     ]);
@@ -2866,7 +2915,7 @@ fn power_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         let gpu_ring = |ui: &mut Ui| {
             let gpu = pw.gpu_power_w;
             let f = gpu.map(|g| anim(ui, Id::new("pw_ring_gpu"), g / 100.0));
-            ring_gauge(ui, 74.0, f, NV_GREEN, &gpu.map(|g| format!("{g:.1} W")).unwrap_or_else(dash), "GPU POWER", "NVML, all NVIDIA GPUs");
+            ring_gauge(ui, 74.0, f, brand::card(0), &gpu.map(|g| format!("{g:.1} W")).unwrap_or_else(dash), "GPU POWER", "NVML, all NVIDIA GPUs");
         };
         if columns == 1 {
             ui.vertical_centered(gpu_ring);
@@ -2949,7 +2998,7 @@ fn power_tab(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             cx,
             &[
                 ("battery power", "power.system", ORANGE, None, " W", 1),
-                ("GPU power", "gpu0.power", NV_GREEN, None, " W", 1),
+                ("GPU power", "gpu0.power", brand::card(0), None, " W", 1),
                 ("battery", "power.battery", GREEN, Some(100.0), "%", 0),
                 ("CPU clock", "cpu.freq", CYAN, None, " MHz", 0),
             ],
@@ -3242,13 +3291,13 @@ fn flops_card(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
             None if bench_running => ("…".to_owned(), "processor, being measured", CYAN, String::new()),
             None => (dash(), "processor, not measured yet", CYAN, "The button below measures it.".to_owned()),
         };
-        let mut tiles = vec![(format!("{theoretical:.0} GFLOPS"), "processor, possible now", BLUE, possible), measured];
+        let mut tiles = vec![(format!("{theoretical:.0} GFLOPS"), "processor, possible now", brand::processor(), possible), measured];
         for gpu in &cx.snap.gpus {
             let Some(n) = &gpu.nvml else { continue };
             if let (Some(count), Some(now), Some(most)) = (n.cuda_cores, n.clk_graphics.or(gpu.asleep.then_some(0)), n.max_clk_graphics) {
                 let teraflops = |mhz: u32| count as f64 * 2.0 * mhz as f64 * 1e6 / 1e12;
                 let way = format!("{count} CUDA cores × 2 × clock");
-                tiles.push((format!("{:.2} / {:.2} T", teraflops(now), teraflops(most)), "graphics card, now / boost", NV_GREEN, format!("{}: {way}, in TFLOPS", gpu.name)));
+                tiles.push((format!("{:.2} / {:.2} T", teraflops(now), teraflops(most)), "graphics card, now / boost", brand::card(0), format!("{}: {way}, in TFLOPS", gpu.name)));
                 ways.push(format!("{}: {way}.", short_gpu_name(&gpu.name)));
             }
         }
@@ -3326,12 +3375,12 @@ pub fn system_flow(ui: &mut Ui, rect: Rect, snap: &Snapshot) {
                 Some(w) => format!("{w:.0} W · {gpu_load:.0}%"),
                 None => format!("{gpu_load:.0}% load"),
             },
-            color: accent(),
+            color: brand::card(0),
         },
         FlowNode {
             label: "CPU".to_owned(),
             value: format!("{cpu_util:.0}% · {}", snap.cpu.freq_mhz.map(|f| format!("{:.2} GHz", f / 1000.0)).unwrap_or_default()),
-            color: BLUE,
+            color: brand::processor(),
         },
         FlowNode {
             label: "MEMORY".to_owned(),
@@ -3366,14 +3415,14 @@ pub fn system_flow(ui: &mut Ui, rect: Rect, snap: &Snapshot) {
             to: 2,
             label: gpu_w.map(|w| format!("{w:.0} W")).unwrap_or_else(|| format!("{gpu_load:.0}%")),
             intensity: Some(gpu_w.map(|w| w / gpu_limit).unwrap_or(gpu_load / 100.0)),
-            color: accent(),
+            color: brand::card(0),
         },
         FlowLink {
             from: 1,
             to: 3,
             label: format!("{cpu_util:.0}% (W not metered)"),
             intensity: Some(cpu_util / 100.0),
-            color: BLUE,
+            color: brand::processor(),
         },
         FlowLink {
             from: 1,

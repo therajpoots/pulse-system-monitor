@@ -67,6 +67,7 @@ mod bench_stage;
 mod benchmarks;
 mod blocklist;
 mod board;
+mod brand;
 mod charge_card;
 mod charge_sign;
 mod chart;
@@ -185,6 +186,7 @@ mod tabs_tune;
 mod tabs_windows;
 mod testinput;
 mod theme;
+mod tile_art;
 #[cfg(windows)]
 mod trail;
 #[cfg(windows)]
@@ -767,6 +769,7 @@ impl App {
             use eframe::glow::HasContext as _;
             theme::set_drawn_by_cpu(gl.version().major < 2);
         }
+        cc.egui_ctx.set_fonts(theme::fonts());
         theme::apply(&cc.egui_ctx);
         ink::install(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(user.ui_scale);
@@ -880,7 +883,7 @@ impl App {
             fixed_size: opts.size,
             start_maximized: opts.maximized,
             started: Instant::now(),
-            test_input: (opts.screenshot.is_some() || cfg!(feature = "samples") && std::env::var_os("PULSE_RECORD").is_some()).then(testinput::Script::from_env).flatten(),
+            test_input: (opts.screenshot.is_some() || cfg!(feature = "samples") && ["PULSE_RECORD", "PULSE_WIDGET_PICTURE"].iter().any(|name| std::env::var_os(name).is_some())).then(testinput::Script::from_env).flatten(),
             #[cfg(feature = "samples")]
             recorder: recorder::Recorder::from_env(),
             screenshot: opts.screenshot,
@@ -1771,7 +1774,7 @@ fn tab_icon(tab: Tab) -> icons::Icon {
         Tab::Overview => icons::Icon::Grid,
         Tab::Diagnostics => icons::Icon::Search,
         Tab::Fps => icons::Icon::Fps,
-        Tab::Gpu => icons::Icon::Chip,
+        Tab::Gpu => icons::Icon::Card,
         Tab::Cpu => icons::Icon::Chip,
         Tab::Memory => icons::Icon::Ram,
         Tab::Storage => icons::Icon::Disk,

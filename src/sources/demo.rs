@@ -12,7 +12,17 @@ pub fn on() -> bool {
     *ON.get_or_init(|| std::env::var_os("PULSE_DEMO").is_some())
 }
 
+/// `PULSE_SAMPLE_MAKERS=amd,amd,intel`: a PC whose processor and graphics cards are from these makers.
+fn makers() -> Vec<String> {
+    let wanted = std::env::var("PULSE_SAMPLE_MAKERS").unwrap_or_default();
+    wanted.split(',').map(|maker| maker.trim().to_lowercase()).filter(|maker| !maker.is_empty()).collect()
+}
+
 pub fn info(info: &mut StaticInfo) {
+    if let Some(maker) = makers().first() {
+        let name = if maker == "amd" { "AMD Ryzen 9 7900X 12-Core Processor" } else { "Intel(R) Core(TM) i7-14700K" };
+        name.clone_into(&mut info.cpu_name);
+    }
     if !on() {
         return;
     }
@@ -167,6 +177,15 @@ fn address(real: IpAddr, last: u8) -> IpAddr {
 }
 
 pub fn snapshot(snap: &mut Snapshot) {
+    for (gpu, maker) in snap.gpus.iter_mut().zip(makers().iter().skip(1)) {
+        (gpu.vendor_id, gpu.name) = match maker.as_str() {
+            "amd" if gpu.nvml.is_none() => (0x1002, "AMD Radeon(TM) Graphics".to_owned()),
+            "amd" => (0x1002, "AMD Radeon RX 7800 XT".to_owned()),
+            "intel" => (0x8086, "Intel(R) Arc(TM) A770 Graphics".to_owned()),
+            _ => (0x10DE, "NVIDIA GeForce RTX 4070".to_owned()),
+        };
+        gpu.vendor = crate::sources::dxgi::vendor_name(gpu.vendor_id).to_owned();
+    }
     if !on() {
         return;
     }

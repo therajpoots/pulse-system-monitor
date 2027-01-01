@@ -1,9 +1,10 @@
 //! A pretend mouse and keyboard for pictures and films of the program: only with `--screenshot` or while
 //! it is filmed, from
 //! `PULSE_TEST_INPUT="2 move 400,200; 2.5 click 500,300; 4 key Escape; 5 wheel 0,-90; 6 key Ctrl+F; 7 type cpu"`
-//! (seconds after the start, positions in points).
+//! (seconds after the start, positions in points). For the widget when its picture is taken
+//! (`PULSE_WIDGET_PICTURE`), else for the main window.
 
-use eframe::egui::{pos2, vec2, Context, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput};
+use eframe::egui::{pos2, vec2, Context, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, ViewportId};
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ const SLOW_DRAG: (u32, f64) = (30, 0.045);
 
 pub struct Script {
     steps: VecDeque<(f64, Event)>,
+    window: ViewportId,
 }
 
 impl Script {
@@ -25,6 +27,9 @@ impl Script {
         let mut script = Script::parse(&std::env::var("PULSE_TEST_INPUT").ok()?, if film { SLOW_DRAG } else { QUICK_DRAG });
         if film {
             script.glide();
+        }
+        if std::env::var_os("PULSE_WIDGET_PICTURE").is_some() {
+            script.window = crate::widget_window::viewport_id();
         }
         (!script.steps.is_empty()).then_some(script)
     }
@@ -107,11 +112,14 @@ impl Script {
             }
         }
         steps.sort_by(|a, b| a.0.total_cmp(&b.0));
-        Script { steps: steps.into() }
+        Script { steps: steps.into(), window: ViewportId::ROOT }
     }
 
     /// Hands the steps that are due to egui, one button movement per frame.
     pub fn play(&mut self, ctx: &Context, raw: &mut RawInput) {
+        if raw.viewport_id != self.window {
+            return;
+        }
         raw.focused = true;
         let now = raw.time.unwrap_or(0.0);
         while self.steps.front().is_some_and(|(t, _)| *t <= now) {
@@ -123,7 +131,7 @@ impl Script {
             }
         }
         if let Some((t, _)) = self.steps.front() {
-            ctx.request_repaint_after(Duration::from_secs_f64((t - now).clamp(0.01, 1.0)));
+            ctx.request_repaint_after_for(Duration::from_secs_f64((t - now).clamp(0.01, 1.0)), self.window);
         }
     }
 }

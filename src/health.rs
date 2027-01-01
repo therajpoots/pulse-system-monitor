@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::alerts::{self, Level};
+use crate::brand;
 use crate::engine::{self, Services};
 use crate::longterm::Table;
 use crate::reliability::{self, Report};
@@ -666,7 +667,8 @@ fn page(trends: &Trends, trouble: &Report, runs: &[Record], week: Option<&Table>
     let mut body = String::new();
     if let Some(table) = week {
         let line = |key: &str| table.series(key, since, now, 3600).iter().map(|p| (p.t, p.avg as f64)).collect::<Vec<_>>();
-        let _ = write!(body, "<h2>Load of the week</h2><div class=\"card\">{}</div>", chart(&[Curve { name: "GPU", color: "#76b900", unit: "%", points: line("gpu0.load") }, Curve { name: "Processor", color: "#4da3ff", unit: "%", points: line("cpu.util") }, Curve { name: "Memory", color: "#b48cff", unit: "%", points: line("mem.pct") }], since, now, Some((0.0, 100.0)), utc_offset));
+        let [processor, card] = brand::both().map(brand::hex);
+        let _ = write!(body, "<h2>Load of the week</h2><div class=\"card\">{}</div>", chart(&[Curve { name: "GPU", color: &card, unit: "%", points: line("gpu0.load") }, Curve { name: "Processor", color: &processor, unit: "%", points: line("cpu.util") }, Curve { name: "Memory", color: "#b48cff", unit: "%", points: line("mem.pct") }], since, now, Some((0.0, 100.0)), utc_offset));
         let _ = write!(body, "<h2>Temperatures of the week</h2><div class=\"card\">{}</div>", chart(&[Curve { name: "GPU", color: "#76b900", unit: "°C", points: line("gpu0.temp") }, Curve { name: "Processor", color: "#ff8a3d", unit: "°C", points: line("cpu.temp") }], since, now, None, utc_offset));
     }
     if !lately.is_empty() {

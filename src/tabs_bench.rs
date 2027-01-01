@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::bench_stage::capital;
 use crate::benchmarks::marks::{Age, Marks};
 use crate::benchmarks::{self, Kind, Live, Test};
+use crate::brand::{self, Maker};
 use crate::snapshot::GpuSample;
 use crate::tabs::{anim, flow_salted, TabCtx, TabState};
 use crate::tabs_check;
@@ -511,10 +512,10 @@ const SECTIONS: [(Kind, &str, &str); Kind::ALL.len()] = [
 
 pub(crate) fn section_color(kind: Kind) -> Color32 {
     match kind {
-        Kind::Cpu => BLUE,
+        Kind::Cpu => brand::processor(),
         Kind::Ram => PURPLE,
         Kind::Storage => AMBER,
-        Kind::Gpu => NV_GREEN,
+        Kind::Gpu => brand::card(0),
         Kind::Lan => TEAL,
         Kind::Web => CYAN,
     }
@@ -1420,7 +1421,7 @@ fn gpu_section(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, results: &benchma
     if results.gpu.is_empty() {
         flow.card(|ui| {
             idle_card(ui, Kind::Gpu, "WHAT IS MEASURED", "Every graphics card of the PC takes its turn, and only its own working time is counted.");
-            let cards: Vec<(&str, Color32)> = adapters.iter().map(|name| (name.as_str(), NV_GREEN)).collect();
+            let cards: Vec<(&str, Color32)> = adapters.iter().map(|name| (name.as_str(), Maker::of_card(0, name).color(CYAN))).collect();
             tag_row(ui, &cards);
             ui.add_space(4.0);
             tests_list(ui, Kind::Gpu, benchmarks::Test::mask_from_skip(&state.settings.bench_skip));

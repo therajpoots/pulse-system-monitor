@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichText, Sense, Ui};
 
+use crate::brand;
 use crate::dashboard::panel;
 use crate::engine;
 use crate::finder::{self, Finder};
@@ -407,7 +408,7 @@ fn verdict(session: &Session, before: &[&Session]) -> (Icon, Color32, String) {
     } else if hz > 1.0 && (average - hz).abs() <= hz * 0.04 {
         (Icon::Check, GREEN, format!("Held the full rate of the screen, {hz:.0} Hz."))
     } else if card >= 90.0 {
-        (Icon::Chip, BLUE, format!("The graphics card was the limit, {card:.0} % busy on average. Lower settings bring more frames."))
+        (Icon::Card, BLUE, format!("The graphics card was the limit, {card:.0} % busy on average. Lower settings bring more frames."))
     } else if session.thread.get().is_some_and(|load| load >= 85.0) {
         (Icon::Chip, BLUE, "The processor was the limit: one of its threads was nearly full.".to_owned())
     } else {
@@ -474,11 +475,12 @@ fn details(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, data
     let speed = [Line::new("Frame rate", GREEN, points(&|p| p.fps), "fps").decimals(0).area(), Line::new("1 % low", AMBER, points(&|p| p.low), "fps").decimals(0)];
     Plot { height: graphs * shares[0], x_range: whole, ..Plot::default() }.show(ui, Id::new(("fps_past_speed", s.id)), &speed);
     let mut pc = Vec::new();
+    let [processor, card] = brand::both();
     if s.card.get().is_some() {
-        pc.push(Line::new("Graphics card", NV_GREEN, points(&|p| p.card), "%").decimals(0));
+        pc.push(Line::new("Graphics card", card, points(&|p| p.card), "%").decimals(0));
     }
     if s.cpu.get().is_some() {
-        pc.push(Line::new("Processor", BLUE, points(&|p| p.cpu), "%").decimals(0));
+        pc.push(Line::new("Processor", processor, points(&|p| p.cpu), "%").decimals(0));
     }
     if s.temp.get().is_some() {
         let (unit, form): (&'static str, fn(f32) -> f32) = if fahrenheit() { ("\u{b0}F", |c| c * 1.8 + 32.0) } else { ("\u{b0}C", |c| c) };

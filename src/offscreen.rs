@@ -9,6 +9,7 @@ use egui::{Color32, ColorImage, Context, Pos2, RawInput, Rect, Vec2};
 pub fn draw(size: Vec2, scale: f32, back: Color32, mut add: impl FnMut(&Context)) -> ColorImage {
     const PASSES: usize = 3;
     let ctx = Context::default();
+    ctx.set_fonts(crate::theme::fonts());
     ctx.set_pixels_per_point(scale);
     let mut canvas = Canvas::default();
     let mut shapes = Vec::new();
