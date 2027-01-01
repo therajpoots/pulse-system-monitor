@@ -1125,7 +1125,7 @@ fn ways(ui: &mut Ui, doors: &[Door], height: Option<f32>) -> Option<Step> {
         return step;
     }
     let count = doors.len() as f32;
-    let row = height.filter(|_| !zoom::in_sheet()).map_or(46.0, |height| ((height - 2.0 - gap * (count - 1.0)) / count).floor().clamp(38.0, 66.0));
+    let row = height.filter(|_| !zoom::in_sheet()).map_or(46.0, |height| ((height - 2.0 - gap * (count - 1.0)) / count).floor().clamp(36.0, 66.0));
     for door in doors {
         // the sheet has room for everything
         let lines = if zoom::in_sheet() { door.list.len() } else { 0 };

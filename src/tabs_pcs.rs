@@ -797,6 +797,20 @@ fn code_field(ui: &mut Ui, code: &mut String) {
     field_row(ui, "Code", |ui| ui.add(egui::TextEdit::singleline(code).hint_text(hint("xxxx-xxxx-xxxx")).font(egui::TextStyle::Monospace).desired_width(190.0)));
 }
 
+/// Whether this is the code of this PC itself, which has no business in the list of the others.
+fn is_own(code: &str, state: &TabState) -> bool {
+    secret::read_code(&state.settings.share_code).as_deref() == Some(code)
+}
+
+/// What is wrong with a code that was typed, when there is anything to say.
+fn doubt(ui: &mut Ui, typed: &str) {
+    if secret::read_code(typed).is_some() {
+        small(ui, "That is the code of this PC. The other one shows a code of its own.");
+    } else if !typed.trim().is_empty() {
+        small(ui, "The code has twelve letters and digits.");
+    }
+}
+
 /// A PC that is somewhere else: its code is all it takes.
 fn add_from_afar(ui: &mut Ui, state: &mut TabState, view: &mut View) {
     for (n, words) in [
@@ -811,13 +825,13 @@ fn add_from_afar(ui: &mut Ui, state: &mut TabState, view: &mut View) {
     ui.add_space(4.0);
     section_icon(ui, Icon::Plus, "CONNECT", None);
     code_field(ui, &mut view.code);
-    let code = secret::read_code(&view.code);
+    let code = secret::read_code(&view.code).filter(|code| !is_own(code, state));
     if action_button(ui, Some(Icon::Globe), "Add it", accent(), code.is_some()).clicked() {
         if let Some(code) = &code {
             take_in(state, view, Peer::somewhere(&secret::key_of(code)));
         }
-    } else if !view.code.trim().is_empty() && code.is_none() {
-        small(ui, "The code has twelve letters and digits.");
+    } else if code.is_none() {
+        doubt(ui, &view.code);
     }
     small(ui, "The two find each other with one sealed letter each, which a mailbox at ntfy hands on. Then they talk directly. The mailbox and the other PC learn the internet address of this one, as every website does.");
 }
@@ -863,16 +877,17 @@ fn add_one(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, othe
     field_row(ui, "Address", |ui| ui.add(egui::TextEdit::singleline(&mut view.address).hint_text(hint("192.168.0.20")).desired_width(190.0)));
     code_field(ui, &mut view.code);
     switch_row(ui, &mut view.also_afar, "Also over the internet", "When it is not in this network. The other PC has to allow it as well.");
-    let (address, code) = (peers::read_address(&view.address), secret::read_code(&view.code));
+    let (address, code) = (peers::read_address(&view.address), secret::read_code(&view.code).filter(|code| !is_own(code, state)));
+    let has_code = code.is_some();
     if action_button(ui, Some(Icon::Plus), "Add it", accent(), address.is_some() && code.is_some()).clicked() {
         if let (Some(address), Some(code)) = (address, code) {
             let peer = Peer { name: String::new(), address, key: secret::hex(&secret::key_of(&code)), afar: view.also_afar };
             take_in(state, view, peer);
             view.said = None;
         }
-    } else if !view.code.trim().is_empty() && secret::read_code(&view.code).is_none() {
-        small(ui, "The code has twelve letters and digits.");
-    } else if secret::read_code(&view.code).is_some() && view.address.trim().is_empty() {
+    } else if !has_code {
+        doubt(ui, &view.code);
+    } else if view.address.trim().is_empty() {
         small(ui, "In this network the address is needed as well. With the code alone it works \"Over the internet\", see above.");
     }
     if let Some((worked, words)) = &view.said {

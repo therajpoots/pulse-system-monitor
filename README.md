@@ -338,7 +338,7 @@ On top of the page stand the address and the code of your PC, ready to be copied
 
 Everything on the way is sealed with the code, so nobody in between can read along. There is no account, and another PC can only look, never change anything. Linux servers join with `pulse-system-monitor --share`, and with `--internet` from anywhere.
 
-![Four PCs side by side, and the details of one of them](docs/my-pcs.gif)
+![Five PCs side by side, the address and the code of this one, and another PC that is added over the internet](docs/my-pcs.gif)
 
 ### Was I spied on? Where your data goes
 
