@@ -817,7 +817,7 @@ fn heavy_tile(ui: &mut Ui, width: f32, heavy: &Heavy) -> egui::Response {
     if let Some(art) = heavy.column.art() {
         let load = if art == Art::Card { heavy.entry.gpu } else { heavy.entry.cpu } / 100.0;
         show = tile_art::follow_line(ui, response.id, near, load);
-        art.draw(painter, &Tile { rect, color: heavy.color, ground, load, words: tile_art::Words::Left }, show);
+        art.draw(painter, &Tile { rect, color: heavy.color, ground, load, words: tile_art::Words::Over }, show);
     }
     painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 2.0, heavy.color);
     let left = rect.left() + 42.0;

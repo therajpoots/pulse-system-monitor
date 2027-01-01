@@ -27,6 +27,8 @@ pub enum Art {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Words {
     Left,
+    /// From the left over nearly the whole width.
+    Over,
     /// From this far behind the left edge on.
     From(f32),
 }
@@ -61,9 +63,9 @@ pub fn follow_line(ui: &Ui, id: Id, pointed: bool, load: f32) -> Show {
 /// Follows the pointer. New pictures are asked for only while there is something that moves.
 fn follow_at(ui: &Ui, id: Id, pointed: bool, pace: f32) -> Show {
     /// Time between two pictures, and where the processor has to fill every pixel itself.
-    const PACE_MS: [u64; 2] = [33, 200];
+    const PACE_MS: [u64; 2] = [41, 200];
     /// A pointer that lies still for so long is only parked there: the picture stands still and costs nothing.
-    const PARKED_S: f32 = 15.0;
+    const PARKED_S: f32 = 8.0;
     let ctx = ui.ctx();
     if !animations() {
         return Show { shown: f32::from(u8::from(pointed)), turn: 0.6 };
@@ -125,7 +127,7 @@ impl Art {
 /// No small picture is higher than this.
 const SMALL: f32 = 26.0;
 
-/// A chip, and three tracks that run on below the number.
+/// A chip, and tracks that run on along the number.
 fn small_processor(p: &Painter, tile: &Tile, turn: f32) {
     const CELLS: i32 = 3;
     let Tile { rect, color, ground, load, .. } = *tile;
@@ -139,11 +141,16 @@ fn small_processor(p: &Painter, tile: &Tile, turn: f32) {
             p.line_segment([at, at + way * side * 0.16], stroke(1.0, color.gamma_multiply(0.75)));
         }
         let first = middle + vec2(side * 0.5, leg);
-        let far = middle.y + off * high * 1.35;
         let bend = first.x + 4.0;
+        // the outer two run on above and below the number, with a light on each; no light passes behind it
+        if n == 1 {
+            p.line_segment([first, pos2(bend, first.y)], stroke(1.0, color.gamma_multiply(0.75)));
+            continue;
+        }
+        let far = middle.y + off * high * 1.35;
         let track = [first, pos2(bend, first.y), pos2(bend + (far - first.y).abs(), far), pos2(rect.right() - 1.0, far)];
         p.add(Shape::line(track.to_vec(), stroke(1.0, color.gamma_multiply(0.42))));
-        let head = (turn * 0.8 + n as f32 * 0.43) % 1.3;
+        let head = (turn * 0.8 + n as f32 * 0.31) % 1.3;
         if load > 0.0 && head <= 1.0 {
             p.circle_filled(along(&track, head), 1.3, bright(color));
         }
@@ -213,7 +220,7 @@ fn processor(p: &Painter, tile: &Tile, turn: f32) {
     let (w, h) = (rect.width(), rect.height());
     let (side, x) = match words {
         Words::From(x) => ((h * 0.74).min((x - 20.0).max(8.0)), x * 0.5),
-        Words::Left => {
+        Words::Left | Words::Over => {
             let side = (h * 0.74).min(w * 0.52);
             // beside the words where the tile is narrow, a little right of the middle where it is wide
             (side, if w < 220.0 { (w - side * 0.5 - 10.0).max(w * 0.60) } else { w * 0.60 })
@@ -278,7 +285,7 @@ fn card(p: &Painter, tile: &Tile, turn: f32) {
             let step = (x - 10.0).max(10.0);
             (rect.left() + 12.0, (h * 0.74).min(step * 1.12), step, ((w - 20.0) / step).floor().clamp(2.0, 4.0))
         }
-        Words::Left => {
+        Words::Left | Words::Over => {
             let high = (h * 0.74).min(w * 0.50);
             let wide = (w * 0.84).min(high * 3.1);
             let fans = (wide / high / 1.02).round().clamp(1.0, 3.0);
@@ -289,7 +296,8 @@ fn card(p: &Painter, tile: &Tile, turn: f32) {
     let board = Rect::from_min_size(pos2(left, rect.center().y - high / 2.0 - 1.0), vec2(wide, high));
     // the metal that holds it, and the contacts, away from the words
     p.rect_filled(Rect::from_min_max(pos2(left - 5.0, board.top() - 3.0), pos2(left - 2.6, board.bottom() + 5.0)), 0.8, color.gamma_multiply(0.6));
-    let contacts: RangeInclusive<f32> = if words == Words::Left { 0.56..=0.94 } else { 0.06..=0.40 };
+    let words_behind = matches!(words, Words::From(_));
+    let contacts: RangeInclusive<f32> = if words_behind { 0.06..=0.40 } else { 0.56..=0.94 };
     let mut contact = left + wide * contacts.start();
     while contact < left + wide * contacts.end() {
         p.rect_filled(Rect::from_min_size(pos2(contact, board.bottom()), vec2(2.2, 3.6)), 0.4, color.gamma_multiply(0.55));
@@ -306,7 +314,7 @@ fn card(p: &Painter, tile: &Tile, turn: f32) {
             p.line_segment([pos2(x + 2.0, board.top() + 2.0), pos2(x - 2.0, board.bottom() - 2.0)], stroke(0.9, color.gamma_multiply(0.4)));
         }
     }
-    edge_light(p, board, color, turn, if words == Words::Left { 0.50..=1.0 } else { 0.0..=0.34 });
+    edge_light(p, board, color, turn, if words_behind { 0.0..=0.34 } else { 0.50..=1.0 });
 }
 
 /// A light that runs along the upper edge of the board, between these two shares of its width: where the
@@ -332,9 +340,10 @@ fn fade(p: &Painter, tile: &Tile) {
     // where the paper is whole, and where nothing of it is left
     let (whole, gone) = match tile.words {
         Words::Left => (0.0, (wide * 0.78).min(130.0)),
+        Words::Over => (0.0, wide * 1.2),
         Words::From(x) => (x + 26.0, x - 26.0),
     };
-    let (from, to) = if gone > whole { (0.5, gone) } else { (gone.max(0.5), wide - 0.5) };
+    let (from, to) = if gone > whole { (0.5, gone.min(wide - 0.5)) } else { (gone.max(0.5), wide - 0.5) };
     let mut mesh = Mesh::default();
     for step in 0..=STEPS {
         let x = from + (to - from) * step as f32 / STEPS as f32;
@@ -429,7 +438,7 @@ mod tests {
     #[test]
     fn a_picture_stays_on_its_tile() {
         let sizes = [vec2(30.0, 16.0), vec2(92.0, 52.0), vec2(164.0, 66.0), vec2(300.0, 66.0), vec2(150.0, 150.0), vec2(520.0, 90.0)];
-        let ways = [Words::Left, Words::From(30.0), Words::From(74.0)];
+        let ways = [Words::Left, Words::Over, Words::From(30.0), Words::From(74.0)];
         for (art, words) in ways.iter().flat_map(|words| [(Art::Processor, *words), (Art::Card, *words)]) {
             for size in sizes {
                 let (parts, outside) = painted(size, |painter, rect| art.draw(painter, &Tile { rect, color: BLUE, ground: CARD(), load: 0.7, words }, SHOWN));
