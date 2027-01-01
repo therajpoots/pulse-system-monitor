@@ -52,6 +52,8 @@ pub struct Show {
 pub fn follow(ui: &Ui, id: Id, pointed: bool, load: f32) -> Show {
     /// Time between two pictures, and where the processor has to fill every pixel itself.
     const PACE_MS: [u64; 2] = [33, 200];
+    /// A pointer that lies still for so long is only parked there: the picture stands still and costs nothing.
+    const PARKED_S: f32 = 15.0;
     let ctx = ui.ctx();
     if !animations() {
         return Show { shown: f32::from(u8::from(pointed)), turn: 0.6 };
@@ -63,6 +65,10 @@ pub fn follow(ui: &Ui, id: Id, pointed: bool, load: f32) -> Show {
     // the way is added up: a load that changes must not make the fans jump
     let (now, key) = (ctx.input(|i| i.time), id.with("turn"));
     let (before, turned) = ctx.data(|d| d.get_temp::<(f64, f32)>(key)).unwrap_or((now, 0.0));
+    if ctx.input(|i| i.pointer.time_since_last_movement()) > PARKED_S {
+        ctx.data_mut(|d| d.insert_temp(key, (now, turned)));
+        return Show { shown, turn: turned };
+    }
     let turn = turned + (now - before).clamp(0.0, 0.25) as f32 * (0.25 + load.clamp(0.0, 1.0));
     ctx.data_mut(|d| d.insert_temp(key, (now, turn)));
     repaint_in(ctx, Duration::from_millis(PACE_MS[usize::from(drawn_by_cpu())]));
@@ -121,7 +127,7 @@ fn processor(p: &Painter, tile: &Tile, turn: f32) {
         Words::Left => {
             let side = (h * 0.74).min(w * 0.52);
             // beside the words where the tile is narrow, a little right of the middle where it is wide
-            (side, if w < 220.0 { (w - side * 0.5 - (w * 0.10).max(10.0)).max(w * 0.60) } else { w * 0.60 })
+            (side, if w < 220.0 { (w - side * 0.5 - 10.0).max(w * 0.60) } else { w * 0.60 })
         }
     };
     let body = Rect::from_center_size(pos2(rect.left() + x, rect.center().y), Vec2::splat(side));

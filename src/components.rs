@@ -119,7 +119,7 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
     let room = (((rect.bottom() - bar_h - 6.0) - first_line + 6.0) / 12.0).floor().clamp(0.0, 5.0) as usize;
     let mut y = first_line;
     let lines = spread(&clip, &card.lines, room, max_w);
-    let joined = |lines: &[String]| lines.iter().filter(|line| !line.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
+    let joined = |lines: &[String]| lines.iter().filter(|line| !line.is_empty()).cloned().collect::<Vec<_>>().join("·").replace(' ', "");
     told &= joined(&lines) == joined(&card.lines);
     for line in lines {
         let ink = lerp_color(MUTED(), TEXT(), 0.85 * show.shown);
@@ -146,7 +146,7 @@ fn spread(painter: &egui::Painter, lines: &[String], room: usize, max_w: f32) ->
     let mut shown: Vec<String> = lines.iter().filter(|line| !line.is_empty()).cloned().collect();
     let mut at = 0;
     while at < shown.len() && shown.len() < room {
-        let parts: Vec<&str> = shown[at].split(" · ").collect();
+        let parts: Vec<&str> = shown[at].split(" · ").map(str::trim).collect();
         if parts.len() > 1 && !fits(&shown[at]) {
             let count = (1..parts.len()).rev().find(|count| fits(&parts[..*count].join(" · "))).unwrap_or(1);
             let (line, rest) = (parts[..count].join(" · "), parts[count..].join(" · "));

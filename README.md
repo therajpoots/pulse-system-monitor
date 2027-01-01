@@ -435,6 +435,12 @@ Double-click any card to open it large, with all its rows.
 
 ![The light and the dark theme with different colours](docs/themes.gif)
 
+### Intel is blue, AMD is red, NVIDIA is green
+
+Processor and graphics card have the colour of their maker in tiles, graphs, the widget and the overlay over games, so that you never take one for the other. Point at a tile, and the part itself comes up behind the numbers: the processor with its tracks, or the card with its fans. The busier it is, the faster it moves.
+
+![The tiles of an Intel processor, an NVIDIA card and two AMD parts under the pointer](docs/tiles.gif)
+
 ### Updates with one click
 
 Pulse looks for a new release on GitHub once a day and shows what is new. One click downloads it, checks its fingerprint (SHA-256), swaps the file and starts it again.
