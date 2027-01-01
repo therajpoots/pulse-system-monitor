@@ -5,9 +5,10 @@ use std::collections::VecDeque;
 
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichText, Sense, Ui, UiBuilder};
 
+use crate::afar::{Afar, POST};
 use crate::brand::{self, Maker};
 use crate::icons::{self, Icon};
-use crate::peers::{self, Link, Peer, SearchHub, Seen};
+use crate::peers::{self, Link, Peer, SearchHub, Seen, Way};
 use crate::secret;
 use crate::share;
 use crate::shell::notice;
@@ -56,7 +57,12 @@ pub struct View {
     /// The name of a PC that is being typed.
     naming: Option<(String, String)>,
     firewall: Job,
-    copied: f64,
+    /// What was copied last, and when.
+    copied: (&'static str, f64),
+    /// The PC to be added is not in this network.
+    somewhere: bool,
+    /// The one to be added is in this network now, but not always.
+    also_afar: bool,
 }
 
 /// Opens the page from anywhere.
@@ -95,6 +101,11 @@ pub fn page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
     crate::tabs_diagnosis::refresh_findings(cx, state);
     let mut view = std::mem::take(&mut state.pcs);
     view.follow(cx, state);
+    // there is a code from the beginning; nobody can use it before one of the two ways is open
+    if secret::read_code(&state.settings.share_code).is_none() {
+        state.settings.share_code = secret::new_code().unwrap_or_default();
+        state.actions.settings_changed = true;
+    }
     let others = peers::read(&state.settings.peers);
     #[cfg(feature = "samples")]
     let others = samples::or(others);
@@ -110,7 +121,7 @@ pub fn page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         view.chosen = Chosen::ThisPc;
     }
 
-    head(ui, &view, &others, &seen);
+    head(ui, cx, state, &mut view, &others, &seen);
     ui.add_space(GAP);
     let area = ui.available_rect_before_wrap();
     let wide = area.width() >= WIDE;
@@ -156,7 +167,75 @@ fn title_of(view: &View, others: &[Peer], seen: &[Seen]) -> (&'static str, Optio
     }
 }
 
-fn head(ui: &mut Ui, view: &View, others: &[Peer], seen: &[Seen]) {
+/// The words with which this PC is found: its address in the own network.
+fn own_address(cx: &TabCtx, port: u16) -> String {
+    let port = if port == share::PORT { String::new() } else { format!(":{port}") };
+    let near = cx.snap.adapters.iter().filter(|a| a.up && !a.gateways.is_empty());
+    let all: Vec<String> = near.flat_map(|a| a.networks.iter().map(|(ip, _)| format!("{ip}{port}"))).collect();
+    if all.is_empty() { "no network".to_owned() } else { all.join(" or ") }
+}
+
+/// A word to be read or copied: a small caption and the word in large letters. True when it was clicked.
+fn plate(ui: &mut Ui, caption: &str, words: &str, copied: bool, tip: &str) -> bool {
+    let words = ui.painter().layout_no_wrap(words.to_owned(), FontId::monospace(16.0), TEXT());
+    let (rect, response) = ui.allocate_exact_size(vec2(words.size().x.max(96.0) + 52.0, 44.0), Sense::click());
+    let response = named(response, caption).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
+    let near = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 8.0, faint(5));
+    painter.rect_stroke(rect, 8.0, stroke(1.0, lerp_color(CARD_BORDER(), accent(), 0.25 + 0.75 * near)), egui::StrokeKind::Inside);
+    painter.text(pos2(rect.left() + 12.0, rect.top() + 12.0), Align2::LEFT_CENTER, caption, FontId::proportional(9.5), accent());
+    painter.galley(pos2(rect.left() + 12.0, rect.top() + 29.0 - words.size().y / 2.0), words, TEXT());
+    let (sign, color) = if copied { (Icon::Check, GREEN) } else { (Icon::Doc, lerp_color(MUTED(), accent(), near)) };
+    icons::draw(painter, Rect::from_center_size(pos2(rect.right() - 19.0, rect.center().y), vec2(15.0, 15.0)), sign, color);
+    response.clicked()
+}
+
+/// From where this PC can be seen now.
+fn how_open(on: bool, afar: bool, status: &share::Status) -> (Color32, String) {
+    if let Some(why) = status.trouble.as_ref().filter(|_| on) {
+        return (AMBER, why.clone());
+    }
+    match (on, afar, &status.afar) {
+        (false, false, _) => (MUTED(), "Nobody can look yet: choose from where.".to_owned()),
+        (_, true, Afar::Trouble(why)) => (AMBER, format!("Not to be reached over the internet: {why}")),
+        (_, true, Afar::Ready) => (GREEN, "Can be seen from anywhere with the code.".to_owned()),
+        (_, true, _) => (MUTED(), "Opening the way over the internet \u{2026}".to_owned()),
+        (true, false, _) if status.open => (GREEN, "Can be seen in your own network with the code.".to_owned()),
+        (true, false, _) => (AMBER, "The firewall still keeps the others out, see \"This PC\".".to_owned()),
+    }
+}
+
+/// Address and code of this PC, and from where it may be looked at: on top of the page, whatever is chosen below.
+fn own_line(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, status: &share::Status) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        let now = cx.snap.t_unix;
+        let set = &mut state.settings;
+        let words = [
+            ("ADDRESS OF THIS PC", own_address(cx, set.share_port), "For PCs in your own network. Over the internet the code alone is enough. A click copies it."),
+            ("CODE OF THIS PC", set.share_code.clone(), "Whoever has it can look at this PC, and change nothing. A click copies it."),
+        ];
+        for (caption, words, tip) in words {
+            if plate(ui, caption, &words, view.copied.0 == caption && now - view.copied.1 < 3.0, tip) {
+                ui.ctx().copy_text(words);
+                view.copied = (caption, now);
+            }
+        }
+        let ways = [(Icon::Wifi, "In my network", &mut set.share_on, "PCs in the same network may look at this one"), (Icon::Globe, "Over the internet", &mut set.share_far, "Your other PCs may look at this one from anywhere")];
+        for (icon, name, on, tip) in ways {
+            if pill_button(ui, Some(icon), name, *on, accent()).on_hover_text(tip).clicked() {
+                *on = !*on;
+                view.chosen = Chosen::ThisPc;
+                state.actions.settings_changed = true;
+            }
+        }
+        let (color, words) = how_open(set.share_on, set.share_far, status);
+        ui.label(RichText::new(words).size(11.0).color(color));
+    });
+}
+
+fn head(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, others: &[Peer], seen: &[Seen]) {
     let live = seen.iter().filter(|seen| seen.link == Link::Live).count();
     let status = share::status();
     let worst = seen.iter().chain([&view.own]).filter_map(|seen| seen.vitals.as_ref()).flat_map(|vitals| vitals.findings.iter().map(|(level, ..)| *level)).max();
@@ -185,10 +264,12 @@ fn head(ui: &mut Ui, view: &View, others: &[Peer], seen: &[Seen]) {
                         status_pill(ui, &format!("seen by {}", status.viewers.join(", ")), BLUE, true);
                     }
                 });
-                let text = "See the PC that trains, the one in the living room or the server without leaving this window. They talk directly to each other in your own network, sealed with a code. No account, no cloud.";
+                let text = "See the PC that trains, the one in the living room or the server without leaving this window. They talk directly to each other, in your own network or over the internet, sealed with a code. No account, no cloud.";
                 ui.add(egui::Label::new(RichText::new(text).size(11.5).color(MUTED())).wrap());
             });
         });
+        ui.add_space(6.0);
+        own_line(ui, cx, state, view, &status);
     });
 }
 
@@ -256,7 +337,11 @@ fn pc_card(ui: &mut Ui, rect: Rect, name: &str, seen: &Seen, own: bool, chosen: 
     let (row, _) = ui.allocate_exact_size(vec2(inner.width(), 20.0), Sense::hover());
     let (words, color) = match (&seen.link, own) {
         (_, true) => ("this PC", accent()),
-        (Link::Live, _) => ("live", GREEN),
+        (Link::Live, _) => match seen.way {
+            Way::Network => ("live", GREEN),
+            Way::Internet => ("live, internet", GREEN),
+            Way::Letters => ("once a minute", AMBER),
+        },
         (Link::Asking, _) => ("asking \u{2026}", MUTED()),
         (Link::Trouble(_), _) => ("no answer", AMBER),
     };
@@ -365,9 +450,9 @@ fn how_to(ui: &mut Ui, rect: Rect) {
     let inner = rect.shrink2(vec2(16.0, 12.0));
     ui.painter().text(inner.left_top() + vec2(0.0, 7.0), Align2::LEFT_CENTER, "THREE STEPS TO THE NEXT PC", FontId::proportional(11.0), MUTED());
     let steps = [
-        (Icon::Tv, "Start Pulse there", "On Windows or Linux. Click its name at the top left and switch \"Show this PC to my other PCs\" on. Without a screen: pulse-system-monitor\u{a0}--share"),
+        (Icon::Tv, "Start Pulse there", "On Windows or Linux. Click its name at the top left and choose from where it may be seen: in your network, over the internet, or both. Without a screen: pulse-system-monitor\u{a0}--share"),
         (Icon::Key, "Read its code", "Twelve letters and digits. Everything between the two PCs is sealed with it, and nobody without it gets a number."),
-        (Icon::Plus, "Add it here", "Click \"Add a PC\", choose the one that was found and type the code. From then on it stands beside this one."),
+        (Icon::Plus, "Add it here", "Click \"Add a PC\", choose the one that was found or \"Over the internet\", and type the code. From then on it stands beside this one."),
     ];
     let each = inner.width() / steps.len() as f32;
     let top = inner.top() + 22.0;
@@ -401,7 +486,7 @@ fn new_card(ui: &mut Ui, rect: Rect, chosen: bool) -> bool {
     ui.painter().circle_filled(middle - vec2(0.0, 24.0), 19.0, ink.gamma_multiply(0.16));
     icons::draw(ui.painter(), Rect::from_center_size(middle - vec2(0.0, 24.0), vec2(16.0, 16.0)), Icon::Plus, ink);
     ui.painter().text(middle + vec2(0.0, 12.0), Align2::CENTER_CENTER, "Add a PC", FontId::proportional(13.5), TEXT());
-    ui.painter().text(middle + vec2(0.0, 31.0), Align2::CENTER_CENTER, "Windows or Linux, in your own network", FontId::proportional(10.5), MUTED());
+    ui.painter().text(middle + vec2(0.0, 31.0), Align2::CENTER_CENTER, "Windows or Linux, in your network or anywhere", FontId::proportional(10.5), MUTED());
     response.clicked()
 }
 
@@ -430,7 +515,15 @@ fn another(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, peer
     if let Link::Trouble(trouble) = &seen.link {
         notice(ui, Icon::Warn, AMBER, trouble.words());
     }
-    let mut facts = vec![("Address", peer.address.clone())];
+    let mut facts = vec![("Address", peer.place().to_owned())];
+    if seen.link == Link::Live {
+        let way = match seen.way {
+            Way::Network => "directly, in this network",
+            Way::Internet => "directly, over the internet",
+            Way::Letters => "sealed letters, one a minute: the two networks let nothing through directly",
+        };
+        facts.push(("Connection", way.to_owned()));
+    }
     if let Some(vitals) = &seen.vitals {
         facts.insert(0, ("Its name", vitals.host.clone()));
         facts.push(("Processor", format!("{}, {} threads", vitals.processor, vitals.cores)));
@@ -457,6 +550,13 @@ fn another(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, peer
             changed = Some(None);
         }
     });
+    let mut afar = peer.afar;
+    if !peer.is_somewhere() && switch_row(ui, &mut afar, "Also over the internet", "When it does not answer in this network, for example on the road. The other PC has to allow it as well.") {
+        let mut all = peers::read(&state.settings.peers);
+        all.iter_mut().filter(|other| other.address == peer.address).for_each(|other| other.afar = afar);
+        state.settings.peers = peers::write(&all);
+        state.actions.settings_changed = true;
+    }
     if let Some(change) = changed {
         let mut all = peers::read(&state.settings.peers);
         match change {
@@ -565,53 +665,43 @@ fn graphics_card(ui: &mut Ui, name: &str, about: &str, load: &str, share: Option
     }
 }
 
-/// The switch that lets the other PCs see this one, the code, and who looks.
+/// From where the other PCs may look at this one, what is in the way, and who looks.
 fn show_this(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View) {
-    let set = &mut state.settings;
-    let mut on = set.share_on;
-    if switch_row(ui, &mut on, "Show this PC to my other PCs", "Only to PCs in your own network that know the code. They can look, not change anything.") {
-        if on && secret::read_code(&set.share_code).is_none() {
-            set.share_code = secret::new_code().unwrap_or_default();
-        }
-        set.share_on = on;
-        state.actions.settings_changed = true;
-    }
-    if !set.share_on {
-        return;
-    }
     let status = share::status();
-    if let Some(why) = &status.trouble {
-        notice(ui, Icon::Warn, AMBER, why);
+    let set = &mut state.settings;
+    let mut changed = switch_row(ui, &mut set.share_on, "In my own network", "PCs in the same Wi-Fi or on the same cable can look at this one, when they know its code.");
+    if set.share_on {
+        if let Some(why) = &status.trouble {
+            notice(ui, Icon::Warn, AMBER, why);
+        }
+        let_in(ui, cx, view, set.share_port);
     }
-    let code = set.share_code.clone();
-    egui::Frame::new().fill(faint(5)).corner_radius(9.0).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 6.0;
-        ui.label(RichText::new("THE CODE OF THIS PC").size(9.5).color(accent()));
-        ui.label(RichText::new(&code).monospace().size(22.0).color(TEXT()));
-        let addresses: Vec<String> = cx.snap.adapters.iter().filter(|a| a.up && !a.gateways.is_empty()).flat_map(|a| a.networks.iter().map(|(ip, _)| ip.to_string())).collect();
-        let place = if addresses.is_empty() { "no network at the moment".to_owned() } else { addresses.join(" or ") };
-        small(ui, &format!("Address: {place}{}", if set.share_port == share::PORT { String::new() } else { format!(", port {}", set.share_port) }));
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            let just_copied = cx.snap.t_unix - view.copied < 3.0;
-            if ghost_button(ui, Some(if just_copied { Icon::Check } else { Icon::Doc }), if just_copied { "Copied" } else { "Copy" }, accent()).clicked() {
-                ui.ctx().copy_text(code.clone());
-                view.copied = cx.snap.t_unix;
+    changed |= switch_row(ui, &mut set.share_far, "Over the internet", "From anywhere, with the same code. The numbers go directly from PC to PC, and nothing has to be opened in the router.");
+    if set.share_far {
+        match &status.afar {
+            Afar::Trouble(why) => notice(ui, Icon::Warn, AMBER, &format!("Not to be reached at the moment: {why}. Pulse keeps trying.")),
+            Afar::Ready => small(ui, "Ready. On the other PC choose \"Add a PC\", then \"Over the internet\", and type the code."),
+            Afar::Off | Afar::Opening => small(ui, "Opening the mailbox \u{2026}"),
+        }
+        small(ui, "The two PCs find each other in a mailbox at ntfy: it hands on one sealed letter of each and cannot read them. Where two networks let nothing through directly, the numbers come that way too, once a minute. With a server of your own, enter it on both PCs.");
+        let field = field_row(ui, "Mailbox", |ui| ui.add(egui::TextEdit::singleline(&mut set.far_server).hint_text(hint(POST)).desired_width(210.0)));
+        if field.lost_focus() {
+            if set.far_server.trim().is_empty() {
+                set.far_server = POST.to_owned();
             }
-            if sure_button(ui, Icon::Refresh, "New code", "The old one stops working") {
-                set.share_code = secret::new_code().unwrap_or_default();
-                state.actions.settings_changed = true;
-            }
-        });
-    });
-    for (n, words) in ["On the other PC open Pulse, click its name at the top left and choose \"Add a PC\".", "Pick this PC there and type the code."].iter().enumerate() {
-        numbered(ui, n + 1, words);
+            changed = true;
+        }
+    }
+    if changed {
+        state.actions.settings_changed = true;
     }
     if !status.viewers.is_empty() {
         notice(ui, Icon::Eye, BLUE, &format!("At this moment {} looks at this PC.", status.viewers.join(" and ")));
     }
-    let_in(ui, cx, view, set.share_port);
+    if sure_button(ui, Icon::Refresh, "New code", "The old one stops working") {
+        state.settings.share_code = secret::new_code().unwrap_or_default();
+        state.actions.settings_changed = true;
+    }
     ui.add_space(4.0);
     what_is_told(ui);
 }
@@ -656,8 +746,63 @@ fn let_in(ui: &mut Ui, cx: &TabCtx, view: &mut View, port: u16) {
     let _ = cx;
 }
 
+/// One more PC in the list, in place of the same one.
+fn take_in(state: &mut TabState, view: &mut View, peer: Peer) {
+    let mut all = peers::read(&state.settings.peers);
+    all.retain(|other| other.address != peer.address);
+    view.chosen = Chosen::Other(peer.address.clone());
+    all.push(peer);
+    state.settings.peers = peers::write(&all);
+    state.actions.settings_changed = true;
+    (view.address, view.code) = (String::new(), String::new());
+}
+
+fn code_field(ui: &mut Ui, code: &mut String) {
+    field_row(ui, "Code", |ui| ui.add(egui::TextEdit::singleline(code).hint_text(hint("xxxx-xxxx-xxxx")).font(egui::TextStyle::Monospace).desired_width(190.0)));
+}
+
+/// A PC that is somewhere else: its code is all it takes.
+fn add_from_afar(ui: &mut Ui, state: &mut TabState, view: &mut View) {
+    for (n, words) in [
+        "Start Pulse on the other PC, click its name at the top left and switch \"Over the internet\" on. On a Linux server without a screen, run: pulse-system-monitor\u{a0}--share\u{a0}--internet",
+        "Type the code it shows. An address is not needed.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        numbered(ui, n + 1, words);
+    }
+    ui.add_space(4.0);
+    section_icon(ui, Icon::Plus, "CONNECT", None);
+    code_field(ui, &mut view.code);
+    let code = secret::read_code(&view.code);
+    if action_button(ui, Some(Icon::Globe), "Add it", accent(), code.is_some()).clicked() {
+        if let Some(code) = &code {
+            take_in(state, view, Peer::somewhere(&secret::key_of(code)));
+        }
+    } else if !view.code.trim().is_empty() && code.is_none() {
+        small(ui, "The code has twelve letters and digits.");
+    }
+    small(ui, "The two find each other with one sealed letter each, which a mailbox at ntfy hands on. Then they talk directly. The mailbox and the other PC learn the internet address of this one, as every website does.");
+}
+
 fn add_one(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, others: &[Peer]) {
-    for (n, words) in ["Start Pulse on the other PC, click its name at the top left and switch \"Show this PC to my other PCs\" on. On a Linux server without a screen, run: pulse-system-monitor\u{a0}--share", "Pick it here, or type its address, and type the code it shows."].iter().enumerate() {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for (icon, name, somewhere) in [(Icon::Wifi, "In my network", false), (Icon::Globe, "Over the internet", true)] {
+            if pill_button(ui, Some(icon), name, view.somewhere == somewhere, accent()).clicked() {
+                view.somewhere = somewhere;
+            }
+        }
+    });
+    ui.add_space(2.0);
+    if view.somewhere {
+        add_from_afar(ui, state, view);
+        ui.add_space(6.0);
+        what_is_told(ui);
+        return;
+    }
+    for (n, words) in ["Start Pulse on the other PC, click its name at the top left and switch \"In my network\" on. On a Linux server without a screen, run: pulse-system-monitor\u{a0}--share", "Pick it here, or type its address, and type the code it shows."].iter().enumerate() {
         numbered(ui, n + 1, words);
     }
     let search = view.search.lock().map(|search| search.clone()).unwrap_or_default();
@@ -680,17 +825,14 @@ fn add_one(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, othe
     ui.add_space(4.0);
     section_icon(ui, Icon::Plus, "CONNECT", None);
     field_row(ui, "Address", |ui| ui.add(egui::TextEdit::singleline(&mut view.address).hint_text(hint("192.168.0.20")).desired_width(190.0)));
-    field_row(ui, "Code", |ui| ui.add(egui::TextEdit::singleline(&mut view.code).hint_text(hint("xxxx-xxxx-xxxx")).font(egui::TextStyle::Monospace).desired_width(190.0)));
+    code_field(ui, &mut view.code);
+    switch_row(ui, &mut view.also_afar, "Also over the internet", "When it is not in this network. The other PC has to allow it as well.");
     let (address, code) = (peers::read_address(&view.address), secret::read_code(&view.code));
     if action_button(ui, Some(Icon::Plus), "Add it", accent(), address.is_some() && code.is_some()).clicked() {
         if let (Some(address), Some(code)) = (address, code) {
-            let mut all = peers::read(&state.settings.peers);
-            all.retain(|peer| peer.address != address);
-            all.push(Peer { name: String::new(), address: address.clone(), key: secret::hex(&secret::key_of(&code)) });
-            state.settings.peers = peers::write(&all);
-            state.actions.settings_changed = true;
-            (view.address, view.code, view.said) = (String::new(), String::new(), None);
-            view.chosen = Chosen::Other(address);
+            let peer = Peer { name: String::new(), address, key: secret::hex(&secret::key_of(&code)), afar: view.also_afar };
+            take_in(state, view, peer);
+            view.said = None;
         }
     } else if !view.code.trim().is_empty() && secret::read_code(&view.code).is_none() {
         small(ui, "The code has twelve letters and digits.");
@@ -713,13 +855,15 @@ mod samples {
         if std::env::var_os("PULSE_SAMPLE_PCS").is_none() {
             return others;
         }
-        let peer = |name: &str, address: &str| Peer { name: name.to_owned(), address: address.to_owned(), key: secret::hex(&[1u8; 32]) };
-        let all = vec![peer("", "192.168.1.31:47617"), peer("Living room", "192.168.1.40:47617"), peer("", "192.168.1.5:47617"), peer("Old laptop", "192.168.1.77:47617")];
+        let peer = |name: &str, address: &str| Peer { name: name.to_owned(), address: address.to_owned(), key: secret::hex(&[1u8; 32]), afar: false };
+        // the server stands in another house
+        let all = vec![peer("", "192.168.1.31:47617"), peer("Living room", "192.168.1.40:47617"), Peer::somewhere(&[2u8; 32]), peer("Old laptop", "192.168.1.77:47617")];
         let Ok(mut hub) = peers::hub().lock() else { return all };
         if hub.is_empty() {
             let now = when::now();
             for (peer, vitals) in all.iter().zip([samples::trainer(), samples::living_room(), samples::server()]) {
                 let seen = hub.entry(peer.address.clone()).or_default();
+                seen.way = if peer.is_somewhere() { Way::Internet } else { Way::Network };
                 for t in 0..180 {
                     let wave = |speed: f32, much: f32| ((t as f32 * speed).sin() + (t as f32 * speed * 2.7).sin() * 0.4) * much;
                     let mut past = Vitals::clone(&vitals);
@@ -754,7 +898,7 @@ mod tests {
 
     #[test]
     fn the_title_counts_the_others() {
-        let peer = |n: u8| Peer { name: String::new(), address: format!("10.0.0.{n}:47617"), key: secret::hex(&[n; 32]) };
+        let peer = |n: u8| Peer { name: String::new(), address: format!("10.0.0.{n}:47617"), key: secret::hex(&[n; 32]), afar: false };
         assert_eq!(button_words("DESK", ""), "DESK  \u{b7}  my PCs");
         assert_eq!(button_words("DESK", &peers::write(&[peer(1)])), "DESK  \u{b7}  and 1 PC");
         assert_eq!(button_words("DESK", &peers::write(&[peer(1), peer(2)])), "DESK  \u{b7}  and 2 PCs");

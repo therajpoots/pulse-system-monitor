@@ -1,5 +1,5 @@
-//! Shows this PC to the other PCs of its user: off until somebody switches it on, only for the own
-//! network, only with the code, and only to look: nothing can be changed from outside.
+//! Shows this PC to the other PCs of its user: off until somebody switches it on, for the own network or
+//! also over the internet (`afar`), only with the code, and only to look: nothing can be changed from outside.
 //!
 //! A conversation: the one that looks sends a greeting and a number, this one answers with a number, and
 //! from then on everything is sealed with keys made from the code and both numbers (`secret`). The first
@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::afar::{self, Afar};
 use crate::diagnostics::{self, Finding};
 use crate::engine::Services;
 use crate::secret::{self, Key, Seal};
@@ -43,6 +44,10 @@ pub enum Trouble {
     Stranger,
     WrongCode,
     Cut,
+    /// The mailbox in which two PCs find each other over the internet does not answer.
+    NoMailbox,
+    /// Nobody has answered the letter in it.
+    NotThere,
 }
 
 impl Trouble {
@@ -52,6 +57,8 @@ impl Trouble {
             Trouble::Stranger => "Something else answers there, or a Pulse of a version that talks differently.",
             Trouble::WrongCode => "The code is not the one that this PC shows.",
             Trouble::Cut => "The connection was cut. Trying again.",
+            Trouble::NoMailbox => "The mailbox in which the two find each other does not answer. Is this PC online?",
+            Trouble::NotThere => "No answer over the internet. Is the PC on, is its code still the same, and is \"Over the internet\" switched on there?",
         }
     }
 }
@@ -165,9 +172,12 @@ struct News {
 /// What the page shows about it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
+    /// The door for the own network.
     pub open: bool,
     /// Why it could not be opened.
     pub trouble: Option<String>,
+    /// How it stands with the way over the internet.
+    pub afar: Afar,
     /// Who looks at the moment.
     pub viewers: Vec<String>,
 }
@@ -189,10 +199,47 @@ pub fn status() -> Status {
     server().status.lock().map(|status| status.clone()).unwrap_or_default()
 }
 
-fn note(change: impl FnOnce(&mut Status)) {
+pub fn note(change: impl FnOnce(&mut Status)) {
     if let Ok(mut status) = server().status.lock() {
         change(&mut status);
     }
+}
+
+/// Somebody looks at this PC while this lives: it counts, and his name stands on the page.
+pub struct Looking(String);
+
+impl Looking {
+    pub fn new(name: &str) -> Looking {
+        server().looking.fetch_add(1, Ordering::Relaxed);
+        note(|status| status.viewers.push(name.to_owned()));
+        Looking(name.to_owned())
+    }
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        note(|status| {
+            if let Some(at) = status.viewers.iter().position(|viewer| *viewer == self.0) {
+                status.viewers.remove(at);
+            }
+        });
+        server().looking.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub fn has_room() -> bool {
+    server().looking.load(Ordering::Relaxed) < MOST
+}
+
+/// Whoever begins to look waits for the next reading: the last one can be from yesterday.
+pub fn news_now() -> u64 {
+    server().news.lock().map_or(0, |news| news.number)
+}
+
+/// The newest reading, when there is one after the one with this number.
+pub fn news_after(told: u64) -> Option<(u64, Arc<str>)> {
+    let news = server().news.lock().ok()?;
+    (news.number != told && !news.text.is_empty()).then(|| (news.number, Arc::clone(&news.text)))
 }
 
 /// One door that is open: the port and the code it goes with.
@@ -217,12 +264,12 @@ impl Door {
         }
         match bound {
             Ok(listener) => {
-                note(|status| *status = Status { open: true, ..Status::default() });
+                note(|status| (status.open, status.trouble) = (true, None));
                 let (code, stop) = (code.to_owned(), Arc::clone(&over));
                 let _ = std::thread::Builder::new().name("shown to other PCs".to_owned()).spawn(move || listen(&listener, &secret::key_of(&code), &stop));
                 let _ = std::thread::Builder::new().name("answers who is here".to_owned()).spawn(move || answer_calls(port, &over));
             }
-            Err(why) => note(|status| *status = Status { trouble: Some(format!("Port {port} is taken by another program ({why}).")), ..Status::default() }),
+            Err(why) => note(|status| (status.open, status.trouble) = (false, Some(format!("Port {port} is taken by another program ({why}).")))),
         }
         door
     }
@@ -238,11 +285,13 @@ impl Drop for Door {
             let _ = socket.send_to(b"over", own);
         }
         server().fresh.notify_all();
-        note(|status| *status = Status::default());
+        note(|status| (status.open, status.trouble) = (false, None));
     }
 }
 
 fn listen(listener: &TcpListener, key: &Key, over: &Arc<AtomicBool>) {
+    // who has come in, with the code or without it
+    let greeted = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         if over.load(Ordering::Relaxed) {
             return;
@@ -252,33 +301,28 @@ fn listen(listener: &TcpListener, key: &Key, over: &Arc<AtomicBool>) {
             continue;
         };
         let near = stream.peer_addr().is_ok_and(|from| is_near(from.ip()));
-        if !near || server().looking.load(Ordering::Relaxed) >= MOST {
+        if !near || greeted.load(Ordering::Relaxed) >= MOST || !has_room() {
             continue;
         }
-        let (key, over) = (*key, Arc::clone(over));
-        server().looking.fetch_add(1, Ordering::Relaxed);
+        let (key, over, now) = (*key, Arc::clone(over), Arc::clone(&greeted));
+        now.fetch_add(1, Ordering::Relaxed);
         let begun = std::thread::Builder::new().name("another PC looks".to_owned()).spawn(move || {
             if let Some((line, name)) = greet(stream, &key) {
-                note(|status| status.viewers.push(name.clone()));
+                let _here = Looking::new(&name);
                 tell(line, &over);
-                note(|status| {
-                    if let Some(at) = status.viewers.iter().position(|viewer| *viewer == name) {
-                        status.viewers.remove(at);
-                    }
-                });
             }
-            server().looking.fetch_sub(1, Ordering::Relaxed);
+            now.fetch_sub(1, Ordering::Relaxed);
         });
         if begun.is_err() {
-            server().looking.fetch_sub(1, Ordering::Relaxed);
+            greeted.fetch_sub(1, Ordering::Relaxed);
         }
     }
 }
 
 /// Sends every reading until the other side is gone.
 fn tell(mut line: Line, over: &AtomicBool) {
-    let mut told = 0;
     let Ok(mut news) = server().news.lock() else { return };
+    let mut told = news.number;
     loop {
         let Ok((next, _)) = server().fresh.wait_timeout_while(news, Duration::from_secs(20), |news| news.number == told && !over.load(Ordering::Relaxed)) else { return };
         if over.load(Ordering::Relaxed) {
@@ -316,6 +360,7 @@ fn answer_calls(port: u16, over: &AtomicBool) {
 #[derive(Default)]
 pub struct Keeper {
     door: Option<Door>,
+    afar: Option<afar::Open>,
     findings: Vec<Finding>,
     looked: Option<Instant>,
     /// The port the firewall lets the own network in at, and when it was asked last.
@@ -347,7 +392,12 @@ impl Keeper {
             self.door = None;
             self.door = wanted.map(|(port, code)| Door::open(port, code));
         }
-        if self.door.is_none() || server().looking.load(Ordering::Relaxed) == 0 {
+        let wanted = secret::read_code(&set.share_code).filter(|_| set.share_far);
+        if !self.afar.as_ref().map_or(wanted.is_none(), |open| wanted.as_ref().is_some_and(|code| open.is_for(&set.far_server, code))) {
+            self.afar = None;
+            self.afar = wanted.map(|code| afar::Open::new(&set.far_server, &code));
+        }
+        if server().looking.load(Ordering::Relaxed) == 0 {
             return;
         }
         if self.looked.is_none_or(|at| at.elapsed() > Duration::from_secs(3)) {
@@ -359,13 +409,17 @@ impl Keeper {
     }
 }
 
-fn hand_out(vitals: &Vitals) {
+pub fn hand_out(vitals: &Vitals) {
     if let Ok(mut news) = server().news.lock() {
         news.number += 1;
         news.text = vitals.json().into();
     }
     server().fresh.notify_all();
 }
+
+/// There is only one server, and two tests look at who looks.
+#[cfg(test)]
+pub static ALONE: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {
@@ -385,6 +439,7 @@ mod tests {
     /// Two ends on this PC: the right code, a wrong one, and somebody who only shouts.
     #[test]
     fn a_pc_is_seen_with_the_code_only() {
+        let _alone = ALONE.lock().unwrap_or_else(|broken| broken.into_inner());
         let code = "k7mq-3xwe-pd52";
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let over = Arc::new(AtomicBool::new(false));

@@ -1,12 +1,13 @@
-//! The other PCs of the user: which ones there are, and what they say about themselves (`share`). Pulse
-//! only asks them while somebody looks at their page.
+//! The other PCs of the user: which ones there are, and what they say about themselves, in the own network
+//! (`share`) or over the internet (`afar`). Pulse only asks them while somebody looks at their page.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::secret;
+use crate::afar;
+use crate::secret::{self, Key};
 use crate::share::{self, Trouble, CALL, HERE, PORT};
 use crate::snapshot::AdapterInfo;
 use crate::vitals::Vitals;
@@ -21,28 +22,51 @@ const LINGER: Duration = Duration::from_secs(15);
 pub struct Peer {
     /// What the user calls it; the name it gives itself when this is empty.
     pub name: String,
-    /// "192.168.0.20:47617" or "trainer.local:47617"
+    /// "192.168.0.20:47617" or "trainer.local:47617"; for one that is somewhere else `AFAR` and a name that
+    /// belongs to its code.
     pub address: String,
     /// Made from the code, in hex.
     pub key: String,
+    /// It may be looked for over the internet when it does not answer in this network.
+    pub afar: bool,
+}
+
+const AFAR: &str = "internet-";
+
+impl Peer {
+    /// A PC that is known by its code alone.
+    pub fn somewhere(key: &Key) -> Peer {
+        let own = secret::hex(&secret::key_for(key, &[b"the name in the list"]));
+        Peer { name: String::new(), address: format!("{AFAR}{}", &own[..12]), key: secret::hex(key), afar: true }
+    }
+
+    /// It has no address in this network.
+    pub fn is_somewhere(&self) -> bool {
+        self.address.starts_with(AFAR)
+    }
+
+    /// What stands on the page as its address.
+    pub fn place(&self) -> &str {
+        if self.is_somewhere() { "over the internet" } else { &self.address }
+    }
 }
 
 fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() && !matches!(c, '|' | ';')).collect::<String>().trim().to_owned()
 }
 
-/// "name|address|key;name|address|key"
+/// "name|address|key;name|address|key|internet"
 pub fn read(text: &str) -> Vec<Peer> {
     let one = |part: &str| {
         let mut words = part.split('|');
-        let peer = Peer { name: words.next()?.to_owned(), address: words.next()?.to_owned(), key: words.next()?.to_owned() };
+        let peer = Peer { name: words.next()?.to_owned(), address: words.next()?.to_owned(), key: words.next()?.to_owned(), afar: words.next() == Some("internet") };
         (!peer.address.is_empty() && secret::from_hex(&peer.key).is_some()).then_some(peer)
     };
     text.split(';').filter_map(one).collect()
 }
 
 pub fn write(peers: &[Peer]) -> String {
-    peers.iter().map(|peer| format!("{}|{}|{}", clean(&peer.name), clean(&peer.address), peer.key)).collect::<Vec<_>>().join(";")
+    peers.iter().map(|peer| format!("{}|{}|{}{}", clean(&peer.name), clean(&peer.address), peer.key, if peer.afar { "|internet" } else { "" })).collect::<Vec<_>>().join(";")
 }
 
 /// The address the way it is kept: with a port, without spaces. None when it cannot be one.
@@ -66,11 +90,22 @@ pub enum Link {
     Trouble(Trouble),
 }
 
+/// How its numbers come here.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Way {
+    #[default]
+    Network,
+    Internet,
+    /// Sealed letters, one a minute: no direct way was found.
+    Letters,
+}
+
 /// What is known about one PC. The points are the load of the processor, the card and the memory in
 /// percent, and the traffic in bytes per second, one for each reading.
 #[derive(Clone, Debug, Default)]
 pub struct Seen {
     pub link: Link,
+    pub way: Way,
     pub vitals: Option<Arc<Vitals>>,
     pub at: f64,
     pub past: VecDeque<[f32; 4]>,
@@ -132,17 +167,22 @@ fn is_wanted(address: &str) -> bool {
 }
 
 fn keep_asking(peer: &Peer, ctx: &egui::Context) {
-    const PAUSE: Duration = Duration::from_secs(5);
+    const PAUSE: u64 = 5;
+    // every question over the internet costs letters, of which there are only some hundred a day
+    const PAUSES: [u64; 7] = [5, 15, 30, 60, 120, 300, 600];
+    let mut in_vain = 0;
     while is_wanted(&peer.address) {
         let trouble = talk(peer, ctx);
+        in_vain = if matches!(trouble, Some(Trouble::NoMailbox | Trouble::NotThere)) { in_vain + 1 } else { 0 };
         change(&peer.address, |seen| {
             if let Some(trouble) = trouble {
                 seen.link = Link::Trouble(trouble);
             }
         });
         ctx.request_repaint();
+        let pause = if peer.afar { PAUSES[in_vain.min(PAUSES.len() - 1)] } else { PAUSE };
         let since = Instant::now();
-        while since.elapsed() < PAUSE && is_wanted(&peer.address) {
+        while since.elapsed() < Duration::from_secs(pause) && is_wanted(&peer.address) {
             std::thread::sleep(Duration::from_millis(250));
         }
     }
@@ -154,18 +194,43 @@ fn keep_asking(peer: &Peer, ctx: &egui::Context) {
     });
 }
 
-/// One conversation; None when nobody looks any more.
+/// One conversation; None when nobody looks any more. In the own network first, then over the internet.
 fn talk(peer: &Peer, ctx: &egui::Context) -> Option<Trouble> {
-    let address: Option<SocketAddr> = peer.address.to_socket_addrs().ok().and_then(|mut all| all.next());
-    let (Some(address), Some(key)) = (address, secret::from_hex(&peer.key)) else { return Some(Trouble::NoAnswer) };
-    let mut line = match share::call(address, &key, &crate::sources::win::host_name()) {
-        Ok(line) => line,
-        Err(trouble) => return Some(trouble),
-    };
-    // a hidden Pulse reads every two seconds, and a PC that sleeps says nothing at all
-    line.wait_at_most(Duration::from_secs(12));
+    let Some(key) = secret::from_hex(&peer.key) else { return Some(Trouble::NoAnswer) };
+    let name = crate::sources::win::host_name();
+    let mut trouble = None;
+    if !peer.is_somewhere() {
+        let address: Option<SocketAddr> = peer.address.to_socket_addrs().ok().and_then(|mut all| all.next());
+        match address.ok_or(Trouble::NoAnswer).and_then(|address| share::call(address, &key, &name)) {
+            Ok(mut line) => {
+                // a hidden Pulse reads every two seconds, and a PC that sleeps says nothing at all
+                line.wait_at_most(Duration::from_secs(12));
+                trouble = follow_line(peer, Way::Network, ctx, &mut || line.receive());
+                // in another network somebody else can have the same address
+                if trouble != Some(Trouble::WrongCode) {
+                    return trouble;
+                }
+            }
+            Err(why) => trouble = Some(why),
+        }
+    }
+    if !peer.afar {
+        return trouble;
+    }
+    let server = crate::engine::settings().far_server;
+    match afar::look(&server, &key, &name) {
+        Ok(mut line) => {
+            let way = if line.is_direct() { Way::Internet } else { Way::Letters };
+            follow_line(peer, way, ctx, &mut || line.receive())
+        }
+        Err(why) => Some(why),
+    }
+}
+
+fn follow_line(peer: &Peer, way: Way, ctx: &egui::Context, receive: &mut dyn FnMut() -> std::io::Result<String>) -> Option<Trouble> {
+    change(&peer.address, |seen| seen.way = way);
     while is_wanted(&peer.address) {
-        match line.receive() {
+        match receive() {
             Ok(text) => {
                 let Some(vitals) = Vitals::parse(&text) else { return Some(Trouble::Stranger) };
                 change(&peer.address, |seen| seen.take(vitals, crate::when::now()));
@@ -260,10 +325,14 @@ mod tests {
     #[test]
     fn the_list_survives_the_settings_file() {
         let key = secret::hex(&[9u8; 32]);
-        let peers = vec![Peer { name: "Trainer".to_owned(), address: "192.168.0.20:47617".to_owned(), key: key.clone() }, Peer { name: String::new(), address: "nas.local:5000".to_owned(), key: key.clone() }];
+        let near = Peer { name: "Trainer".to_owned(), address: "192.168.0.20:47617".to_owned(), key: key.clone(), afar: false };
+        let both = Peer { name: String::new(), address: "nas.local:5000".to_owned(), key: key.clone(), afar: true };
+        let peers = vec![near, both, Peer::somewhere(&[9u8; 32])];
         assert_eq!(read(&write(&peers)), peers);
+        assert_eq!(peers.each_ref().map(Peer::is_somewhere), [false, false, true]);
+        assert_ne!(Peer::somewhere(&[8u8; 32]).address, peers[2].address);
         assert!(read("").is_empty() && read("a|b").is_empty() && read("a|1.2.3.4:5|zz").is_empty() && read(&format!("a||{key}")).is_empty());
-        let odd = Peer { name: "a|b;c\n".to_owned(), address: "10.0.0.1:1".to_owned(), key };
+        let odd = Peer { name: "a|b;c\n".to_owned(), address: "10.0.0.1:1".to_owned(), key, afar: false };
         assert_eq!(read(&write(&[odd]))[0].name, "abc");
     }
 

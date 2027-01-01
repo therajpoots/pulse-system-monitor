@@ -90,6 +90,50 @@ pub fn key_of(code: &str) -> Key {
     stretched(code.as_bytes(), b"Pulse, several PCs, 1", ROUNDS)
 }
 
+/// A key for one purpose, made from that of the code: who knows the one cannot work out the other.
+pub fn key_for(key: &Key, purpose: &[&[u8]]) -> Key {
+    Hmac::new(key).of(purpose)
+}
+
+/// Seals a letter that stands for itself. What comes out is different every time.
+pub fn seal(key: &Key, text: &[u8]) -> Option<Vec<u8>> {
+    let nonce = random::<12>()?;
+    let sealed = ChaCha20Poly1305::new(CipherKey::from_slice(key)).encrypt(&Nonce::from(nonce), text).ok()?;
+    Some([&nonce[..], &sealed].concat())
+}
+
+pub fn unseal(key: &Key, letter: &[u8]) -> Option<Vec<u8>> {
+    let (nonce, sealed) = letter.split_at_checked(12)?;
+    ChaCha20Poly1305::new(CipherKey::from_slice(key)).decrypt(Nonce::from_slice(nonce), sealed).ok()
+}
+
+const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Bytes as letters that go through everywhere (base64, the kind for addresses, without an end mark).
+pub fn to_signs(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for three in bytes.chunks(3) {
+        let all = three.iter().fold(0u32, |all, byte| (all << 8) | u32::from(*byte)) << (8 * (3 - three.len()));
+        (0..=three.len()).for_each(|at| text.push(SIGNS[((all >> (18 - 6 * at)) & 63) as usize] as char));
+    }
+    text
+}
+
+pub fn from_signs(text: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(text.len() * 3 / 4);
+    for four in text.trim().as_bytes().chunks(4) {
+        let mut all = 0u32;
+        for sign in four {
+            all = (all << 6) | SIGNS.iter().position(|known| known == sign)? as u32;
+        }
+        let all = all << (6 * (4 - four.len()));
+        // one sign alone is no byte
+        let count = four.len().checked_sub(1).filter(|count| *count > 0)?;
+        bytes.extend_from_slice(&all.to_be_bytes()[1..=count]);
+    }
+    Some(bytes)
+}
+
 pub fn hex(key: &Key) -> String {
     key.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -112,12 +156,26 @@ pub struct Seal {
     count: u64,
 }
 
+fn numbered(number: u64) -> Nonce {
+    let mut nonce = [0u8; 12];
+    nonce[4..].copy_from_slice(&number.to_le_bytes());
+    nonce.into()
+}
+
 impl Seal {
+    /// For a way on which messages get lost or overtake each other: every one carries its number, and no
+    /// number may be used twice.
+    pub fn close_as(&self, number: u64, text: &[u8]) -> Option<Vec<u8>> {
+        self.cipher.encrypt(&numbered(number), text).ok()
+    }
+
+    pub fn open_as(&self, number: u64, sealed: &[u8]) -> Option<Vec<u8>> {
+        self.cipher.decrypt(&numbered(number), sealed).ok()
+    }
+
     fn next(&mut self) -> Nonce {
-        let mut nonce = [0u8; 12];
-        nonce[4..].copy_from_slice(&self.count.to_le_bytes());
         self.count += 1;
-        nonce.into()
+        numbered(self.count - 1)
     }
 
     pub fn close(&mut self, text: &[u8]) -> Option<Vec<u8>> {
@@ -168,6 +226,41 @@ mod tests {
         let key = key_of("k7mq-3xwe-pd52");
         assert_eq!(from_hex(&hex(&key)), Some(key));
         assert_eq!((from_hex("12"), from_hex(&"zz".repeat(32)), from_hex(&"\u{e4}".repeat(32))), (None, None, None));
+    }
+
+    #[test]
+    fn letters_open_with_their_key_only() {
+        let (key, other) = (key_for(&[7u8; 32], &[b"asks"]), key_for(&[7u8; 32], &[b"answers"]));
+        assert_ne!(key, other);
+        let letter = seal(&key, b"here I am").unwrap();
+        assert_ne!(seal(&key, b"here I am").unwrap(), letter);
+        assert_eq!(unseal(&key, &letter).as_deref(), Some(&b"here I am"[..]));
+        assert_eq!((unseal(&other, &letter), unseal(&key, &letter[1..]), unseal(&key, b"short")), (None, None, None));
+    }
+
+    #[test]
+    fn bytes_survive_as_signs() {
+        for (bytes, text) in [(&b""[..], ""), (b"f", "Zg"), (b"fo", "Zm8"), (b"foo", "Zm9v"), (b"foobar", "Zm9vYmFy"), (&[0xfb, 0xff, 0xfe], "-__-")] {
+            assert_eq!(to_signs(bytes), text);
+            assert_eq!(from_signs(text).as_deref(), Some(bytes));
+        }
+        let all: Vec<u8> = (0..=255).collect();
+        assert_eq!(from_signs(&to_signs(&all)), Some(all));
+        for wrong in ["Z", "Zm9vY", "Zg==", "a b", "\u{e4}"] {
+            assert_eq!(from_signs(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn numbered_messages_open_in_any_order() {
+        let [there, _] = conversation(&[7u8; 32], &[1u8; 16], &[2u8; 16]);
+        let [there_other_side, back_other_side] = conversation(&[7u8; 32], &[1u8; 16], &[2u8; 16]);
+        let packets: Vec<_> = (5..8).map(|number| (number, there.close_as(number, &[number as u8]).unwrap())).collect();
+        for (number, packet) in packets.iter().rev() {
+            assert_eq!(there_other_side.open_as(*number, packet), Some(vec![*number as u8]));
+            assert_eq!(there_other_side.open_as(number + 1, packet), None);
+            assert_eq!(back_other_side.open_as(*number, packet), None);
+        }
     }
 
     #[test]
