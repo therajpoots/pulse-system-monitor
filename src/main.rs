@@ -478,7 +478,7 @@ fn main() -> eframe::Result {
     let automation = opts.screenshot.is_some() || std::env::var_os("PULSE_ALLOW_MULTIPLE").is_some();
     if !automation && !claim(&opts) {
         if opts.share {
-            println!("Pulse runs on this PC already. Click the name of the PC at the top left of its window and switch \"Show this PC to my other PCs\" on.");
+            println!("Pulse runs on this PC already. Click the name of the PC at the top left of its window, and choose there from where it may be seen.");
         }
         return Ok(());
     }
@@ -491,7 +491,8 @@ fn main() -> eframe::Result {
     let mut user = UserSettings::from_store(&store);
     if opts.share {
         user.share_on = true;
-        user.share_far |= opts.internet;
+        // without a window nobody could switch it off again
+        user.share_far = opts.internet || (cfg!(windows) && user.share_far);
         if secret::read_code(&user.share_code).is_none() {
             user.share_code = secret::new_code().unwrap_or_default();
         }

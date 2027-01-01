@@ -32,6 +32,7 @@ You can read, copy and delete this folder at any time. Uninstalling the version 
 | Once a day, if it is not switched off | the question for the newest version, to GitHub. The version from the Microsoft Store does not ask, the Store updates it |
 | When the ping stays without an answer | one question for a connection to the same address, to `1.1.1.1` (Cloudflare) and to `8.8.8.8` (Google), before "Internet lost" is said |
 | When you set up messages to your phone | the text of your alerts, to the service you chose: ntfy, Telegram, Discord or an address of your own. When the answer of ntfy gets lost, Pulse asks the same service whether the message has arrived, instead of sending it again |
+| When you switch *Over the internet* on under My PCs, or look at a PC that is somewhere else | one letter to the mailbox at `ntfy.sh`, or a server of your own, so that the two PCs find each other. It holds the name of the PC and its addresses, and is sealed with your code: ntfy hands it on without being able to read it, and is asked not to keep it. The question for the address of your internet line goes to STUN servers of Google, Cloudflare and Nextcloud. From then on load, temperatures, memory, drives, traffic in numbers, the busiest programs by name, GPU jobs and what Pulse found go directly from PC to PC, sealed as well. Where the two networks let nothing through directly, the sealed numbers go through the mailbox. It is off until you switch it on, and nothing can be changed from there |
 | When you press *Install it* or *Look for an update* under Windows health | the name of the package or program, to Microsoft: the installer for packages of Windows itself (winget) does this |
 | When you let Pulse check Windows' own files | Windows loads good copies from Windows Update when some are damaged |
 | When you click a button that says it opens a web page | your browser opens it; a search takes the name of the program or the error along, to Google. *Look up the warranty* opens the page of the maker, and you paste the serial number there yourself. *Whose address is this?* opens `ipinfo.io` with that address |
@@ -45,7 +46,7 @@ As with every connection, the other side sees the address of your internet line.
 | When | What is sent, and to whom |
 |---|---|
 | While you look at the devices of your network, or want to hear about new ones | small questions such as "who has this address?" to the devices of this network, and questions for their names. Nothing leaves the network. In every network Pulse asks you once before it looks around |
-| When you switch *Show this PC to my other PCs* on | load, temperatures, memory, drives, traffic in numbers, the busiest programs by name, GPU jobs and what Pulse found, only to a PC in your own network or tunnel that knows the code, and sealed with it. It is off until you switch it on, and nothing can be changed from there |
+| When you switch *In my own network* on under My PCs | load, temperatures, memory, drives, traffic in numbers, the busiest programs by name, GPU jobs and what Pulse found, only to a PC in your own network or tunnel that knows the code, and sealed with it. It is off until you switch it on, and nothing can be changed from there |
 | When you search for another PC of yours | one question into your own network who shows itself |
 
 ## Administrator rights
@@ -56,4 +57,4 @@ Pulse runs without them. Windows asks you before it gives them to Pulse for the 
 
 Open an [issue](https://github.com/therajpoots/pulse-system-monitor/issues). The source code is open, so every sentence here can be checked.
 
-As of December 31, 2026.
+As of January 1, 2027.

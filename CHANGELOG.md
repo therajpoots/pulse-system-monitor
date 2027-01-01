@@ -1,5 +1,21 @@
 # What is new
 
+## 0.15.0 - 2027-01-01
+
+See your other PCs from anywhere.
+
+### New
+
+- **My PCs over the internet.** Until now another PC had to be in the same network. Switch *Over the internet* on there, type its code here, and it stands beside yours with load, temperatures, memory, GPU jobs and everything Pulse finds, wherever it is. No port has to be opened in the router, and there is no account. The two PCs find each other with one sealed letter each, which a mailbox at [ntfy](https://ntfy.sh) hands on, and then the numbers go directly from PC to PC, sealed with the code
+- **Address and code of this PC** stand on top of *My PCs*. A click copies them
+- **For servers:** `pulse-system-monitor --share --internet` shows a Linux server without a screen to your PC at home. The code it prints is all you need
+- A PC in your own network can be followed over the internet as well, for example when you take the laptop along
+
+### Better
+
+- Two buttons on top of *My PCs* say from where this PC may be seen: in your network, over the internet, both or not at all. Each says at once whether it works
+- When two networks let nothing through directly, the numbers still come, in a sealed letter every minute and later less often
+
 ## 0.14.0 - 2027-01-01
 
 Processor and graphics card are told apart at a glance.

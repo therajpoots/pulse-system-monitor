@@ -46,7 +46,7 @@ Pulse is a performance monitor for Windows and Linux in the place of five separa
 | Where every program has sent your data, how much, when, and whether anybody was at the PC | no | yes, and it stays on your PC |
 | Which ways lead into this PC from outside: shares, remote control, sign-ins, added certificates | no | yes, with the button that closes each |
 | Which program used the camera or the microphone, and when | no | yes, with a message the moment one starts |
-| Your other PCs and servers in the same window | no | yes, directly in your own network, without a cloud |
+| Your other PCs and servers in the same window | no | yes, in your own network and over the internet, directly from PC to PC |
 
 ## Install on Linux
 
@@ -150,6 +150,14 @@ pulse-system-monitor --share
 ```
 
 prints an address and a code of twelve characters. Type both into the Pulse on your own PC (click the name of the PC at the top left, *Add a PC*), and the server stands beside it with load, temperatures, memory, drives and GPU jobs. For this it needs no desktop and none of its libraries: the single file does the same with `./pulse-linux-x86_64 --share`.
+
+Is the server somewhere else, at a provider or in the office? Then
+
+```sh
+pulse-system-monitor --share --internet
+```
+
+and the code alone is enough: *Add a PC*, *Over the internet*. No port has to be opened for it.
 
 ### Without installing anything
 
@@ -321,7 +329,14 @@ Every drive with a picture of its kind and everything it tells: NVMe, SATA SSD o
 
 ### My PCs: all of them in one window
 
-The PC that trains, the one in the living room, the server in the cellar: click the name of your PC at the top left and add them. Load, temperatures, memory, a running GPU job with its loss and the time left, the busiest programs, and whatever Pulse finds wrong there. The PCs talk directly to each other in your own network or tunnel (Tailscale, WireGuard), sealed with a code. No account, no cloud, and another PC can only look, never change anything. Linux servers join with `pulse-system-monitor --share`.
+The PC that trains, the one in the living room, the server at the office: click the name of your PC at the top left and add them. Load, temperatures, memory, a running GPU job with its loss and the time left, the busiest programs, and whatever Pulse finds wrong there.
+
+On top of the page stand the address and the code of your PC, ready to be copied, and two buttons for who may look at it:
+
+- **In my network:** the other PC takes the address and the code. It works in a tunnel such as Tailscale or WireGuard, too
+- **Over the internet:** the code alone is enough, from anywhere. Nothing has to be opened in the router. The two PCs find each other with one sealed letter each, which a mailbox at [ntfy](https://ntfy.sh) hands on, and then the numbers go directly from PC to PC
+
+Everything on the way is sealed with the code, so nobody in between can read along. There is no account, and another PC can only look, never change anything. Linux servers join with `pulse-system-monitor --share`, and with `--internet` from anywhere.
 
 ![Four PCs side by side, and the details of one of them](docs/my-pcs.gif)
 
@@ -515,6 +530,7 @@ The complete list is in [CAPABILITIES.md](CAPABILITIES.md).
 | `--tab gpu` | opens a page: overview, diagnosis, gpu, cpu, memory, storage, network, data, power, fps, training, history, screen, reliability, windows, privacy, alerts, processes, clean, optimize, control, bench, system, settings |
 | `--overlay`, `--settings`, `--network`, `--pcs` | opens that as well |
 | `--share` | shows this PC to your other PCs; on Linux without any window, for servers |
+| `--share --internet` | the same, and from anywhere |
 | `--bench cpu,gpu` or `--bench all` | starts benchmarks: cpu, ram, storage, gpu, lan, web |
 | `--interval 500` | reads every 500 ms |
 | `--theme dark`, `light` or `system` | the theme |
@@ -537,7 +553,7 @@ You can check it yourself: every release is built by GitHub from this source, in
 
 ### Does Pulse send anything about me?
 
-No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page (and of the servers on the world map while it is open), the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Your own PCs see each other only when you switch that on, directly and sealed. Screen time, history, settings and the list of where your data went stay on your PC. [Every case in detail](PRIVACY.md).
+No. There is no account and no telemetry. Pulse uses the internet only for what you can see: the ping of the network page (and of the servers on the world map while it is open), the internet benchmark when you start it, the daily look for a new release (*Settings > General* switches it off), and messages to your phone if you set them up. Your own PCs see each other only when you switch that on, sealed with a code that only you have. Screen time, history, settings and the list of where your data went stay on your PC. [Every case in detail](PRIVACY.md).
 
 ### Does cleaning log me out of websites or programs?
 

@@ -2,7 +2,7 @@
 # Builds Pulse for Alpine Linux from the source of a release. The version and the fingerprint are put in
 # by .github/build-apk.sh.
 pkgname=pulse-system-monitor
-pkgver=0.14.0
+pkgver=0.15.0
 pkgrel=0
 pkgdesc="System monitor for graphics card, processor, network, drives and battery"
 url="https://github.com/therajpoots/pulse-system-monitor"
