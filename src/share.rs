@@ -412,6 +412,11 @@ impl Keeper {
     }
 }
 
+/// A copy that only takes a picture is not shown to anybody, unless `PULSE_SAMPLE_SHARE` asks for it.
+pub fn for_a_picture() -> bool {
+    cfg!(feature = "samples") && std::env::var_os("PULSE_SAMPLE_SHARE").is_some()
+}
+
 pub fn hand_out(vitals: &Vitals) {
     if let Ok(mut news) = server().news.lock() {
         news.number += 1;

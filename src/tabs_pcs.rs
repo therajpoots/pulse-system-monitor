@@ -208,7 +208,7 @@ fn how_open(on: bool, afar: bool, status: &share::Status) -> (Color32, String) {
 
 /// Address and code of this PC, and from where it may be looked at: on top of the page, whatever is chosen below.
 fn own_line(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, status: &share::Status) {
-    ui.horizontal_wrapped(|ui| {
+    let said = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let now = cx.snap.t_unix;
         let set = &mut state.settings;
@@ -231,8 +231,20 @@ fn own_line(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, sta
             }
         }
         let (color, words) = how_open(set.share_on, set.share_far, status);
-        ui.label(RichText::new(words).size(11.0).color(color));
+        let said = ui.painter().layout_no_wrap(words, FontId::proportional(11.0), color);
+        let room = ui.available_size_before_wrap().x;
+        if said.size().x > room {
+            return Some((color, said.text().to_owned()));
+        }
+        let (rect, _) = ui.allocate_exact_size(vec2(said.size().x, 24.0), Sense::hover());
+        ui.painter().galley(pos2(rect.left(), rect.center().y - said.size().y / 2.0), said, color);
+        None
     });
+    // where it has no room beside the buttons it gets a line of its own
+    if let Some((color, words)) = said.inner {
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new(words).size(11.0).color(color)).wrap());
+    }
 }
 
 fn head(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, others: &[Peer], seen: &[Seen]) {
