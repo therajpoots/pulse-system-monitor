@@ -3,6 +3,7 @@
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Ui, Vec2};
 
+use crate::brand;
 use crate::snapshot::{ProcSample, Snapshot};
 use crate::theme::*;
 use crate::widgets::*;
@@ -60,12 +61,12 @@ fn lists(snap: &Snapshot, most: usize) -> [List; 3] {
     [
         List {
             head: "CPU",
-            color: BLUE,
+            color: brand::processor(),
             heavy: top(programs(), most, |p| (p.cpu_pct as f64, 0), |p| Heavy { share: p.cpu_pct / 100.0, value: format!("{:.1}%", p.cpu_pct), name: p.name.clone() }),
         },
         List {
             head: "GPU",
-            color: accent(),
+            color: brand::card(0),
             heavy: top(
                 programs().filter(|p| p.gpu_pct > 0.0 || p.gpu_dedicated > 0),
                 most,
@@ -95,7 +96,7 @@ fn draw(ui: &mut Ui, list: &List, gap: f32) {
     let width = ui.available_width();
     ui.spacing_mut().item_spacing.y = gap;
     let (head, _) = ui.allocate_exact_size(vec2(width, HEAD), Sense::hover());
-    ui.painter().text(head.left_center(), Align2::LEFT_CENTER, list.head, FontId::proportional(10.0), DIM());
+    ui.painter().text(head.left_center(), Align2::LEFT_CENTER, list.head, FontId::proportional(10.0), list.color);
     if list.heavy.is_empty() {
         ui.label(RichText::new("no activity").size(10.5).color(DIM()));
         return;

@@ -10,6 +10,7 @@ use std::ops::Range;
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Key, Layout, Modifiers, Painter, Rect, RichText, Sense, Ui, UiBuilder};
 
 use crate::appicon;
+use crate::brand;
 use crate::dashboard::panel;
 use crate::icons::{self, Icon};
 use crate::program_notes::Notes;
@@ -197,8 +198,8 @@ struct Scale {
 impl Column {
     fn color(self) -> Color32 {
         match self {
-            Column::Cpu => BLUE,
-            Column::Gpu | Column::Engine => NV_GREEN,
+            Column::Cpu => brand::processor(),
+            Column::Gpu | Column::Engine => brand::card(0),
             Column::Vram => TEAL,
             Column::Memory => PURPLE,
             Column::Growth => ORANGE,
@@ -746,7 +747,7 @@ fn hero(ui: &mut Ui, cx: &TabCtx, view: &mut View) {
     ui.horizontal(|ui| {
         if ui.available_width() > 420.0 {
             let shown = tabs::anim(ui, Id::new("processes_cpu"), total / 100.0);
-            progress_ring(ui, 84.0, shown, BLUE, &format!("{total:.0} %"), "processor");
+            progress_ring(ui, 84.0, shown, brand::processor(), &format!("{total:.0} %"), "processor");
             ui.add_space(6.0);
         }
         ui.vertical(|ui| {

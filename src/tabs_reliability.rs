@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichText, Sense, Ui};
 
 use crate::alerts::Level;
+use crate::brand;
 use crate::chart;
 use crate::engine;
 use crate::health::{self, Battery, Drive, Heat, Trends, Volume};
@@ -667,10 +668,10 @@ impl Moment {
         let heat = |p: &Point| fmt_temp(p.max, 0);
         let watts = |p: &Point| format!("{:.0} W", p.avg);
         let rows: [(usize, &'static str, &dyn Fn(&Point) -> String, &dyn Fn(f32) -> Color32, &str); 7] = [
-            (0, "GPU load", &share, &|_| GREEN, "How busy the graphics card was."),
+            (0, "GPU load", &share, &|_| brand::card(0), "How busy the graphics card was."),
             (1, "GPU heat", &heat, &|v| temp_color(v, 87.0), "Temperature of the graphics card."),
             (2, "GPU power", &watts, &|_| AMBER, "Power the graphics card took."),
-            (3, "CPU load", &share, &|_| BLUE, "How busy the processor was."),
+            (3, "CPU load", &share, &|_| brand::processor(), "How busy the processor was."),
             (4, "CPU heat", &heat, &|v| temp_color(v, 95.0), "Temperature of the processor."),
             (5, "memory", &share, &|v| if v > 90.0 { RED } else { PURPLE }, "Share of the memory in use."),
             (6, "promised", &share, &|v| if v > 90.0 { RED } else { TEAL }, "Memory promised to programs, as a share of what Windows can give. At 100 % programs fail."),
@@ -678,7 +679,8 @@ impl Moment {
         let last = rows.iter().filter_map(|(k, name, write, color, tip)| before(*k).map(|p| (write(p), *name, color(p.max), (*tip).to_owned()))).collect();
         let step = if coarse { 600.0 } else { 10.0 };
         let mut lines = Vec::new();
-        for (k, name, color) in [(0, "GPU load", GREEN), (3, "CPU load", BLUE), (5, "Memory", PURPLE)] {
+        let [processor, card] = brand::both();
+        for (k, name, color) in [(0, "GPU load", card), (3, "CPU load", processor), (5, "Memory", PURPLE)] {
             let points = even(&series[k], step);
             if !points.is_empty() {
                 let line = Line::new(name, color, points, "%").decimals(0);

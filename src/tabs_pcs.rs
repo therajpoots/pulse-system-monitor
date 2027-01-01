@@ -3,8 +3,9 @@
 
 use std::collections::VecDeque;
 
-use egui::{pos2, vec2, Align, Align2, FontId, Id, Layout, Rect, RichText, Sense, Ui, UiBuilder};
+use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichText, Sense, Ui, UiBuilder};
 
+use crate::brand::{self, Maker};
 use crate::icons::{self, Icon};
 use crate::peers::{self, Link, Peer, SearchHub, Seen};
 use crate::secret;
@@ -232,6 +233,12 @@ fn cards(ui: &mut Ui, cx: &TabCtx, view: &mut View, others: &[Peer], seen: &[See
     }
 }
 
+/// The colours of the processor and of the main graphics card of a PC, by who made them.
+fn colors(vitals: &Vitals) -> [Color32; 2] {
+    let maker = vitals.main_card().map_or(Maker::Other, |card| card.maker);
+    [Maker::of_processor(&vitals.processor).color(BLUE), maker.color(CYAN)]
+}
+
 /// Draws one PC; true when it was clicked.
 fn pc_card(ui: &mut Ui, rect: Rect, name: &str, seen: &Seen, own: bool, chosen: bool) -> bool {
     let response = named(ui.interact(rect, ui.id().with(("pc", name, own)), Sense::click()), name).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -294,13 +301,14 @@ fn pc_card(ui: &mut Ui, rect: Rect, name: &str, seen: &Seen, own: bool, chosen: 
     let curves = more - (dials - 84.0) - 3.0;
     let hottest = vitals.cards.iter().filter_map(|card| card.celsius).chain(vitals.cpu_celsius).reduce(f32::max);
     let main = vitals.main_card();
+    let [processor, graphics] = colors(vitals);
     ui.allocate_ui_with_layout(vec2(inner.width(), dials), Layout::left_to_right(Align::Min), |ui| {
         ui.spacing_mut().item_spacing.x = quarter - size;
         ui.add_space((quarter - size) / 2.0);
         let share = |value: Option<f32>| (value.map(|pct| pct / 100.0), value.map_or_else(dash, |pct| format!("{pct:.0}%")));
         let rings = [
-            (share(vitals.cpu), BLUE, "CPU"),
-            (share(main.and_then(|card| card.load)), accent(), "GPU"),
+            (share(vitals.cpu), processor, "CPU"),
+            (share(main.and_then(|card| card.load)), graphics, "GPU"),
             (share(vitals.memory_pct()), PURPLE, "MEMORY"),
             ((hottest.map(|celsius| celsius / 100.0), hottest.map_or_else(dash, |celsius| fmt_temp(celsius, 0))), temp_color(hottest.unwrap_or(0.0), HOT), "HOTTEST"),
         ];
@@ -312,7 +320,9 @@ fn pc_card(ui: &mut Ui, rect: Rect, name: &str, seen: &Seen, own: bool, chosen: 
     if curves >= CURVES_H {
         ui.add_space(3.0);
         let (chart, _) = ui.allocate_exact_size(vec2(inner.width(), curves), Sense::hover());
-        for (of, color) in [(2, PURPLE), (0, BLUE), (1, accent())] {
+        // all in one picture: two parts from one maker must not look the same
+        let [processor, graphics] = brand::apart(processor, graphics);
+        for (of, color) in [(2, PURPLE), (0, processor), (1, graphics)] {
             let values: Vec<f32> = seen.past.iter().rev().take(SHOWN).rev().map(|point| point[of]).collect();
             sparkline_in(ui.painter(), chart, &values, 100.0, color, SHOWN, of == 2);
         }
@@ -466,9 +476,10 @@ fn numbers(ui: &mut Ui, seen: &Seen) {
     let share = |value: Option<f32>| value.map_or_else(dash, |pct| format!("{pct:.0}%"));
     let traffic = past(3);
     let top = traffic.iter().copied().filter(|v| v.is_finite()).fold(1.0, f32::max) * 1.1;
+    let [processor, graphics] = colors(vitals);
     let rows = [
-        ("Processor", share(vitals.cpu), past(0), 100.0, BLUE),
-        ("Graphics card", share(vitals.main_card().and_then(|card| card.load)), past(1), 100.0, accent()),
+        ("Processor", share(vitals.cpu), past(0), 100.0, processor),
+        ("Graphics card", share(vitals.main_card().and_then(|card| card.load)), past(1), 100.0, graphics),
         ("Memory", share(vitals.memory_pct()), past(2), 100.0, PURPLE),
         ("Network", fmt_net_rate(vitals.down + vitals.up), traffic, top, GREEN),
     ];
@@ -492,11 +503,11 @@ fn numbers(ui: &mut Ui, seen: &Seen) {
     }
     if !vitals.cards.is_empty() {
         ui.add_space(4.0);
-        section_icon(ui, Icon::Chip, "GRAPHICS CARDS", None);
+        section_icon(ui, Icon::Card, "GRAPHICS CARDS", None);
         for card in &vitals.cards {
             let memory = if card.total > 0 { format!("{} of {}", fmt_bytes(card.used), fmt_bytes(card.total)) } else { String::new() };
             let words = together([card.celsius.map_or(String::new(), |celsius| fmt_temp(celsius, 0)), card.watts.map_or(String::new(), |watts| format!("{watts:.0} W")), memory]);
-            graphics_card(ui, &card.name, &words, &share(card.load), card.load);
+            graphics_card(ui, &card.name, &words, &share(card.load), card.load, card.maker.color(CYAN));
         }
     }
     if !vitals.findings.is_empty() {
@@ -512,7 +523,7 @@ fn numbers(ui: &mut Ui, seen: &Seen) {
         section_icon(ui, Icon::List, "BUSIEST PROGRAMS", Some("CPU \u{b7} GPU \u{b7} memory"));
         for program in &vitals.programs {
             let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
-            let numbers = [(fmt_bytes(program.memory), PURPLE), (format!("{:.0}%", program.gpu), accent()), (format!("{:.1}%", program.cpu), BLUE)];
+            let numbers = [(fmt_bytes(program.memory), PURPLE), (format!("{:.0}%", program.gpu), graphics), (format!("{:.1}%", program.cpu), processor)];
             let mut x = line.right();
             for (n, (value, color)) in numbers.into_iter().enumerate() {
                 ui.painter().text(pos2(x, line.center().y), Align2::RIGHT_CENTER, value, FontId::monospace(10.5), color);
@@ -534,7 +545,7 @@ fn numbers(ui: &mut Ui, seen: &Seen) {
 }
 
 /// Its name with the rest of its numbers behind it, and its load as a bar underneath.
-fn graphics_card(ui: &mut Ui, name: &str, about: &str, load: &str, share: Option<f32>) {
+fn graphics_card(ui: &mut Ui, name: &str, about: &str, load: &str, share: Option<f32>, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
     let painter = ui.painter();
     let y = rect.top() + 7.0;
@@ -550,7 +561,7 @@ fn graphics_card(ui: &mut Ui, name: &str, about: &str, load: &str, share: Option
     let bar = Rect::from_min_max(pos2(rect.left(), rect.top() + 17.0), pos2(rect.right(), rect.top() + 21.0));
     painter.rect_filled(bar, 2.0, TRACK());
     if let Some(share) = share.map(|pct| (pct / 100.0).clamp(0.0, 1.0)).filter(|share| *share > 0.0) {
-        painter.rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * share).max(4.0), 4.0)), 2.0, accent());
+        painter.rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * share).max(4.0), 4.0)), 2.0, color);
     }
 }
 

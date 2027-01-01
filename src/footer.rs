@@ -4,6 +4,7 @@
 use egui::Color32;
 
 use super::*;
+use crate::brand;
 use crate::diagnostics::{Finding, Severity};
 use crate::icons::Icon;
 
@@ -114,7 +115,7 @@ impl App {
             ui.label(RichText::new(value).size(10.5).monospace().color(color));
             ui.add_space(6.0);
         };
-        stat(ui, Icon::Chip, "CPU", snap.cpu.load.map(|u| format!("{u:.0}%")).unwrap_or_else(dash), BLUE);
+        stat(ui, Icon::Chip, "CPU", snap.cpu.load.map(|u| format!("{u:.0}%")).unwrap_or_else(dash), brand::processor());
         let mem_pct = if snap.mem.total > 0 { snap.mem.used as f64 / snap.mem.total as f64 * 100.0 } else { 0.0 };
         stat(ui, Icon::Ram, "Memory", format!("{mem_pct:.0}%"), PURPLE);
         let disk = snap.disks.iter().find(|d| d.name == "_Total").and_then(|d| d.busy_pct);
@@ -125,7 +126,7 @@ impl App {
         if ui.available_width() - REFRESH_WIDTH > 150.0 {
             let series = self.sampler.shared.lock().ok().and_then(|s| history::metric_index("cpu.util").map(|i| s.history.recent(i, 60))).unwrap_or_default();
             if !series.is_empty() {
-                sparkline(ui, &series, 100.0, accent(), vec2(120.0, 14.0), 60);
+                sparkline(ui, &series, 100.0, brand::processor(), vec2(120.0, 14.0), 60);
             }
         }
     }

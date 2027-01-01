@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::brand;
 use crate::fpshold::{Holder, World};
 use crate::history::{self, History};
 use crate::snapshot::*;
@@ -622,6 +623,7 @@ fn run(shared: Arc<Mutex<Shared>>, interval_ms: Arc<AtomicU64>, ctx: egui::Conte
         snapshot.sample_ms = started.elapsed().as_secs_f32() * 1000.0;
         #[cfg(feature = "samples")]
         crate::sources::demo::snapshot(&mut snapshot);
+        brand::learn(&info.cpu_name, &snapshot.gpus);
         worker.tick(&snapshot, &info);
         let values = history::extract(&snapshot);
         let (now, on_battery) = (snapshot.t_unix, snapshot.power.ac_online == Some(false));

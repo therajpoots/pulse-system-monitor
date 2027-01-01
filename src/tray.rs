@@ -20,6 +20,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::alerts::Level;
+use crate::brand::{self, Maker};
 use crate::charge_sign::Sign;
 use crate::engine::{self, UiCmd};
 use crate::hold::Turn;
@@ -195,6 +196,16 @@ pub fn remove() {
 
 // ---- what the icon says ---------------------------------------------------------------
 
+/// The colour of who made a part, dark enough for the white number on it.
+fn of_maker(maker: Maker, other: Rgb) -> Rgb {
+    match maker {
+        Maker::Intel => BLUE,
+        Maker::Amd => RED,
+        Maker::Nvidia => GREEN,
+        Maker::Other => other,
+    }
+}
+
 /// Tile and tooltip for the current readings.
 pub fn look(snap: &Snapshot, set: &UserSettings, run: Option<&Run>) -> Look {
     if !set.tray_icon {
@@ -211,8 +222,9 @@ pub fn look(snap: &Snapshot, set: &UserSettings, run: Option<&Run>) -> Look {
         Some(v) => (format!("{:.0}", v.clamp(0.0, 100.0)), if v < 1.0 { GREY } else { color }),
         None => (String::new(), GREY),
     };
+    let of_processor = of_maker(brand::of_processor(), BLUE);
     let (text, color) = match set.tray_value.as_str() {
-        "cpu" => number(cpu, BLUE),
+        "cpu" => number(cpu, of_processor),
         "ram" => number(Some(snap.mem.load_pct), PURPLE),
         "vram" => number(vram_pct, TEAL),
         "temp" => match temp {
@@ -222,8 +234,8 @@ pub fn look(snap: &Snapshot, set: &UserSettings, run: Option<&Run>) -> Look {
         "logo" => (String::new(), GREEN),
         // a PC without a readable GPU still gets a number
         _ => match load {
-            Some(load) => number(Some(load), GREEN),
-            None => number(cpu, BLUE),
+            Some(load) => number(Some(load), of_maker(brand::of_card(0), GREEN)),
+            None => number(cpu, of_processor),
         },
     };
 
@@ -1160,7 +1172,7 @@ mod tests {
         let mut set = UserSettings { tray_icon: true, ..Default::default() };
         set.tray_value = "cpu".to_owned();
         let cpu = look(&snap, &set, None);
-        assert_eq!((cpu.text.as_str(), cpu.color), ("37", BLUE));
+        assert_eq!((cpu.text.as_str(), cpu.color), ("37", of_maker(brand::of_processor(), BLUE)));
         assert!(cpu.tip.contains("CPU 37 %"));
         // no GPU that can be read: the processor instead of an empty tile
         set.tray_value = "gpu".to_owned();

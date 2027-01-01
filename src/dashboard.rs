@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichText, Sense, Ui, UiBuilder};
 
+use crate::brand;
 use crate::chart::{self, ChartStyle};
 use crate::diagnostics::{Finding, Severity};
 use crate::framestats::Pace;
@@ -83,10 +84,10 @@ pub(crate) fn fps_panel(ui: &mut Ui, rect: Rect, cx: &TabCtx, state: &mut TabSta
         };
     }
     panel(ui, rect, "FPS", Some(&note), |ui| {
-        let load = ("GPU load", "gpu0.load", NV_GREEN, Some(100.0), "%", 0);
+        let load = ("GPU load", "gpu0.load", brand::card(0), Some(100.0), "%", 0);
         if !fps.running {
             fps_controls(ui, cx, state);
-            crate::tabs::fill_history(ui, cx, &[load, ("CPU load", "cpu.util", BLUE, Some(100.0), "%", 0)]);
+            crate::tabs::fill_history(ui, cx, &[load, ("CPU load", "cpu.util", brand::processor(), Some(100.0), "%", 0)]);
             return;
         }
         let Some(main) = tabs_fps::target(cx.snap, cx.settings) else {
@@ -259,12 +260,12 @@ pub(crate) fn gpu_panel(ui: &mut Ui, rect: Rect, gpu: &GpuSample, index: usize, 
             ui,
             cx,
             &[
-                ("load", &keys[0], NV_GREEN, Some(100.0), "%", 0),
-                ("VRAM", &keys[1], BLUE, None, " GiB", 2),
+                ("load", &keys[0], brand::card(index), Some(100.0), "%", 0),
+                ("VRAM", &keys[1], PURPLE, None, " GiB", 2),
                 ("temp", &keys[2], AMBER, Some(100.0), "°C", 0),
                 ("power", &keys[3], ORANGE, None, " W", 1),
                 ("clock", &keys[4], CYAN, None, " MHz", 0),
-                ("mem ctrl", &keys[5], PURPLE, Some(100.0), "%", 0),
+                ("mem ctrl", &keys[5], PINK, Some(100.0), "%", 0),
             ],
         );
     });
@@ -278,7 +279,7 @@ pub(crate) fn gpu_compact_panel(ui: &mut Ui, rect: Rect, gpu: &GpuSample, index:
         ui.horizontal(|ui| {
             let size = 54.0;
             let f = load.map(|l| anim(ui, Id::new("dash_gpu_load").with(index), l / 100.0));
-            ring_gauge(ui, size, f, CYAN, &opt_pct(load), "LOAD", "busiest engine");
+            ring_gauge(ui, size, f, brand::card(index), &opt_pct(load), "LOAD", "busiest engine");
             let frac = match (used, total) {
                 (Some(u), t) if t > 0 => Some(u as f32 / t as f32),
                 _ => None,
@@ -288,7 +289,7 @@ pub(crate) fn gpu_compact_panel(ui: &mut Ui, rect: Rect, gpu: &GpuSample, index:
                 ui,
                 size,
                 f,
-                BLUE,
+                PURPLE,
                 &used.map(|u| format!("{:.1}G", u as f64 / GIB)).unwrap_or_else(dash),
                 "MEMORY",
                 if gpu.dedicated_total >= 512 << 20 { "dedicated" } else { "shared" },
@@ -357,15 +358,15 @@ fn heavy_lists(ui: &mut Ui, snap: &Snapshot) {
             pen.about(p.pid, false);
             pen.process(p.pid, &p.name, "");
             pen.number(&p.pid.to_string());
-            pen.colored_number(&unless_zero((p.cpu_pct * 10.0).round() as f64, || format!("{:.1}%", p.cpu_pct)), BLUE);
-            pen.bar(p.cpu_pct as f64 / 100.0, BLUE);
+            pen.colored_number(&unless_zero((p.cpu_pct * 10.0).round() as f64, || format!("{:.1}%", p.cpu_pct)), brand::processor());
+            pen.bar(p.cpu_pct as f64 / 100.0, brand::processor());
         });
         table("heavy_gpu", &GPU, height).show(&mut lists[1], by_gpu.len().min(lines), &mut |line, pen| {
             let p = by_gpu[line];
             pen.about(p.pid, false);
             pen.process(p.pid, &p.name, "");
             pen.text(&p.gpu_engine);
-            pen.colored_number(&unless_zero(p.gpu_pct.round() as f64, || format!("{:.0}%", p.gpu_pct)), accent());
+            pen.colored_number(&unless_zero(p.gpu_pct.round() as f64, || format!("{:.0}%", p.gpu_pct)), brand::card(0));
             pen.number(&fmt_bytes(vram(p)));
         });
         table("heavy_ram", &RAM, height).show(&mut lists[2], by_ram.len().min(lines), &mut |line, pen| {
@@ -399,7 +400,7 @@ pub(crate) fn heavy_loads_panel(ui: &mut Ui, rect: Rect, snap: &Snapshot, top_n:
                         ui.label(RichText::new(&p.name).size(11.0));
                         mono_colored(ui, &p.pid.to_string(), MUTED());
                         ui.label(RichText::new(format!("{} · {}", crate::tabs::short_gpu_name(&g.name), p.engine)).size(10.0).color(MUTED()));
-                        mono_colored(ui, &format!("{:.0}%", p.pct), if p.pct >= 50.0 { accent() } else { TEXT() });
+                        mono_colored(ui, &format!("{:.0}%", p.pct), if p.pct >= 50.0 { brand::card(0) } else { TEXT() });
                         mono(ui, &fmt_mib(p.dedicated + p.shared));
                         ui.end_row();
                     }
@@ -424,7 +425,7 @@ pub(crate) fn cpu_panel(ui: &mut Ui, rect: Rect, cx: &TabCtx) {
         ui.columns(4, |cols| {
             cols[0].vertical_centered(|ui| {
                 let f = cpu.load.map(|u| anim(ui, Id::new("dash_cpu_util"), u / 100.0));
-                ring_gauge(ui, ring, f, BLUE, &opt_pct(cpu.load), "LOAD", &format!("kernel {}", opt_pct(cpu.privileged)));
+                ring_gauge(ui, ring, f, brand::processor(), &opt_pct(cpu.load), "LOAD", &format!("kernel {}", opt_pct(cpu.privileged)));
             });
             cols[1].vertical_centered(|ui| {
                 let f = cpu.perf_pct.map(|p| anim(ui, Id::new("dash_cpu_freq"), (p / 100.0).min(1.0)));
@@ -462,7 +463,7 @@ pub(crate) fn cpu_panel(ui: &mut Ui, rect: Rect, cx: &TabCtx) {
             ui,
             cx,
             &[
-                ("load", "cpu.util", BLUE, Some(100.0), "%", 0),
+                ("load", "cpu.util", brand::processor(), Some(100.0), "%", 0),
                 ("clock", "cpu.freq", CYAN, None, " MHz", 0),
                 ("temp", "cpu.temp", AMBER, Some(100.0), "°C", 0),
                 ("kernel", "cpu.kernel", PURPLE, Some(100.0), "%", 0),
@@ -483,7 +484,7 @@ pub(crate) fn memory_panel(ui: &mut Ui, rect: Rect, snap: &Snapshot, cx: &TabCtx
         ui.columns(4, |cols| {
             cols[0].vertical_centered(|ui| {
                 let f = used_frac.map(|f| anim(ui, Id::new("dash_mem_used"), f));
-                ring_gauge(ui, ring, f, used_frac.map(|f| if f > 0.9 { RED } else { BLUE }).unwrap_or(BLUE), &used_frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash), "IN USE", &fmt_gib(mem.used));
+                ring_gauge(ui, ring, f, used_frac.map(|f| if f > 0.9 { RED } else { PURPLE }).unwrap_or(PURPLE), &used_frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash), "IN USE", &fmt_gib(mem.used));
             });
             cols[1].vertical_centered(|ui| {
                 let f = used_frac.map(|f| anim(ui, Id::new("dash_mem_avail"), 1.0 - f));
@@ -491,7 +492,7 @@ pub(crate) fn memory_panel(ui: &mut Ui, rect: Rect, snap: &Snapshot, cx: &TabCtx
             });
             cols[2].vertical_centered(|ui| {
                 let f = commit_frac.map(|f| anim(ui, Id::new("dash_mem_commit"), f));
-                ring_gauge(ui, ring, f, PURPLE, &commit_frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash), "COMMIT", &format!("{:.1} / {:.1} G", mem.commit_total as f64 / GIB, mem.commit_limit as f64 / GIB));
+                ring_gauge(ui, ring, f, PINK, &commit_frac.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_else(dash), "COMMIT", &format!("{:.1} / {:.1} G", mem.commit_total as f64 / GIB, mem.commit_limit as f64 / GIB));
             });
             cols[3].vertical_centered(|ui| {
                 let hard = mem.hard_faults_ps;
@@ -510,7 +511,7 @@ pub(crate) fn memory_panel(ui: &mut Ui, rect: Rect, snap: &Snapshot, cx: &TabCtx
             let painter = ui.painter();
             painter.rect_filled(bar, 3.0, TRACK());
             let mut x = bar.left();
-            for (bytes, color) in [(in_use, BLUE), (modified, ORANGE), (standby, TEAL), (free, DIM())] {
+            for (bytes, color) in [(in_use, PURPLE), (modified, ORANGE), (standby, TEAL), (free, DIM())] {
                 let w = (bytes / total) as f32 * bar.width();
                 if w > 0.5 {
                     painter.rect_filled(Rect::from_min_size(pos2(x, bar.top()), vec2(w, bar.height())), 2.0, color);
@@ -536,8 +537,8 @@ pub(crate) fn memory_panel(ui: &mut Ui, rect: Rect, snap: &Snapshot, cx: &TabCtx
             ui,
             cx,
             &[
-                ("in use", "mem.pct", BLUE, Some(100.0), "%", 0),
-                ("commit", "mem.commit", PURPLE, None, " GiB", 1),
+                ("in use", "mem.pct", PURPLE, Some(100.0), "%", 0),
+                ("commit", "mem.commit", PINK, None, " GiB", 1),
                 ("hard faults", "mem.hard_faults", RED, None, "/s", 0),
             ],
         );
@@ -835,9 +836,10 @@ struct Past {
 
 fn past(cx: &TabCtx, range: f64) -> Past {
     let now = cx.snap.t_unix;
+    let [processor, card] = brand::both();
     let wanted = [
-        ("GPU load", history::gpu_metric(0, 0), NV_GREEN),
-        ("CPU load", history::metric_index("cpu.util"), BLUE),
+        ("GPU load", history::gpu_metric(0, 0), card),
+        ("CPU load", history::metric_index("cpu.util"), processor),
         ("Memory in use", history::metric_index("mem.pct"), PURPLE),
     ];
     let mut past = Past { points: Vec::new(), lines: Vec::new() };

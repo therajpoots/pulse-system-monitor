@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::{pos2, vec2, Align, Align2, Color32, Context, FontId, Id, Layout, Rect, RichText, Sense, Ui, UiBuilder};
 
+use crate::brand;
 use crate::commands::{self, Send};
 use crate::icons::{self, Icon};
 use crate::limit_panel::Aim;
@@ -874,8 +875,8 @@ fn graphs(ui: &mut Ui, cx: &TabCtx, subject: &Subject) {
     };
     // name, value, colour, full height at least, explanation
     let cells: [(&str, String, Color32, f32, &str); 6] = [
-        ("Processor", format!("{:.1} %", e.cpu), BLUE, 4.0, "Share of all processors together."),
-        ("Graphics", gpu, NV_GREEN, 95.0, "Load of the busiest engine it uses."),
+        ("Processor", format!("{:.1} %", e.cpu), brand::processor(), 4.0, "Share of all processors together."),
+        ("Graphics", gpu, brand::card(0), 95.0, "Load of the busiest engine it uses."),
         ("Memory", fmt_bytes(e.memory), PURPLE, (64u64 << 20) as f32, "Memory that only this program uses."),
         ("Graphics memory", fmt_bytes(e.vram), TEAL, (64u64 << 20) as f32, "Memory of the graphics card, and normal memory the card uses."),
         ("Drive", fmt_rate(e.disk), AMBER, 1e6, here!("Reading and writing together. Files Windows still holds in memory count too.")),

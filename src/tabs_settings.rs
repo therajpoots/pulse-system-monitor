@@ -3,6 +3,7 @@
 
 use egui::{pos2, vec2, Color32, RichText, Sense, Ui};
 
+use crate::brand;
 use crate::icons::Icon;
 use crate::settings::{self, UserSettings};
 use crate::snapshot::AdapterInfo;
@@ -140,7 +141,7 @@ fn general(flow: &mut Flow, cx: &TabCtx, state: &mut TabState, view: &mut View) 
         heading(ui, "WHAT PULSE ITSELF COSTS NOW");
         let own = cx.snap.processes.iter().find(|p| p.pid == std::process::id());
         let tiles = [
-            (own.map(|p| format!("{:.1} %", p.cpu_pct)).unwrap_or_else(dash), "processor", BLUE, here!("Share of the whole processor, as in Task Manager").to_owned()),
+            (own.map(|p| format!("{:.1} %", p.cpu_pct)).unwrap_or_else(dash), "processor", brand::processor(), here!("Share of the whole processor, as in Task Manager").to_owned()),
             (own.map(|p| fmt_mib(p.ws_private)).unwrap_or_else(dash), "memory", PURPLE, "Memory only Pulse uses".to_owned()),
             (format!("{:.0} ms", cx.snap.sample_ms), "per reading", GREEN, "How long the last reading took".to_owned()),
         ];
@@ -601,7 +602,7 @@ fn benchmarks(flow: &mut Flow, cx: &TabCtx, state: &mut TabState) {
 fn limits(flow: &mut Flow, state: &mut TabState) {
     let t = &mut state.settings.thresholds;
     flow.card(|ui| {
-        section_icon(ui, Icon::Chip, "GRAPHICS", None);
+        section_icon(ui, Icon::Card, "GRAPHICS", None);
         slider_row(ui, "Hot from", "", &mut t.gpu_hot_c, 60.0..=100.0, 1.0, " \u{b0}C");
         slider_row(ui, "GPU memory full from", "", &mut t.gpu_vram_warn_pct, 50.0..=99.0, 1.0, " %");
         slider_row(ui, "Waiting for data below", "A job that keeps the GPU under this load is held up by something else", &mut t.gpu_starved_util_pct, 10.0..=80.0, 1.0, " %");

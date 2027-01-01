@@ -11,7 +11,10 @@ pub enum Icon {
     Home,
     Grid,
     Search,
+    /// A processor: a square with legs on all four sides.
     Chip,
+    /// A graphics card: two fans on a board, with the metal that holds it. Never the sign of the processor.
+    Card,
     Ram,
     Disk,
     Gauge,
@@ -223,7 +226,7 @@ pub fn for_title(title: &str) -> Icon {
     } else if has("DIGITS") || has("BANDWIDTH") || has("THROUGHPUT") || has("LATENCY") || has("SEQUENTIAL") || has("HISTORY") || has("TRAFFIC") {
         Icon::Chart
     } else if has("GPU") || has("NVIDIA") || has("GRAPHICS") || has("ADAPTERS") && !has("NETWORK") {
-        Icon::Chip
+        Icon::Card
     } else if has("MEMORY") || has("MODULES") {
         Icon::Ram
     } else if has("DISK") || has("STORAGE") || has("DRIVE") || has("VOLUME") || has("WHAT IS ON") {
@@ -265,7 +268,7 @@ pub fn for_title(title: &str) -> Icon {
     } else if has("CLEAN") || has("OPTIMIZE") {
         Icon::Clean
     } else if has("NVML") || has("ENGINES") {
-        Icon::Chip
+        Icon::Card
     } else if has("WHAT HAPPENED") || has("ALERT") {
         Icon::Bell
     } else if has("TELL ME") || has("PROFILE") {
@@ -362,6 +365,14 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 line(p(-0.28, f), p(-0.44, f), thin);
                 line(p(0.28, f), p(0.44, f), thin);
             }
+        }
+        Icon::Card => {
+            line(p(-0.47, -0.36), p(-0.47, 0.4), st);
+            painter.rect_stroke(Rect::from_min_max(p(-0.4, -0.28), p(0.5, 0.22)), 2.0, st, egui::StrokeKind::Inside);
+            for x in [-0.16f32, 0.26] {
+                painter.circle_filled(p(x, -0.03), s * 0.115, color.gamma_multiply(0.85));
+            }
+            line(p(-0.26, 0.34), p(0.1, 0.34), thin);
         }
         Icon::Ram => {
             painter.rect_stroke(Rect::from_min_max(p(-0.46, -0.22), p(0.46, 0.18)), 2.0, st, egui::StrokeKind::Inside);
@@ -784,5 +795,16 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 painter.circle_filled(p(x, y), s * 0.04, color);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processor_and_graphics_card_have_signs_of_their_own() {
+        assert_eq!(["GPU LOAD", "NVIDIA T1200 LAPTOP GPU", "INTEL(R) UHD GRAPHICS", "GRAPHICS CARDS", "ENGINES"].map(for_title), [Icon::Card; 5]);
+        assert_eq!(["CPU LOAD", "11TH GEN INTEL(R) CORE(TM) I7-11850H @ 2.50GHZ", "PROCESSOR", "AMD RYZEN 7 7800X3D"].map(for_title), [Icon::Chip; 4]);
     }
 }

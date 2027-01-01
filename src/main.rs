@@ -67,6 +67,7 @@ mod bench_stage;
 mod benchmarks;
 mod blocklist;
 mod board;
+mod brand;
 mod charge_card;
 mod charge_sign;
 mod chart;
@@ -185,6 +186,7 @@ mod tabs_tune;
 mod tabs_windows;
 mod testinput;
 mod theme;
+mod tile_art;
 #[cfg(windows)]
 mod trail;
 #[cfg(windows)]
@@ -767,6 +769,7 @@ impl App {
             use eframe::glow::HasContext as _;
             theme::set_drawn_by_cpu(gl.version().major < 2);
         }
+        cc.egui_ctx.set_fonts(theme::fonts());
         theme::apply(&cc.egui_ctx);
         ink::install(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(user.ui_scale);
@@ -1771,7 +1774,7 @@ fn tab_icon(tab: Tab) -> icons::Icon {
         Tab::Overview => icons::Icon::Grid,
         Tab::Diagnostics => icons::Icon::Search,
         Tab::Fps => icons::Icon::Fps,
-        Tab::Gpu => icons::Icon::Chip,
+        Tab::Gpu => icons::Icon::Card,
         Tab::Cpu => icons::Icon::Chip,
         Tab::Memory => icons::Icon::Ram,
         Tab::Storage => icons::Icon::Disk,

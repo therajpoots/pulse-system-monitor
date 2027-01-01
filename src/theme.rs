@@ -92,6 +92,11 @@ pub fn set_surface(bg: Option<[u8; 3]>, opacity: f32) {
     SURFACE_ALPHA.store((opacity.clamp(0.0, 1.0) * 255.0) as u32, Ordering::Relaxed);
 }
 
+/// The window that is being drawn has a background colour of the user's own.
+pub fn own_surface() -> bool {
+    SURFACE_BG.load(Ordering::Relaxed) != 0xFFFF_FFFF
+}
+
 pub fn reset_surface() {
     LOOK.set(None);
     SURFACE_BG.store(0xFFFF_FFFF, Ordering::Relaxed);
@@ -350,6 +355,17 @@ pub fn dot_grid(painter: &egui::Painter, rect: egui::Rect) {
     }
 }
 
+/// The fonts of egui with a letter of our own in front: in theirs the G has no bar, so that GPU reads like
+/// CPU in small letters. `assets/make_letters.py` draws it.
+pub fn fonts() -> egui::FontDefinitions {
+    const OURS: &str = "Pulse Letters";
+    let mut fonts = egui::FontDefinitions::default();
+    let letters = egui::FontData::from_static(include_bytes!("../assets/letters.ttf"));
+    fonts.font_data.insert(OURS.to_owned(), std::sync::Arc::new(letters));
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, OURS.to_owned());
+    fonts
+}
+
 pub fn apply(ctx: &egui::Context) {
     // egui keeps a style for each of the two and would change to its own one with the colours of the system
     ctx.set_theme(if dark() { egui::Theme::Dark } else { egui::Theme::Light });
@@ -392,6 +408,39 @@ pub fn apply(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The letter of our own has the measures of the one it replaces: no line gets higher, no word longer.
+    #[test]
+    fn our_letter_moves_nothing() {
+        let measures = |definitions: egui::FontDefinitions| -> Vec<(f32, Vec<f32>)> {
+            let fonts = egui::epaint::Fonts::new(1.25, 1024, definitions);
+            fonts.begin_pass(1.25, 1024);
+            let of = |size: f32| {
+                let font = FontId::proportional(size);
+                (fonts.row_height(&font), "GPU T1200, 2.9 GiB, CPU".chars().map(|letter| fonts.glyph_width(&font, letter)).collect())
+            };
+            [8.0, 9.5, 10.5, 11.5, 14.0, 18.0, 30.0].map(of).into()
+        };
+        assert_eq!(measures(fonts()), measures(egui::FontDefinitions::default()));
+    }
+
+    /// Where its bar is, the G has ink and the C has none.
+    #[test]
+    fn a_g_is_no_c() {
+        let ink_of = |letter: &str| {
+            let picture = crate::offscreen::draw(egui::vec2(60.0, 60.0), 1.0, Color32::BLACK, |ctx| {
+                let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("letter")));
+                painter.text(egui::pos2(10.0, 50.0), egui::Align2::LEFT_BOTTOM, letter, FontId::proportional(40.0), Color32::WHITE);
+            });
+            let size = picture.size[0];
+            // the lowest row with ink is the foot of the letter; the bar lies a third of an em above it
+            let foot = (0..size).rev().find(|y| (0..size).any(|x| picture.pixels[y * size + x].r() > 60)).unwrap();
+            let bar = foot - 13;
+            (bar - 2..=bar + 2).map(|y| picture.pixels[y * size + 10 + 16].r()).max().unwrap()
+        };
+        assert!(ink_of("G") > 150, "{}", ink_of("G"));
+        assert!(ink_of("C") < 40, "{}", ink_of("C"));
+    }
 
     #[test]
     fn the_colours_of_the_system_change_nothing() {

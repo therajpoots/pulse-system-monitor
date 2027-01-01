@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::epaint::text::Fonts;
-use egui::{pos2, vec2, ColorImage, FontDefinitions, Vec2, ViewportId};
+use egui::{pos2, vec2, ColorImage, Vec2, ViewportId};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetMonitorInfoW, MonitorFromWindow, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER,
@@ -253,7 +253,7 @@ impl Window {
                 SetWindowPos(self.hwnd, 0, place.0, place.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             },
             _ => {
-                let fonts = self.fonts.get_or_insert_with(|| Fonts::new(next.density, LETTERS, FontDefinitions::default()));
+                let fonts = self.fonts.get_or_insert_with(|| Fonts::new(next.density, LETTERS, crate::theme::fonts()));
                 // forgets the texts that were not used last time, and takes over a new density
                 fonts.begin_pass(next.density, LETTERS);
                 let picture = overlay::picture(fonts, &next.rows, next.look);

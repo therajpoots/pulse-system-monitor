@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, RichText, Sense, Ui};
 
+use crate::brand;
 use crate::chart::{self, ChartStyle};
 use crate::dashboard::panel;
 use crate::engine;
@@ -458,7 +459,7 @@ impl Curves {
                     metric,
                     name: full_name(metric, cx.snap),
                     unit,
-                    color: def.color,
+                    color: def.color(),
                     top,
                     low: known().map(|p| p.min).fold(f32::NAN, f32::min),
                     avg: mean(&points),
@@ -515,10 +516,10 @@ fn tiles(source: &Source, from: f64, now: f64, cx: &TabCtx) -> Vec<Tile> {
         let busy = stretches(&load, step).filter(|(_, p)| p.avg >= 50.0).map(|(secs, _)| secs).sum::<f64>() + 0.0;
         let seen: f64 = stretches(&load, step).map(|(secs, _)| secs).sum();
         let tip = format!("Time the first graphics card was at least half loaded, of {} that Pulse watched.", fmt_duration(seen));
-        tiles.push((format!("{:.1} h", busy / 3600.0), "GPU at work", NV_GREEN, tip));
+        tiles.push((format!("{:.1} h", busy / 3600.0), "GPU at work", brand::card(0), tip));
     } else {
         let load = mean(&points("cpu.util"));
-        tiles.push((written(load, "%"), "CPU on average", BLUE, "Average load of the processor in this time.".to_owned()));
+        tiles.push((written(load, "%"), "CPU on average", brand::processor(), "Average load of the processor in this time.".to_owned()));
     }
 
     let (part, heat) = [("GPU", "gpu0.temp"), ("CPU", "cpu.temp")].map(|(part, key)| (part, highest(&points(key)))).into_iter().find(|(_, v)| !v.is_nan()).unwrap_or(("GPU", f32::NAN));
@@ -1072,7 +1073,7 @@ fn value_row(ui: &mut Ui, row: &Row, value: f32, chosen: bool) -> egui::Response
     let y = rect.center().y;
     let dot = pos2(rect.left() + 11.0, y);
     if chosen {
-        painter.circle_filled(dot, 4.5, def.color);
+        painter.circle_filled(dot, 4.5, def.color());
     } else {
         painter.circle_stroke(dot, 4.0, stroke(1.2, DIM()));
     }
@@ -1082,7 +1083,7 @@ fn value_row(ui: &mut Ui, row: &Row, value: f32, chosen: bool) -> egui::Response
     painter.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, text, font, if value.is_nan() { DIM() } else { TEXT() });
     let mini = Rect::from_min_size(pos2(rect.right() - 14.0 - VALUE_W - mini_w, rect.top() + 3.0), vec2(mini_w, ROW_H - 6.0));
     if mini_w > 0.0 {
-        sparkline_in(painter, mini, &row.mini, row.top, def.color, MINI, false);
+        sparkline_in(painter, mini, &row.mini, row.top, def.color(), MINI, false);
     }
     let left = rect.left() + 23.0;
     let (name, font) = fit_text(painter, &row.name, 11.5, 9.5, mini.left() - 6.0 - left, TEXT());
@@ -1158,7 +1159,7 @@ impl Pattern {
         let mut image = egui::ColorImage::new([columns.len(), 24], Color32::TRANSPARENT);
         for (x, (_, hours)) in columns.iter().enumerate() {
             for (y, v) in hours.iter().enumerate().filter(|(_, v)| !v.is_nan()) {
-                image.pixels[y * columns.len() + x] = self.color(*v, def.color);
+                image.pixels[y * columns.len() + x] = self.color(*v, def.color());
             }
         }
         self.columns = columns;
