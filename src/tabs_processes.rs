@@ -240,8 +240,9 @@ impl Column {
             Column::Gpu => e.gpu / 100.0,
             Column::Vram => (e.vram as f64 / scale.vram) as f32,
             Column::Memory => (e.memory as f64 / scale.memory) as f32,
-            Column::Disk => of_speed(e.disk),
-            Column::Net => of_speed(e.net),
+            // what the cell does not name does not move either
+            Column::Disk if e.disk >= 1024.0 => of_speed(e.disk),
+            Column::Net if e.net >= 1.0 => of_speed(e.net),
             _ => 0.0,
         }
     }

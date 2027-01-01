@@ -450,15 +450,17 @@ Double-click any card to open it large, with all its rows.
 
 ![The light and the dark theme with different colours](docs/themes.gif)
 
-### Intel is blue, AMD is red, NVIDIA is green
+### Every part moves behind its tile
 
-Processor and graphics card have the colour of their maker in tiles, graphs, the widget and the overlay over games, so that you never take one for the other. Point at a tile, and the part itself comes up behind the numbers: the processor with its tracks, or the card with its fans. The busier it is, the faster it moves.
+Point at a tile, and the part itself comes up behind the numbers: the processor with its tracks, the card with its fans, a memory module lit as far as it is full, the drive with the data on its lanes, a turning globe with what you load in green and what you send in blue, the battery, the screen. The busier a part is, the faster it moves.
 
-![The tiles of an Intel processor, an NVIDIA card and two AMD parts under the pointer](docs/tiles.gif)
+Intel is blue, AMD is red, NVIDIA is green: processor and graphics card have the colour of their maker in tiles, graphs, the widget and the overlay over games, so that you never take one for the other.
 
-The list of processes does the same in its CPU and GPU columns: what a program uses moves, what it does not use stands still.
+![The pointer goes over the tiles, and each shows its part; at the end the same PC with parts from AMD](docs/tiles.gif)
 
-![A processor and a fan move in the cells of the program under the pointer](docs/processes.gif)
+The list of processes does the same in its columns: what a program uses moves, what it does not use stands still.
+
+![Processor, graphics card, memory, drive and network move in the cells of the program under the pointer](docs/processes.gif)
 
 ### Updates with one click
 
