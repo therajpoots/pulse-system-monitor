@@ -8,7 +8,7 @@
 //! the numbers go directly from one PC to the other.
 //!
 //! Some networks let nobody through that way. Then the numbers come through the mailbox, sealed as well, but
-//! only once a minute, because ntfy carries letters and not streams.
+//! only once a minute and later less often: ntfy carries letters and not streams, and takes only so many a day.
 //!
 //! This PC answers only to letters that were sealed with its code, and only while "Over the internet" is on.
 
@@ -35,15 +35,20 @@ const MIRRORS: [&str; 0] = [];
 
 /// So long both sides knock before they take the slow way.
 const KNOCKING: Duration = if cfg!(test) { Duration::from_millis(1500) } else { Duration::from_secs(12) };
-/// From one letter with numbers to the next on the slow way.
-const SLOW: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(60) };
-/// On the slow way the side that looks says so often that it still does.
-const STILL_THERE: Duration = Duration::from_secs(240);
-/// The side that is looked at ends when it has heard nothing for so long.
-const SILENCE: Duration = Duration::from_secs(20);
+/// What a minute is on the slow way.
+const MINUTE: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(60) };
+/// On the slow way the side that looks says so often that it still does, and for so long it is believed.
+const STILL_THERE: Duration = Duration::from_secs(40 * 60);
+const BELIEVED: Duration = Duration::from_secs(60 * 60);
+/// The side that is looked at ends when it has heard nothing for so long: a phone that loses its network
+/// for a moment does not cost another letter.
+const SILENCE: Duration = Duration::from_secs(60);
 /// So many doors are knocked at, and so many letters are answered within ten minutes.
 const DOORS: usize = 10;
 const ANSWERED: usize = 30;
+/// So many letters leave this PC within a day at most. ntfy takes 250 from one line, and the alerts for
+/// the phone go the same way.
+const A_DAY: usize = 100;
 
 // ---- the mailbox ----------------------------------------------------------------------------
 
@@ -76,13 +81,22 @@ impl Mailbox {
         Mailbox::new(server, key, b"answers", to)
     }
 
+    /// It belongs to everybody: the letters are counted.
+    fn is_public(&self) -> bool {
+        self.url.starts_with(POST)
+    }
+
     fn drop_in(&self, text: &[u8]) -> Result<(), String> {
+        static SENT: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
+        if self.is_public() && !SENT.lock().is_ok_and(|mut sent| one_more(&mut sent, Instant::now())) {
+            return Err(NO_MORE.to_owned());
+        }
         let sealed = secret::seal(&self.key, text).ok_or("the system gives no random numbers")?;
         // the server hands it on and keeps nothing
         let reply = http::post_json(&format!("{}?cache=no&firebase=no", self.url), &secret::to_signs(&sealed)).map_err(|why| why.text)?;
         match reply.status {
             200..=299 => Ok(()),
-            429 => Err("the mailbox takes no more letters from this line for now".to_owned()),
+            429 => Err(NO_MORE.to_owned()),
             other => Err(format!("the mailbox answered {other}")),
         }
     }
@@ -102,20 +116,33 @@ impl Mailbox {
     }
 }
 
+const NO_MORE: &str = "the mailbox takes no more letters from this line today";
+
+/// Whether one more letter may leave within these 24 hours; it is counted then.
+fn one_more(sent: &mut VecDeque<Instant>, now: Instant) -> bool {
+    sent.retain(|at| now.duration_since(*at) < Duration::from_secs(24 * 3600));
+    let room = sent.len() < A_DAY;
+    if room {
+        sent.push_back(now);
+    }
+    room
+}
+
 /// Who writes, the number that makes this conversation another one than all before, and the doors at which the
-/// writer can be reached. Without doors it only says "I am still looking".
-#[derive(Clone, Debug, PartialEq)]
+/// writer can be reached. Without doors it only says "I am still looking", or that this is over.
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Letter {
     once: Once,
     name: String,
     doors: Vec<SocketAddr>,
+    over: bool,
 }
 
 impl Letter {
     fn write(&self) -> String {
         let once: String = self.once.iter().map(|byte| format!("{byte:02x}")).collect();
         let doors: Vec<String> = self.doors.iter().map(|door| format!("\"{door}\"")).collect();
-        format!("{{\"pulse\":1,\"once\":\"{once}\",\"name\":{},\"doors\":[{}]}}", json_string(&self.name), doors.join(","))
+        format!("{{\"pulse\":1,\"once\":\"{once}\",\"name\":{},\"doors\":[{}],\"over\":{}}}", json_string(&self.name), doors.join(","), self.over)
     }
 
     fn read(text: &[u8]) -> Option<Letter> {
@@ -127,7 +154,7 @@ impl Letter {
         }
         let name = json.get("name").and_then(Json::text).unwrap_or("").chars().filter(|c| !c.is_control()).take(64).collect();
         let doors = json.get("doors").map(Json::list).unwrap_or_default().iter().filter_map(|door| door.text()?.parse().ok()).take(DOORS).collect();
-        Some(Letter { once, name, doors })
+        Some(Letter { once, name, doors, over: json.get("over").and_then(Json::truth) == Some(true) })
     }
 }
 
@@ -482,13 +509,17 @@ fn listen(server: &str, key: &Key, over: &Arc<AtomicBool>) {
                 Mail::Letter(text) => {
                     let Some(letter) = Letter::read(&text) else { return true };
                     known.retain(|(_, at)| at.elapsed() < Duration::from_secs(600));
-                    if known.iter().any(|(once, _)| *once == letter.once) {
-                        if let Some(at) = renewed.lock().ok().as_mut().and_then(|renewed| renewed.get_mut(&letter.once)) {
-                            *at = Instant::now();
+                    if letter.doors.is_empty() || known.iter().any(|(once, _)| *once == letter.once) {
+                        if let Ok(mut renewed) = renewed.lock() {
+                            if letter.over {
+                                renewed.remove(&letter.once);
+                            } else if let Some(at) = renewed.get_mut(&letter.once) {
+                                *at = Instant::now();
+                            }
                         }
                         return true;
                     }
-                    if known.len() >= ANSWERED || letter.doors.is_empty() || !share::has_room() {
+                    if known.len() >= ANSWERED || !share::has_room() {
                         return true;
                     }
                     known.push_back((letter.once, Instant::now()));
@@ -519,7 +550,7 @@ fn listen(server: &str, key: &Key, over: &Arc<AtomicBool>) {
 fn serve(server: &str, key: &Key, letter: &Letter, renewed: &Renewed, over: &AtomicBool) {
     let Some((doors, once)) = Doors::open().zip(secret::random::<16>()) else { return };
     let answers = Mailbox::of_answers(server, key, &letter.once);
-    let own = Letter { once, name: crate::sources::win::host_name(), doors: doors.own() };
+    let own = Letter { once, name: crate::sources::win::host_name(), doors: doors.own(), over: false };
     if let Err(why) = answers.drop_in(own.write().as_bytes()) {
         share::note(|status| status.afar = Afar::Trouble(why));
         return;
@@ -552,24 +583,36 @@ fn tell(mut path: Path, mut talk: Talk, over: &AtomicBool) {
     path.send(&mut talk, BYE, &[]);
 }
 
-/// The slow way: a letter with numbers every minute.
+/// So many minutes until the next letter with numbers. Who stays gets them less often; only a server of the
+/// user's own carries one every minute.
+fn until_next(letters: usize, public: bool) -> u8 {
+    match letters {
+        10..=19 if public => 5,
+        20.. if public => 20,
+        _ => 1,
+    }
+}
+
+/// The slow way: the numbers in letters. Each of them says when the next one comes.
 fn tell_by_letter(answers: &Mailbox, who: &Once, renewed: &Renewed, over: &AtomicBool) {
     if let Ok(mut renewed) = renewed.lock() {
         renewed.insert(*who, Instant::now());
     }
-    let (mut told, mut last) = (share::news_now(), None::<Instant>);
+    let mut told = share::news_now();
+    let (mut letters, mut next) = (0, Instant::now());
     while !over.load(Ordering::Relaxed) {
-        let still = renewed.lock().is_ok_and(|renewed| renewed.get(who).is_some_and(|at| at.elapsed() < STILL_THERE * 3 / 2));
+        let still = renewed.lock().is_ok_and(|renewed| renewed.get(who).is_some_and(|at| at.elapsed() < BELIEVED));
         if !still {
             break;
         }
-        if last.is_none_or(|at| at.elapsed() >= SLOW) {
-            if let Some((next, text)) = share::news_after(told) {
-                (told, last) = (next, Some(Instant::now()));
-                let _ = answers.drop_in(&[&[NUMBERS], &miniz_oxide::deflate::compress_to_vec(text.as_bytes(), 9)[..]].concat());
-            }
+        if let Some((number, text)) = share::news_after(told).filter(|_| Instant::now() >= next) {
+            told = number;
+            letters += 1;
+            let minutes = until_next(letters, answers.is_public());
+            next = Instant::now() + MINUTE * u32::from(minutes);
+            let _ = answers.drop_in(&[&[NUMBERS, minutes], &miniz_oxide::deflate::compress_to_vec(text.as_bytes(), 9)[..]].concat());
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(MINUTE / 300 + Duration::from_millis(50));
     }
     if let Ok(mut renewed) = renewed.lock() {
         renewed.remove(who);
@@ -581,15 +624,16 @@ fn tell_by_letter(answers: &Mailbox, who: &Once, renewed: &Renewed, over: &Atomi
 /// A conversation with a PC somewhere else.
 pub struct Look {
     talk: Talk,
-    /// `None`: no direct way was found.
-    path: Option<Path>,
+    way: Reached,
     puzzle: Puzzle,
     /// When this side said last that it is there.
     said: Instant,
-    asks: Mailbox,
-    once: Once,
-    mail: Receiver<Mail>,
-    _ended: Ended,
+}
+
+enum Reached {
+    Direct(Path),
+    /// No direct way was found: the letters come from here.
+    Letters { mail: Receiver<Mail>, asks: Mailbox, once: Once, patience: Duration, _ended: Ended },
 }
 
 /// Tells the thread that reads the answers that nobody waits for them any more.
@@ -601,11 +645,10 @@ impl Drop for Ended {
     }
 }
 
-/// So long the side that looks waits for an answer to each of its letters. The other one may just be
-/// opening its mailbox again.
-const WAITS: [Duration; 2] = if cfg!(test) { [Duration::from_secs(2); 2] } else { [Duration::from_secs(7), Duration::from_secs(9)] };
+/// So long the side that looks waits for an answer to its letter.
+const ANSWER: Duration = if cfg!(test) { Duration::from_secs(4) } else { Duration::from_secs(12) };
 
-/// Looks for the PC that shows itself with this key, wherever it is.
+/// Looks for the PC that shows itself with this key, wherever it is. Costs one letter on each side.
 pub fn look(server: &str, key: &Key, name: &str) -> Result<Look, Trouble> {
     let (doors, once) = Doors::open().zip(secret::random::<16>()).ok_or(Trouble::NoMailbox)?;
     let ended = Ended(Arc::new(AtomicBool::new(false)));
@@ -618,43 +661,39 @@ pub fn look(server: &str, key: &Key, name: &str) -> Result<Look, Trouble> {
         return Err(Trouble::NoMailbox);
     }
     let asks = Mailbox::of_asks(server, key);
-    let letter = Letter { once, name: name.to_owned(), doors: doors.own() };
-    let mut answer = None;
-    for wait in WAITS {
-        asks.drop_in(letter.write().as_bytes()).map_err(|_| Trouble::NoMailbox)?;
-        let since = Instant::now();
-        while answer.is_none() && since.elapsed() < wait {
-            if let Ok(Mail::Letter(text)) = mail.recv_timeout(Duration::from_millis(200)) {
-                answer = Letter::read(&text);
-            }
-        }
-        if answer.is_some() {
-            break;
+    let letter = Letter { once, name: name.to_owned(), doors: doors.own(), over: false };
+    asks.drop_in(letter.write().as_bytes()).map_err(|why| if why == NO_MORE { Trouble::NoLetters } else { Trouble::NoMailbox })?;
+    let (since, mut answer) = (Instant::now(), None);
+    while answer.is_none() && since.elapsed() < ANSWER {
+        if let Ok(Mail::Letter(text)) = mail.recv_timeout(Duration::from_millis(200)) {
+            answer = Letter::read(&text);
         }
     }
     let answer = answer.ok_or(Trouble::NotThere)?;
     let [write, read] = secret::conversation(key, &once, &answer.once);
     let mut talk = Talk::new(write, read);
-    let path = meet(doors, &mut talk, &answer.doors, &ended.0);
-    if let Some(path) = &path {
-        let _ = path.socket.set_read_timeout(Some(Duration::from_millis(500)));
-        path.send(&mut talk, LOOKING, &[]);
-    }
-    Ok(Look { talk, path, puzzle: Puzzle::default(), said: Instant::now(), asks, once, mail, _ended: ended })
+    let way = match meet(doors, &mut talk, &answer.doors, &ended.0) {
+        Some(path) => {
+            let _ = path.socket.set_read_timeout(Some(Duration::from_millis(500)));
+            path.send(&mut talk, LOOKING, &[]);
+            Reached::Direct(path)
+        }
+        None => Reached::Letters { mail, asks, once, patience: MINUTE * 3, _ended: ended },
+    };
+    Ok(Look { talk, way, puzzle: Puzzle::default(), said: Instant::now() })
 }
 
 impl Look {
     pub fn is_direct(&self) -> bool {
-        self.path.is_some()
+        matches!(self.way, Reached::Direct(_))
     }
 
-    /// The next numbers. Waits for them as long as it may take on this way.
-    pub fn receive(&mut self) -> io::Result<String> {
-        const DIRECT: Duration = Duration::from_secs(12);
-        let (since, patience) = (Instant::now(), if self.is_direct() { DIRECT } else { SLOW * 3 });
-        while since.elapsed() < patience {
-            let text = match &mut self.path {
-                Some(path) => {
+    /// The next numbers, if they come within `at_most`. `TimedOut`: nothing yet, but the way may still be good.
+    pub fn receive(&mut self, at_most: Duration) -> io::Result<String> {
+        let since = Instant::now();
+        while since.elapsed() < at_most {
+            let text = match &mut self.way {
+                Reached::Direct(path) => {
                     if self.said.elapsed() > Duration::from_secs(4) {
                         self.said = Instant::now();
                         path.send(&mut self.talk, LOOKING, &[]);
@@ -665,13 +704,19 @@ impl Look {
                         _ => None,
                     }
                 }
-                None => {
+                Reached::Letters { mail, asks, once, patience, .. } => {
                     if self.said.elapsed() > STILL_THERE {
                         self.said = Instant::now();
-                        let _ = self.asks.drop_in(Letter { once: self.once, name: String::new(), doors: Vec::new() }.write().as_bytes());
+                        let _ = asks.drop_in(Letter { once: *once, ..Letter::default() }.write().as_bytes());
                     }
-                    match self.mail.recv_timeout(Duration::from_millis(500)) {
-                        Ok(Mail::Letter(text)) => text.split_first().filter(|(kind, _)| **kind == NUMBERS).and_then(|(_, packed)| unpacked(packed)),
+                    match mail.recv_timeout(Duration::from_millis(500)) {
+                        Ok(Mail::Letter(text)) => match text.split_at_checked(2) {
+                            Some(([NUMBERS, minutes], packed)) => {
+                                *patience = MINUTE * (u32::from(*minutes) + 2);
+                                unpacked(packed)
+                            }
+                            _ => None,
+                        },
                         Err(mpsc::RecvTimeoutError::Disconnected) => return Err(io::ErrorKind::ConnectionAborted.into()),
                         _ => None,
                     }
@@ -683,12 +728,21 @@ impl Look {
         }
         Err(io::ErrorKind::TimedOut.into())
     }
+
+    /// So long nothing may come before this conversation counts as over.
+    pub fn patience(&self) -> Duration {
+        match &self.way {
+            Reached::Direct(_) => SILENCE,
+            Reached::Letters { patience, .. } => *patience,
+        }
+    }
 }
 
 impl Drop for Look {
     fn drop(&mut self) {
-        if let Some(path) = &self.path {
-            path.send(&mut self.talk, BYE, &[]);
+        match &self.way {
+            Reached::Direct(path) => path.send(&mut self.talk, BYE, &[]),
+            Reached::Letters { asks, once, .. } => drop(asks.drop_in(Letter { once: *once, over: true, ..Letter::default() }.write().as_bytes())),
         }
     }
 }
@@ -702,8 +756,10 @@ mod tests {
 
     #[test]
     fn letters_survive_the_way() {
-        let letter = Letter { once: [0xa7; 16], name: "DESK \"2\"".to_owned(), doors: vec!["203.0.113.9:5000".parse().unwrap(), "[2001:db8::7]:5001".parse().unwrap()] };
+        let letter = Letter { once: [0xa7; 16], name: "DESK \"2\"".to_owned(), doors: vec!["203.0.113.9:5000".parse().unwrap(), "[2001:db8::7]:5001".parse().unwrap()], over: false };
         assert_eq!(Letter::read(letter.write().as_bytes()), Some(letter.clone()));
+        let last = Letter { once: [1; 16], over: true, ..Letter::default() };
+        assert_eq!(Letter::read(last.write().as_bytes()), Some(last));
         let many = Letter { doors: vec!["10.0.0.1:1".parse().unwrap(); 40], ..letter };
         assert_eq!(Letter::read(many.write().as_bytes()).unwrap().doors.len(), DOORS);
         for wrong in ["", "{}", "{\"once\":\"12\"}", "{\"once\":\"zz345678901234567890123456789012\"}"] {
@@ -721,6 +777,22 @@ mod tests {
             assert!(boxes[..n].iter().all(|before| before.url != mailbox.url && before.key != mailbox.key));
         }
         assert_eq!(Mailbox::of_asks(" https://post.example/ ", &one).url.matches("//").count(), 1);
+    }
+
+    #[test]
+    fn there_are_letters_left_for_others() {
+        let (mut sent, now) = (VecDeque::new(), Instant::now());
+        assert!((0..A_DAY).all(|_| one_more(&mut sent, now)));
+        assert!(!one_more(&mut sent, now + Duration::from_secs(23 * 3600)));
+        assert!(one_more(&mut sent, now + Duration::from_secs(25 * 3600)));
+        // a whole day on the slow way
+        let (mut minutes, mut letters) = (0, 0);
+        while minutes < 24 * 60 {
+            letters += 1;
+            minutes += u32::from(until_next(letters, true));
+        }
+        assert!(letters < A_DAY - 5, "{letters}");
+        assert_eq!((until_next(1, true), until_next(1000, false)), (1, 1));
     }
 
     /// The examples of RFC 5769, and one with the plain address.
@@ -837,7 +909,7 @@ mod tests {
 
         let mut line = look(&server, &key, "DESK").unwrap();
         assert!(line.is_direct());
-        assert_eq!(line.receive().ok().and_then(|text| Vitals::parse(&text)), Some(samples::trainer()));
+        assert_eq!(line.receive(Duration::from_secs(10)).ok().and_then(|text| Vitals::parse(&text)), Some(samples::trainer()));
         assert!(share::status().viewers.contains(&"DESK (internet)".to_owned()));
         drop(line);
 
@@ -850,13 +922,21 @@ mod tests {
         let answers = Mailbox::of_answers(&server, &key, &once);
         std::thread::spawn(move || answers.watch(&mut |mail| tell.send(mail).is_ok()));
         assert!(matches!(mail.recv_timeout(Duration::from_secs(15)), Ok(Mail::Open)));
-        let nowhere = Letter { once, name: "AWAY".to_owned(), doors: vec!["127.0.0.1:9".parse().unwrap()] };
+        let nowhere = Letter { once, name: "AWAY".to_owned(), doors: vec!["127.0.0.1:9".parse().unwrap()], over: false };
         Mailbox::of_asks(&server, &key).drop_in(nowhere.write().as_bytes()).unwrap();
         let numbers = (0..60).find_map(|_| match mail.recv_timeout(Duration::from_secs(1)) {
-            Ok(Mail::Letter(text)) if text[0] == NUMBERS => unpacked(&text[1..]),
+            Ok(Mail::Letter(text)) if text[0] == NUMBERS => unpacked(&text[2..]),
             _ => None,
         });
         assert_eq!(numbers.and_then(|text| Vitals::parse(&text)), Some(samples::trainer()));
+        assert!(share::status().viewers.contains(&"AWAY (internet)".to_owned()));
+        // and when it says goodbye nobody writes to it any more
+        Mailbox::of_asks(&server, &key).drop_in(Letter { once, over: true, ..Letter::default() }.write().as_bytes()).unwrap();
+        let gone = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            !share::status().viewers.contains(&"AWAY (internet)".to_owned())
+        });
+        assert!(gone);
 
         drop(open);
         assert_eq!(share::status().afar, Afar::Off);

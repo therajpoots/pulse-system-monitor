@@ -46,6 +46,8 @@ pub enum Trouble {
     Cut,
     /// The mailbox in which two PCs find each other over the internet does not answer.
     NoMailbox,
+    /// It answers, but takes no more letters today.
+    NoLetters,
     /// Nobody has answered the letter in it.
     NotThere,
 }
@@ -58,6 +60,7 @@ impl Trouble {
             Trouble::WrongCode => "The code is not the one that this PC shows.",
             Trouble::Cut => "The connection was cut. Trying again.",
             Trouble::NoMailbox => "The mailbox in which the two find each other does not answer. Is this PC online?",
+            Trouble::NoLetters => "The mailbox in which the two find each other takes only so many letters a day, and those of today are used up. In your own network it works all the same.",
             Trouble::NotThere => "No answer over the internet. Is the PC on, is its code still the same, and is \"Over the internet\" switched on there?",
         }
     }

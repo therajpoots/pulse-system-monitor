@@ -336,16 +336,16 @@ fn pc_card(ui: &mut Ui, rect: Rect, name: &str, seen: &Seen, own: bool, chosen: 
 
     let (row, _) = ui.allocate_exact_size(vec2(inner.width(), 20.0), Sense::hover());
     let (words, color) = match (&seen.link, own) {
-        (_, true) => ("this PC", accent()),
+        (_, true) => ("this PC".to_owned(), accent()),
         (Link::Live, _) => match seen.way {
-            Way::Network => ("live", GREEN),
-            Way::Internet => ("live, internet", GREEN),
-            Way::Letters => ("once a minute", AMBER),
+            Way::Network => ("live".to_owned(), GREEN),
+            Way::Internet => ("live, internet".to_owned(), GREEN),
+            Way::Letters => (format!("letter, {}", when::ago(seen.at, when::now())), AMBER),
         },
-        (Link::Asking, _) => ("asking \u{2026}", MUTED()),
-        (Link::Trouble(_), _) => ("no answer", AMBER),
+        (Link::Asking, _) => ("asking \u{2026}".to_owned(), MUTED()),
+        (Link::Trouble(_), _) => ("no answer".to_owned(), AMBER),
     };
-    let words = ui.painter().layout_no_wrap(words.to_owned(), FontId::proportional(10.0), color);
+    let words = ui.painter().layout_no_wrap(words, FontId::proportional(10.0), color);
     let words_w = words.size().x;
     ui.painter().galley(pos2(row.right() - words_w, row.center().y - words.size().y / 2.0), words, color);
     ui.painter().circle_filled(pos2(row.right() - words_w - 8.0, row.center().y), 3.0, color);
@@ -514,13 +514,17 @@ fn details(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, othe
 fn another(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, peer: &Peer, seen: &Seen) {
     if let Link::Trouble(trouble) = &seen.link {
         notice(ui, Icon::Warn, AMBER, trouble.words());
+        // over the internet it is asked less and less often
+        if peer.afar && ghost_button(ui, Some(Icon::Refresh), "Try again now", accent()).clicked() {
+            peers::hurry(peer);
+        }
     }
     let mut facts = vec![("Address", peer.place().to_owned())];
     if seen.link == Link::Live {
         let way = match seen.way {
             Way::Network => "directly, in this network",
             Way::Internet => "directly, over the internet",
-            Way::Letters => "sealed letters, one a minute: the two networks let nothing through directly",
+            Way::Letters => "sealed letters now and then: the two networks let nothing through directly",
         };
         facts.push(("Connection", way.to_owned()));
     }
@@ -683,7 +687,7 @@ fn show_this(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View) {
             Afar::Ready => small(ui, "Ready. On the other PC choose \"Add a PC\", then \"Over the internet\", and type the code."),
             Afar::Off | Afar::Opening => small(ui, "Opening the mailbox \u{2026}"),
         }
-        small(ui, "The two PCs find each other in a mailbox at ntfy: it hands on one sealed letter of each and cannot read them. Where two networks let nothing through directly, the numbers come that way too, once a minute. With a server of your own, enter it on both PCs.");
+        small(ui, "The two PCs find each other in a mailbox at ntfy: it hands on one sealed letter of each and cannot read them. Where two networks let nothing through directly, the numbers come that way too, every minute at first and later less often. If you have an ntfy server of your own, enter it on both PCs.");
         let field = field_row(ui, "Mailbox", |ui| ui.add(egui::TextEdit::singleline(&mut set.far_server).hint_text(hint(POST)).desired_width(210.0)));
         if field.lost_focus() {
             if set.far_server.trim().is_empty() {

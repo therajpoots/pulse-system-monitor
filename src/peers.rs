@@ -2,6 +2,7 @@
 //! (`share`) or over the internet (`afar`). Pulse only asks them while somebody looks at their page.
 
 use std::collections::{HashMap, VecDeque};
+use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -96,7 +97,7 @@ pub enum Way {
     #[default]
     Network,
     Internet,
-    /// Sealed letters, one a minute: no direct way was found.
+    /// Sealed letters now and then: no direct way was found.
     Letters,
 }
 
@@ -111,6 +112,8 @@ pub struct Seen {
     pub past: VecDeque<[f32; 4]>,
     wanted: Option<Instant>,
     asked: bool,
+    /// It is asked again without waiting any longer.
+    hurry: bool,
 }
 
 impl Seen {
@@ -166,15 +169,23 @@ fn is_wanted(address: &str) -> bool {
     change(address, |seen| seen.wanted.is_some_and(|at| at.elapsed() < LINGER)).unwrap_or(false)
 }
 
+/// Asks a PC that did not answer again at once.
+pub fn hurry(peer: &Peer) {
+    change(&peer.address, |seen| seen.hurry = true);
+}
+
 fn keep_asking(peer: &Peer, ctx: &egui::Context) {
     const PAUSE: u64 = 5;
-    // every question over the internet costs letters, of which there are only some hundred a day
-    const PAUSES: [u64; 7] = [5, 15, 30, 60, 120, 300, 600];
+    // every question over the internet costs a letter, of which there are not many a day
+    const PAUSES: [u64; 8] = [5, 10, 30, 60, 120, 300, 900, 1800];
     let mut in_vain = 0;
     while is_wanted(&peer.address) {
+        let begun = Instant::now();
         let trouble = talk(peer, ctx);
-        in_vain = if matches!(trouble, Some(Trouble::NoMailbox | Trouble::NotThere)) { in_vain + 1 } else { 0 };
+        // a way that held for a while is worth a new letter at once
+        in_vain = if begun.elapsed() > Duration::from_secs(300) { 0 } else { in_vain + 1 };
         change(&peer.address, |seen| {
+            seen.hurry = false;
             if let Some(trouble) = trouble {
                 seen.link = Link::Trouble(trouble);
             }
@@ -183,6 +194,11 @@ fn keep_asking(peer: &Peer, ctx: &egui::Context) {
         let pause = if peer.afar { PAUSES[in_vain.min(PAUSES.len() - 1)] } else { PAUSE };
         let since = Instant::now();
         while since.elapsed() < Duration::from_secs(pause) && is_wanted(&peer.address) {
+            if change(&peer.address, |seen| seen.hurry) == Some(true) {
+                in_vain = 0;
+                change(&peer.address, |seen| seen.link = Link::Asking);
+                break;
+            }
             std::thread::sleep(Duration::from_millis(250));
         }
     }
@@ -205,7 +221,7 @@ fn talk(peer: &Peer, ctx: &egui::Context) -> Option<Trouble> {
             Ok(mut line) => {
                 // a hidden Pulse reads every two seconds, and a PC that sleeps says nothing at all
                 line.wait_at_most(Duration::from_secs(12));
-                trouble = follow_line(peer, Way::Network, ctx, &mut || line.receive());
+                trouble = follow_line(peer, Way::Network, ctx, &mut || line.receive().map(Some));
                 // in another network somebody else can have the same address
                 if trouble != Some(Trouble::WrongCode) {
                     return trouble;
@@ -217,26 +233,43 @@ fn talk(peer: &Peer, ctx: &egui::Context) -> Option<Trouble> {
     if !peer.afar {
         return trouble;
     }
-    let server = crate::engine::settings().far_server;
+    let server = crate::engine::settings().far_server.clone();
     match afar::look(&server, &key, &name) {
         Ok(mut line) => {
             let way = if line.is_direct() { Way::Internet } else { Way::Letters };
-            follow_line(peer, way, ctx, &mut || line.receive())
+            let mut heard = Instant::now();
+            // the net of a phone is gone for a moment now and then: that alone is not the end
+            follow_line(peer, way, ctx, &mut || match line.receive(Duration::from_secs(8)) {
+                Ok(text) => {
+                    heard = Instant::now();
+                    Ok(Some(text))
+                }
+                Err(why) if why.kind() == ErrorKind::TimedOut && heard.elapsed() < line.patience() => Ok(None),
+                Err(why) => Err(why),
+            })
         }
         Err(why) => Some(why),
     }
 }
 
-fn follow_line(peer: &Peer, way: Way, ctx: &egui::Context, receive: &mut dyn FnMut() -> std::io::Result<String>) -> Option<Trouble> {
+/// Takes what comes until it ends or nobody looks any more. `receive` gives `None` when there is nothing yet.
+fn follow_line(peer: &Peer, way: Way, ctx: &egui::Context, receive: &mut dyn FnMut() -> std::io::Result<Option<String>>) -> Option<Trouble> {
     change(&peer.address, |seen| seen.way = way);
     while is_wanted(&peer.address) {
         match receive() {
-            Ok(text) => {
+            Ok(Some(text)) => {
                 let Some(vitals) = Vitals::parse(&text) else { return Some(Trouble::Stranger) };
                 change(&peer.address, |seen| seen.take(vitals, crate::when::now()));
                 ctx.request_repaint();
             }
-            Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied => return Some(Trouble::WrongCode),
+            // between two letters that is how it has to be
+            Ok(None) => {
+                if way != Way::Letters {
+                    change(&peer.address, |seen| seen.link = Link::Asking);
+                    ctx.request_repaint();
+                }
+            }
+            Err(why) if why.kind() == ErrorKind::PermissionDenied => return Some(Trouble::WrongCode),
             Err(_) => return Some(Trouble::Cut),
         }
     }
@@ -329,7 +362,7 @@ mod tests {
         let both = Peer { name: String::new(), address: "nas.local:5000".to_owned(), key: key.clone(), afar: true };
         let peers = vec![near, both, Peer::somewhere(&[9u8; 32])];
         assert_eq!(read(&write(&peers)), peers);
-        assert_eq!(peers.each_ref().map(Peer::is_somewhere), [false, false, true]);
+        assert_eq!(peers.iter().map(Peer::is_somewhere).collect::<Vec<_>>(), [false, false, true]);
         assert_ne!(Peer::somewhere(&[8u8; 32]).address, peers[2].address);
         assert!(read("").is_empty() && read("a|b").is_empty() && read("a|1.2.3.4:5|zz").is_empty() && read(&format!("a||{key}")).is_empty());
         let odd = Peer { name: "a|b;c\n".to_owned(), address: "10.0.0.1:1".to_owned(), key, afar: false };
