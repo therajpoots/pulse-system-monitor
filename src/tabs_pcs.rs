@@ -712,7 +712,7 @@ fn show_this(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View) {
         }
         let_in(ui, cx, view, set.share_port);
     }
-    changed |= switch_row(ui, &mut set.share_far, "Over the internet", "From anywhere, with the same code. The numbers go directly from PC to PC, about 3 MB in an hour while somebody looks. Nothing has to be opened in the router.");
+    changed |= switch_row(ui, &mut set.share_far, "Over the internet", "From anywhere, with the same code. The numbers go directly from PC to PC, at most about 4 MB in an hour while somebody looks. Nothing has to be opened in the router.");
     if set.share_far {
         match &status.afar {
             Afar::Trouble(why) => notice(ui, Icon::Warn, AMBER, &format!("Not to be reached at the moment: {why}. Pulse keeps trying.")),

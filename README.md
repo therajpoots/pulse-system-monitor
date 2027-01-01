@@ -334,7 +334,7 @@ The PC that trains, the one in the living room, the server at the office: click 
 On top of the page stand the address and the code of your PC, ready to be copied, and two buttons for who may look at it:
 
 - **In my network:** the other PC takes the address and the code. It works in a tunnel such as Tailscale or WireGuard, too
-- **Over the internet:** the code alone is enough, from anywhere. Nothing has to be opened in the router. The two PCs find each other with one sealed letter each, which a mailbox at [ntfy](https://ntfy.sh) hands on, and then the numbers go directly from PC to PC: some 3 MB in an hour, and only while somebody looks
+- **Over the internet:** the code alone is enough, from anywhere. Nothing has to be opened in the router. The two PCs find each other with one sealed letter each, which a mailbox at [ntfy](https://ntfy.sh) hands on, and then the numbers go directly from PC to PC: at most about 4 MB in an hour, and only while somebody looks
 
 Everything on the way is sealed with the code, so nobody in between can read along. There is no account, and another PC can only look, never change anything. Linux servers join with `pulse-system-monitor --share`, and with `--internet` from anywhere.
 
