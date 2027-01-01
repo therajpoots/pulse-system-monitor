@@ -560,6 +560,7 @@ fn another(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, peer
         *typed = (peer.address.clone(), peer.name.clone());
     }
     let mut changed = None;
+    let before = std::mem::replace(&mut ui.spacing_mut().interact_size.y, 27.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         let own = seen.vitals.as_ref().map_or("a name", |vitals| vitals.host.as_str()).to_owned();
@@ -571,6 +572,7 @@ fn another(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, peer
             changed = Some(None);
         }
     });
+    ui.spacing_mut().interact_size.y = before;
     let mut afar = peer.afar;
     if !peer.is_somewhere() && switch_row(ui, &mut afar, "Also over the internet", "When it does not answer in this network, for example on the road. The other PC has to allow it as well.") {
         let mut all = peers::read(&state.settings.peers);

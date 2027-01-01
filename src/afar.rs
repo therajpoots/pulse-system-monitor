@@ -106,7 +106,17 @@ impl Mailbox {
         }
         let sealed = secret::seal(&self.key, text).ok_or("the system gives no random numbers")?;
         // the server hands it on and keeps nothing
-        let reply = http::post_json(&format!("{}?cache=no&firebase=no", self.url), &secret::to_signs(&sealed)).map_err(|why| why.text)?;
+        let (url, words) = (format!("{}?cache=no&firebase=no", self.url), secret::to_signs(&sealed));
+        // some lines cut every second connection at its beginning, and the same letter twice does no harm
+        let (since, mut tries) = (Instant::now(), 0);
+        let reply = loop {
+            tries += 1;
+            match http::post_json(&url, &words) {
+                Ok(reply) => break reply,
+                Err(why) if tries == 5 || since.elapsed() > Duration::from_secs(20) => return Err(why.text),
+                Err(_) => std::thread::sleep(Duration::from_millis(250 * tries)),
+            }
+        };
         match reply.status {
             200..=299 => Ok(()),
             429 => Err(NO_MORE.to_owned()),
@@ -126,6 +136,29 @@ impl Mailbox {
                 _ => Mail::Nothing,
             })
         })
+    }
+
+    /// Keeps reading until `over`, also when the line is cut now and then. `cut` is told how many times in a
+    /// row it has not come about, and why; 0 when it had stood.
+    fn keep_watching(&self, over: &AtomicBool, take: &mut dyn FnMut(Mail) -> bool, cut: &mut dyn FnMut(usize, Option<String>)) {
+        const PAUSES: [u64; 7] = [1, 1, 2, 5, 15, 60, 120];
+        let mut failed = 0;
+        while !over.load(Ordering::Relaxed) {
+            let mut stood = false;
+            let ended = self.watch(&mut |mail| {
+                stood |= matches!(mail, Mail::Open);
+                !over.load(Ordering::Relaxed) && take(mail)
+            });
+            if over.load(Ordering::Relaxed) {
+                return;
+            }
+            failed = if stood { 0 } else { failed + 1 };
+            cut(failed, ended.err());
+            let since = Instant::now();
+            while since.elapsed() < Duration::from_secs(PAUSES[failed.min(PAUSES.len() - 1)]) && !over.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
     }
 }
 
@@ -507,62 +540,43 @@ pub enum Afar {
 }
 
 fn listen(server: &str, key: &Key, over: &Arc<AtomicBool>) {
-    const PAUSES: [u64; 5] = [3, 10, 30, 60, 120];
-    let mailbox = Mailbox::of_asks(server, key);
     let renewed = Renewed::default();
     // letters that were answered: none of them counts a second time
     let mut known: VecDeque<(Once, Instant)> = VecDeque::new();
-    let mut failed = 0;
-    while !over.load(Ordering::Relaxed) {
-        let mut stood = false;
-        let ended = mailbox.watch(&mut |mail| {
-            if over.load(Ordering::Relaxed) {
-                return false;
-            }
-            match mail {
-                Mail::Open => {
-                    stood = true;
-                    share::note(|status| status.afar = Afar::Ready);
-                }
-                Mail::Nothing => {}
-                Mail::Letter(text) => {
-                    let Some(letter) = Letter::read(&text) else { return true };
-                    known.retain(|(_, at)| at.elapsed() < Duration::from_secs(600));
-                    if letter.doors.is_empty() || known.iter().any(|(once, _)| *once == letter.once) {
-                        if let Ok(mut renewed) = renewed.lock() {
-                            if letter.over {
-                                renewed.remove(&letter.once);
-                            } else if let Some(at) = renewed.get_mut(&letter.once) {
-                                *at = Instant::now();
-                            }
+    let mut take = |mail: Mail| {
+        match mail {
+            Mail::Open => share::note(|status| status.afar = Afar::Ready),
+            Mail::Nothing => {}
+            Mail::Letter(text) => {
+                let Some(letter) = Letter::read(&text) else { return true };
+                known.retain(|(_, at)| at.elapsed() < Duration::from_secs(600));
+                if letter.doors.is_empty() || known.iter().any(|(once, _)| *once == letter.once) {
+                    if let Ok(mut renewed) = renewed.lock() {
+                        if letter.over {
+                            renewed.remove(&letter.once);
+                        } else if let Some(at) = renewed.get_mut(&letter.once) {
+                            *at = Instant::now();
                         }
-                        return true;
                     }
-                    if known.len() >= ANSWERED || !share::has_room() {
-                        return true;
-                    }
-                    known.push_back((letter.once, Instant::now()));
-                    let (server, key, over, renewed) = (server.to_owned(), *key, Arc::clone(over), Arc::clone(&renewed));
-                    let _ = std::thread::Builder::new().name("another PC looks from afar".to_owned()).spawn(move || serve(&server, &key, &letter, &renewed, &over));
+                    return true;
                 }
+                if known.len() >= ANSWERED || !share::has_room() {
+                    return true;
+                }
+                known.push_back((letter.once, Instant::now()));
+                let (server, key, over, renewed) = (server.to_owned(), *key, Arc::clone(over), Arc::clone(&renewed));
+                let _ = std::thread::Builder::new().name("another PC looks from afar".to_owned()).spawn(move || serve(&server, &key, &letter, &renewed, &over));
             }
-            true
-        });
-        if over.load(Ordering::Relaxed) {
-            return;
         }
-        failed = if stood { 0 } else { failed + 1 };
-        // a line that was cut comes back in a moment; only one that does not come back is worth a word
-        if let (Err(why), true) = (ended, failed > 1) {
-            share::note(|status| status.afar = Afar::Trouble(why));
-        } else if failed == 0 {
-            share::note(|status| status.afar = Afar::Opening);
-        }
-        let since = Instant::now();
-        while since.elapsed() < Duration::from_secs(PAUSES[failed.min(PAUSES.len() - 1)]) && !over.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(250));
-        }
-    }
+        true
+    };
+    // a line that was cut comes back in a moment; only one that does not come back is worth a word
+    let mut cut = |failed: usize, why: Option<String>| match why {
+        Some(why) if failed > 2 => share::note(|status| status.afar = Afar::Trouble(why)),
+        _ if failed == 0 => share::note(|status| status.afar = Afar::Opening),
+        _ => {}
+    };
+    Mailbox::of_asks(server, key).keep_watching(over, &mut take, &mut cut);
 }
 
 /// Answers one letter and tells its writer the numbers as long as he looks.
@@ -683,7 +697,7 @@ pub fn look(server: &str, key: &Key, name: &str) -> Result<Look, Trouble> {
     let (tell, mail) = mpsc::channel();
     let stop = Arc::clone(&ended.0);
     let reading = std::thread::Builder::new().name("reads the answers".to_owned());
-    reading.spawn(move || answers.watch(&mut |mail| !stop.load(Ordering::Relaxed) && tell.send(mail).is_ok())).map_err(|_| Trouble::NoMailbox)?;
+    reading.spawn(move || answers.keep_watching(&stop, &mut |mail| tell.send(mail).is_ok(), &mut |_, _| {})).map_err(|_| Trouble::NoMailbox)?;
     if !matches!(mail.recv_timeout(Duration::from_secs(15)), Ok(Mail::Open)) {
         return Err(Trouble::NoMailbox);
     }
