@@ -12,12 +12,12 @@ work=$(mktemp -d)
 export LIBGL_ALWAYS_SOFTWARE=1
 trap 'docker rm -f pulse-near pulse-far >/dev/null 2>&1; kill $(jobs -p) 2>/dev/null' EXIT
 
-# shown <name> <what it is started with>: starts a server and reads its code
+# shown <name> <image> <what it is started with>: starts a server and reads its code
 shown() {
-    local name=$1
-    shift
+    local name=$1 image=$2
+    shift 2
     docker rm -f "$name" >/dev/null 2>&1 || true
-    docker run -d --name "$name" --hostname TRAINER -v "$program:/pulse:ro" -v "$work/$name:/root/.local/share/pulse" ubuntu:24.04 /pulse "$@" >/dev/null
+    docker run -d --name "$name" --hostname TRAINER -v "$program:/pulse:ro" -v "$work/$name:/root/.local/share/pulse" "$image" /pulse "$@" >/dev/null
     code=
     for _ in $(seq 40); do
         code=$(docker logs "$name" 2>/dev/null | awk '$1 == "Code" { print $2 }')
@@ -40,7 +40,7 @@ seen_by_somebody() {
 }
 
 echo "=== in the same network"
-shown pulse-near --share
+shown pulse-near ubuntu:24.04 --share
 # "Add a PC", the one that answered, its code, "Add it"
 looks my-pcs "4 click 617,400; 8.5 click 1040,432; 9.5 click 1159,570; 10 type $code; 11.5 click 871,638"
 seen_by_somebody pulse-near
@@ -52,7 +52,8 @@ mkdir -p "$work/pulse-far" "$work/my-pcs-far/pulse"
 echo "far_server=$post" > "$work/pulse-far/settings.txt"
 echo "far_server=$post" > "$work/my-pcs-far/pulse/settings.txt"
 sleep 1
-shown pulse-far --share --internet
+# this way needs curl, and nothing else
+shown pulse-far buildpack-deps:24.04-curl --share --internet
 # "Add a PC", "Over the internet", its code, "Add it"
 looks my-pcs-far "4 click 617,400; 6 click 1019,290; 7.5 click 1159,425; 8 type $code; 9.5 click 871,457"
 seen_by_somebody pulse-far

@@ -157,7 +157,7 @@ Is the server somewhere else, at a provider or in the office? Then
 pulse-system-monitor --share --internet
 ```
 
-and the code alone is enough: *Add a PC*, *Over the internet*. No port has to be opened for it.
+and the code alone is enough: *Add a PC*, *Over the internet*. No port has to be opened for it. It needs the program `curl`, which nearly every server has.
 
 ### Without installing anything
 

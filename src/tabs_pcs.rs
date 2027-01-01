@@ -117,6 +117,10 @@ pub fn page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
         peers::follow(&others, ui.ctx());
     }
     let seen: Vec<Seen> = others.iter().map(peers::of).collect();
+    if let Some(named) = with_names(&others, &seen).filter(|_| asks) {
+        state.settings.peers = peers::write(&named);
+        state.actions.settings_changed = true;
+    }
     if matches!(&view.chosen, Chosen::Other(address) if !others.iter().any(|peer| peer.address == *address)) {
         view.chosen = Chosen::ThisPc;
     }
@@ -155,7 +159,16 @@ pub fn page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
 /// The name the user gave it, or the one it has itself.
 fn name_of(peer: &Peer, seen: &Seen) -> String {
     let own = || seen.vitals.as_ref().map(|vitals| vitals.host.clone());
-    Some(peer.name.clone()).filter(|name| !name.is_empty()).or_else(own).unwrap_or_else(|| peer.address.clone())
+    let unknown = || if peer.is_somewhere() { "PC over the internet".to_owned() } else { peer.address.clone() };
+    Some(peer.name.clone()).filter(|name| !name.is_empty()).or_else(own).unwrap_or_else(unknown)
+}
+
+/// The list with the names that the PCs have told by now; `None` when there is nothing new in it. A PC that is
+/// off later on is still called by its name then.
+fn with_names(others: &[Peer], seen: &[Seen]) -> Option<Vec<Peer>> {
+    let is_new = |peer: &Peer, seen: &Seen| peer.name.is_empty() && seen.vitals.is_some();
+    let named = |(peer, seen): (&Peer, &Seen)| if is_new(peer, seen) { Peer { name: name_of(peer, seen), ..peer.clone() } } else { peer.clone() };
+    others.iter().zip(seen).any(|(peer, seen)| is_new(peer, seen)).then(|| others.iter().zip(seen).map(named).collect())
 }
 
 /// The title of the right side, and what stands at its end.
@@ -930,5 +943,11 @@ mod tests {
         seen.vitals = Some(std::sync::Arc::new(crate::vitals::samples::trainer()));
         assert_eq!(name_of(&peer(1), &seen), "TRAINER");
         assert_eq!(name_of(&Peer { name: "Big one".to_owned(), ..peer(1) }, &seen), "Big one");
+        assert_eq!(name_of(&Peer::somewhere(&[3; 32]), &Seen::default()), "PC over the internet");
+        // the name it told is kept, the one the user chose stays
+        let all = [peer(1), Peer { name: "Big one".to_owned(), ..peer(2) }, peer(3)];
+        let named = with_names(&all, &[seen.clone(), seen.clone(), Seen::default()]).unwrap();
+        assert_eq!(named.iter().map(|peer| peer.name.as_str()).collect::<Vec<_>>(), ["TRAINER", "Big one", ""]);
+        assert_eq!(with_names(&named, &[seen.clone(), seen, Seen::default()]), None);
     }
 }

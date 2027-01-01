@@ -22,7 +22,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: libc6 (>= 2.28), libgcc-s1 | libgcc1, libgl1, libegl1, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, curl | wget, hicolor-icon-theme
+Depends: libc6 (>= 2.28), libgcc-s1 | libgcc1, libgl1, libegl1, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, curl, hicolor-icon-theme
 Recommends: libnotify-bin, iw, xprintidle
 Maintainer: therajpoots <therajpoots@users.noreply.github.com>
 Homepage: https://github.com/therajpoots/pulse-system-monitor
