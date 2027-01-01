@@ -24,6 +24,7 @@ use crate::table::{numbers, words, Clicks, Column, Pen, Sort, Table, NOTHING};
 use crate::tabs::{self, Tab, TabCtx, TabState};
 use crate::tabs_processes::nothing_to_show;
 use crate::theme::*;
+use crate::tile_art::Art;
 use crate::widgets::*;
 use crate::{appicon, fps_past, when, zoom};
 
@@ -968,7 +969,7 @@ fn numbers_of(pen: &mut Pen, row: &Row, many_stutters: f32) {
         _ => pen.number(&text(8, &|count| format!("{count:.0}"))),
     }
     match row.card {
-        Some(load) if load >= 0.5 => pen.share(&format!("{load:.0} %"), load / 100.0, brand::card(0)),
+        Some(load) if load >= 0.5 => pen.part(Art::Card, &format!("{load:.0} %"), load, 100.0, brand::card(0)),
         _ => pen.number(NOTHING),
     }
     match row.value(10) {
@@ -1501,7 +1502,7 @@ fn choose(ui: &mut Ui, state: &mut TabState, view: &mut View, rows: &[&Row], fin
         }
         pen.process(row.pid, row.shown(), row.note());
         match row.card {
-            Some(load) if load >= 0.5 => pen.share(&format!("{load:.0} %"), load / 100.0, brand::card(0)),
+            Some(load) if load >= 0.5 => pen.part(Art::Card, &format!("{load:.0} %"), load, 100.0, brand::card(0)),
             _ => pen.number(NOTHING),
         }
     });

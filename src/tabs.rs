@@ -491,7 +491,7 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     }
     // what is written stands out more while the picture is behind it
     let brighter = |color: Color32, most: f32| lerp_color(color, TEXT(), most * show.shown);
-    let write = |p: &egui::Painter, at: egui::Pos2, text: String, font: FontId, color: Color32| tile_art::words(p, at, text, font, color, ground, show);
+    let write = |p: &egui::Painter, at: egui::Pos2, text: String, font: FontId, color: Color32| tile_art::words(p, at, Align2::LEFT_CENTER, text, font, color, ground, show);
     let h = rect.height();
     // what has no room on the tile, or not all of it
     let missing = std::cell::RefCell::new(Vec::new());
@@ -1408,7 +1408,7 @@ const TOP_CPU: [Column; 6] = [
     numbers("ID", 50.0, 4, "The number Windows gave the process."),
     numbers("Threads", 58.0, 5, ""),
     numbers("Memory", 74.0, 3, "Memory only this process uses."),
-    numbers("CPU", 58.0, 0, "Share of the whole processor, all cores together."),
+    numbers("CPU", 64.0, 0, "Share of the whole processor, all cores together."),
     words("", 96.0, 1, ""),
 ];
 
@@ -1468,7 +1468,7 @@ pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
                     TopBy::Cpu => {
                         pen.number(&p.threads.to_string());
                         pen.number(&fmt_bytes(p.ws_private));
-                        pen.colored_number(&format!("{:.1}%", p.cpu_pct), color);
+                        pen.part(Art::Processor, &format!("{:.1}%", p.cpu_pct), p.cpu_pct, 100.0, color);
                     }
                     TopBy::Memory => {
                         pen.number(&fmt_bytes(p.ws));
@@ -1792,7 +1792,7 @@ const GPU_PROCESSES: [Column; 8] = [
     words("Program", 0.0, 0, ""),
     numbers("ID", 50.0, 5, "The number Windows gave the process."),
     words("Engine", 92.0, 6, "The part of the graphics card it uses most."),
-    numbers("Load", 58.0, 0, "Load of that engine, as Windows counts it."),
+    numbers("Load", 66.0, 0, "Load of that engine, as Windows counts it."),
     numbers("Kernels", 58.0, 1, "How busy it keeps the compute cores, as the driver says."),
     numbers("Dedicated", 74.0, 2, "Memory of the graphics card itself."),
     numbers("Shared", 74.0, 3, "Normal memory the card uses."),
@@ -1826,7 +1826,7 @@ fn gpu_processes(ui: &mut Ui, gpu: &GpuSample, i: usize) {
             pen.number(&p.pid.to_string());
             pen.text(&p.engine);
             let load = if p.pct < 0.05 { 0.0 } else { p.pct };
-            pen.share(&unless_zero(load as f64, || format!("{load:.1}%")), load / 60.0, color);
+            pen.part(Art::Card, &unless_zero(load as f64, || format!("{load:.1}%")), load, 60.0, color);
             let known = driver.and_then(|n| n.procs.iter().find(|of| of.pid == p.pid));
             if driver.is_some() {
                 let kernels = known.and_then(|n| n.sm).unwrap_or(0);

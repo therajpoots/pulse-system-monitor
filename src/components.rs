@@ -79,7 +79,7 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
     let compact = h < 70.0;
     let value_size = if h < 44.0 { 13.5 } else if compact { 15.0 } else { 17.0 };
     let max_w = (rect.right() - 6.0 - text_left).max(20.0);
-    let write = |at: Pos2, text: String, font: FontId, color: Color32| tile_art::words(&clip, at, text, font, color, ground, show);
+    let write = |at: Pos2, text: String, font: FontId, color: Color32| tile_art::words(&clip, at, Align2::LEFT_CENTER, text, font, color, ground, show);
     let title_ink = if card.art.is_some() { tile_art::title_ink(card.color, show) } else { MUTED() };
     let (title, title_font) = fit_text(&clip, &card.title, 9.5, 8.0, max_w, title_ink);
     // what has no room on the card, or not all of it

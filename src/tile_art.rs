@@ -17,7 +17,7 @@ const RISING_S: f32 = 0.22;
 /// Roundness of a tile.
 const CORNER: f32 = 8.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Art {
     Processor,
     Card,
@@ -48,8 +48,18 @@ pub struct Show {
     turn: f32,
 }
 
-/// Follows the pointer. New pictures are asked for only while there is something to see.
+/// For a tile that stands for a whole processor or card.
 pub fn follow(ui: &Ui, id: Id, pointed: bool, load: f32) -> Show {
+    follow_at(ui, id, pointed, 0.25 + load.clamp(0.0, 1.0))
+}
+
+/// For a line about one program, which mostly takes little. What it does not use stands still.
+pub fn follow_line(ui: &Ui, id: Id, pointed: bool, load: f32) -> Show {
+    follow_at(ui, id, pointed, if load < 0.0005 { 0.0 } else { 0.2 + load.min(1.0).sqrt() })
+}
+
+/// Follows the pointer. New pictures are asked for only while there is something that moves.
+fn follow_at(ui: &Ui, id: Id, pointed: bool, pace: f32) -> Show {
     /// Time between two pictures, and where the processor has to fill every pixel itself.
     const PACE_MS: [u64; 2] = [33, 200];
     /// A pointer that lies still for so long is only parked there: the picture stands still and costs nothing.
@@ -65,11 +75,11 @@ pub fn follow(ui: &Ui, id: Id, pointed: bool, load: f32) -> Show {
     // the way is added up: a load that changes must not make the fans jump
     let (now, key) = (ctx.input(|i| i.time), id.with("turn"));
     let (before, turned) = ctx.data(|d| d.get_temp::<(f64, f32)>(key)).unwrap_or((now, 0.0));
-    if ctx.input(|i| i.pointer.time_since_last_movement()) > PARKED_S {
+    if pace <= 0.0 || ctx.input(|i| i.pointer.time_since_last_movement()) > PARKED_S {
         ctx.data_mut(|d| d.insert_temp(key, (now, turned)));
         return Show { shown, turn: turned };
     }
-    let turn = turned + (now - before).clamp(0.0, 0.25) as f32 * (0.25 + load.clamp(0.0, 1.0));
+    let turn = turned + (now - before).clamp(0.0, 0.25) as f32 * pace;
     ctx.data_mut(|d| d.insert_temp(key, (now, turn)));
     repaint_in(ctx, Duration::from_millis(PACE_MS[usize::from(drawn_by_cpu())]));
     Show { shown, turn }
@@ -97,6 +107,85 @@ impl Art {
         }
         fade(&p, tile);
     }
+
+    /// In the cell of a table: the part stands on the left, the number on the right and over what leads there.
+    pub fn draw_small(self, painter: &Painter, tile: &Tile, show: Show) {
+        if show.shown <= 0.0 {
+            return;
+        }
+        let mut p = painter.with_clip_rect(tile.rect.intersect(painter.clip_rect()));
+        p.multiply_opacity(show.shown);
+        match self {
+            Art::Processor => small_processor(&p, tile, show.turn),
+            Art::Card => small_card(&p, tile, show.turn),
+        }
+    }
+}
+
+/// No small picture is higher than this.
+const SMALL: f32 = 26.0;
+
+/// A chip, and three tracks that run on below the number.
+fn small_processor(p: &Painter, tile: &Tile, turn: f32) {
+    const CELLS: i32 = 3;
+    let Tile { rect, color, ground, load, .. } = *tile;
+    let high = rect.height().min(SMALL);
+    let side = high * 0.70;
+    let middle = pos2(rect.left() + 5.0 + side / 2.0, rect.center().y);
+    for (n, off) in [-0.27_f32, 0.0, 0.27].into_iter().enumerate() {
+        let leg = off * side;
+        for way in [vec2(0.0, -1.0), vec2(0.0, 1.0), vec2(-1.0, 0.0)] {
+            let at = middle + way * side * 0.5 + way.rot90().abs() * leg;
+            p.line_segment([at, at + way * side * 0.16], stroke(1.0, color.gamma_multiply(0.75)));
+        }
+        let first = middle + vec2(side * 0.5, leg);
+        let far = middle.y + off * high * 1.35;
+        let bend = first.x + 4.0;
+        let track = [first, pos2(bend, first.y), pos2(bend + (far - first.y).abs(), far), pos2(rect.right() - 1.0, far)];
+        p.add(Shape::line(track.to_vec(), stroke(1.0, color.gamma_multiply(0.42))));
+        let head = (turn * 0.8 + n as f32 * 0.43) % 1.3;
+        if load > 0.0 && head <= 1.0 {
+            p.circle_filled(along(&track, head), 1.3, bright(color));
+        }
+    }
+    let body = Rect::from_center_size(middle, Vec2::splat(side));
+    p.rect_filled(body, 2.0, ground);
+    p.rect_filled(body, 2.0, color.gamma_multiply(0.22));
+    p.rect_stroke(body, 2.0, stroke(1.1, color.gamma_multiply(0.95)), egui::StrokeKind::Inside);
+    let room = body.shrink(side * 0.20);
+    let cell = room.width() / CELLS as f32;
+    for (row, column) in (0..CELLS * CELLS).map(|n| (n / CELLS, n % CELLS)) {
+        let busy = 0.5 + 0.5 * (turn * 5.0 + row as f32 * 2.1 + column as f32 * 3.7).sin();
+        let place = Rect::from_min_size(room.min + vec2(column as f32, row as f32) * cell, Vec2::splat(cell)).shrink(0.35);
+        p.rect_filled(place, 0.0, color.gamma_multiply(0.25 + 0.70 * busy * (0.25 + 0.75 * load.clamp(0.0, 1.0).sqrt())));
+    }
+}
+
+/// The cell is the card: the first fan stands free, the others turn behind the number.
+fn small_card(p: &Painter, tile: &Tile, turn: f32) {
+    let Tile { rect, color, .. } = *tile;
+    let high = rect.height().min(SMALL);
+    let board = Rect::from_center_size(rect.center(), vec2(rect.width() - 1.0, high - 1.0));
+    p.rect_stroke(board, 3.0, stroke(1.0, color.gamma_multiply(0.55)), egui::StrokeKind::Inside);
+    let radius = high * 0.40;
+    let step = 2.0 * radius + 2.0;
+    for n in 0..((rect.width() - 3.0) / step) as i32 {
+        let middle = pos2(rect.left() + 3.0 + radius + step * n as f32, rect.center().y);
+        fan(p, middle, radius, turn, n, 5, color.gamma_multiply(if n == 0 { 1.0 } else { 0.42 }));
+    }
+}
+
+/// The fan with the number `n`: neighbours turn against each other, as in many cards.
+fn fan(p: &Painter, middle: Pos2, radius: f32, turn: f32, n: i32, blades: i32, color: Color32) {
+    const PARTS: i32 = 5;
+    let way = if n % 2 == 0 { 1.0 } else { -1.0 };
+    p.circle_stroke(middle, radius, stroke(1.1, color.gamma_multiply(0.65)));
+    for blade in 0..blades {
+        let from = turn * 8.0 * way + n as f32 + blade as f32 * TAU / blades as f32;
+        let bow = (0..=PARTS).map(|part| part as f32 / PARTS as f32).map(|share| middle + radius * (0.36 + 0.50 * share) * Vec2::angled(from + 0.62 * share * way));
+        p.add(Shape::line(bow.collect(), stroke(radius * 0.27, color.gamma_multiply(if blades > 5 { 0.40 } else { 0.55 }))));
+    }
+    p.circle_filled(middle, radius * 0.24, color.gamma_multiply(0.75));
 }
 
 /// The point of a line with corners after this share of its length.
@@ -181,8 +270,6 @@ fn processor(p: &Painter, tile: &Tile, turn: f32) {
 }
 
 fn card(p: &Painter, tile: &Tile, turn: f32) {
-    const BLADES: i32 = 7;
-    const PARTS: i32 = 5;
     let Tile { rect, color, words, .. } = *tile;
     let (w, h) = (rect.width(), rect.height());
     let (left, high, step, fans) = match words {
@@ -212,19 +299,10 @@ fn card(p: &Painter, tile: &Tile, turn: f32) {
     p.rect_stroke(board, 5.0, stroke(1.2, color.gamma_multiply(0.75)), egui::StrokeKind::Inside);
 
     let radius = (high * 0.41).min(step * 0.44);
-    for fan in 0..fans as i32 {
-        let middle = pos2(left + step * (fan as f32 + 0.5), board.center().y);
-        // neighbours turn against each other, as in many cards
-        let way = if fan % 2 == 0 { 1.0 } else { -1.0 };
-        p.circle_stroke(middle, radius, stroke(1.1, color.gamma_multiply(0.65)));
-        for blade in 0..BLADES {
-            let from = turn * 8.0 * way + fan as f32 + blade as f32 * TAU / BLADES as f32;
-            let bow = (0..=PARTS).map(|part| part as f32 / PARTS as f32).map(|share| middle + radius * (0.36 + 0.50 * share) * Vec2::angled(from + 0.62 * share * way));
-            p.add(Shape::line(bow.collect(), stroke(radius * 0.27, color.gamma_multiply(0.40))));
-        }
-        p.circle_filled(middle, radius * 0.24, color.gamma_multiply(0.75));
-        if fan > 0 {
-            let x = left + step * fan as f32;
+    for n in 0..fans as i32 {
+        fan(p, pos2(left + step * (n as f32 + 0.5), board.center().y), radius, turn, n, 7, color);
+        if n > 0 {
+            let x = left + step * n as f32;
             p.line_segment([pos2(x + 2.0, board.top() + 2.0), pos2(x - 2.0, board.bottom() - 2.0)], stroke(0.9, color.gamma_multiply(0.4)));
         }
     }
@@ -291,10 +369,10 @@ pub fn title_ink(color: Color32, show: Show) -> Color32 {
 
 /// Words on a tile. Over a picture they get an edge in the colour of the paper, so that they stand out.
 #[allow(clippy::too_many_arguments)]
-pub fn words(painter: &Painter, at: Pos2, text: String, font: FontId, color: Color32, ground: Color32, show: Show) -> Rect {
+pub fn words(painter: &Painter, at: Pos2, align: Align2, text: String, font: FontId, color: Color32, ground: Color32, show: Show) -> Rect {
     const AROUND: [Vec2; 8] = [vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0), vec2(0.8, 0.8), vec2(-0.8, 0.8), vec2(0.8, -0.8), vec2(-0.8, -0.8)];
     let galley = painter.layout_no_wrap(text, font, color);
-    let rect = Align2::LEFT_CENTER.anchor_size(at, galley.size());
+    let rect = align.anchor_size(at, galley.size());
     // on a paper of the user's own every letter is made readable, also those of the edge
     if show.shown > 0.0 && !own_surface() {
         for off in AROUND {
@@ -321,34 +399,51 @@ mod tests {
         assert_eq!([0.0, 0.25, 0.5, 1.0].map(|share| along(&track, share)), [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0), pos2(10.0, 30.0)]);
     }
 
-    /// At every size a picture is drawn, and nothing of it is painted outside of the tile.
+    /// How many parts were drawn, and which of them are to be seen outside of the tile.
+    fn painted(size: Vec2, draw: impl Fn(&Painter, Rect)) -> (usize, Vec<Rect>) {
+        let (mut parts, mut outside) = (0, Vec::new());
+        let _ = egui::Context::default().run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let tile = Rect::from_min_size(ui.cursor().min, size);
+                let first = ui.painter().add(Shape::Noop);
+                draw(ui.painter(), tile);
+                let mut index = 0;
+                (parts, outside) = (0, Vec::new());
+                ui.painter().for_each_shape(|clipped| {
+                    if index > first.0 {
+                        parts += 1;
+                        let seen = clipped.shape.visual_bounding_rect().intersect(clipped.clip_rect);
+                        if !seen.is_finite() || seen.is_positive() && !tile.contains_rect(seen) {
+                            outside.push(seen);
+                        }
+                    }
+                    index += 1;
+                });
+            });
+        });
+        (parts, outside)
+    }
+
+    const SHOWN: Show = Show { shown: 1.0, turn: 3.3 };
+
     #[test]
     fn a_picture_stays_on_its_tile() {
         let sizes = [vec2(30.0, 16.0), vec2(92.0, 52.0), vec2(164.0, 66.0), vec2(300.0, 66.0), vec2(150.0, 150.0), vec2(520.0, 90.0)];
         let ways = [Words::Left, Words::From(30.0), Words::From(74.0)];
         for (art, words) in ways.iter().flat_map(|words| [(Art::Processor, *words), (Art::Card, *words)]) {
             for size in sizes {
-                let (mut parts, mut outside) = (0, Vec::new());
-                let _ = egui::Context::default().run(Default::default(), |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        let tile = Rect::from_min_size(ui.cursor().min, size);
-                        let first = ui.painter().add(Shape::Noop);
-                        art.draw(ui.painter(), &Tile { rect: tile, color: BLUE, ground: CARD(), load: 0.7, words }, Show { shown: 1.0, turn: 3.3 });
-                        let mut index = 0;
-                        (parts, outside) = (0, Vec::new());
-                        ui.painter().for_each_shape(|clipped| {
-                            if index > first.0 {
-                                parts += 1;
-                                let seen = clipped.shape.visual_bounding_rect().intersect(clipped.clip_rect);
-                                if !seen.is_finite() || seen.is_positive() && !tile.contains_rect(seen) {
-                                    outside.push(seen);
-                                }
-                            }
-                            index += 1;
-                        });
-                    });
-                });
+                let (parts, outside) = painted(size, |painter, rect| art.draw(painter, &Tile { rect, color: BLUE, ground: CARD(), load: 0.7, words }, SHOWN));
                 assert!(parts > 12 && outside.is_empty(), "{art:?} {words:?} at {size:?}: {parts} parts, outside {outside:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_picture_stays_in_its_cell() {
+        for art in [Art::Processor, Art::Card] {
+            for size in [vec2(47.0, 18.0), vec2(65.0, 20.0), vec2(64.0, 30.0)] {
+                let (parts, outside) = painted(size, |painter, rect| art.draw_small(painter, &Tile { rect, color: RED, ground: CARD(), load: 0.1, words: Words::Left }, SHOWN));
+                assert!(parts > 12 && outside.is_empty(), "{art:?} at {size:?}: {parts} parts, outside {outside:?}");
             }
         }
     }

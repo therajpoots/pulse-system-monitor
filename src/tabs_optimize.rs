@@ -21,6 +21,7 @@ use crate::table::{numbers, words, Column, Table};
 use crate::tabs::{self, Tab, TabCtx, TabState};
 use crate::tabs_processes::nothing_to_show;
 use crate::theme::*;
+use crate::tile_art::Art;
 use crate::when;
 use crate::widgets::*;
 use crate::{tabs_leaks, zoom};
@@ -560,7 +561,7 @@ fn background(ui: &mut Ui, state: &TabState, picture: Option<&Picture>, height: 
             let (words, color, tip) = pace_words(busy.pace);
             pen.tip(|| format!("{}\n{tip}", if busy.path.is_empty() { &busy.name } else { &busy.path }));
             pen.file(&busy.path, &busy.name, "");
-            pen.share(&format!("{:.1} %", busy.cpu), busy.cpu / 100.0, brand::processor());
+            pen.part(Art::Processor, &format!("{:.1} %", busy.cpu), busy.cpu, 100.0, brand::processor());
             if matches!(busy.pace, Pace::Normal | Pace::Alone(_)) { pen.colored(words, color) } else { pen.tag(words, color) }
         });
         for (i, response) in &answer.rows {

@@ -19,8 +19,10 @@ use crate::shell::Popup;
 use crate::snapshot::ProcSample;
 use crate::sources::proc;
 use crate::sources::win::{self, AppWindow};
+use crate::table::tint;
 use crate::tabs::{self, TabCtx, TabState};
 use crate::theme::*;
+use crate::tile_art::{self, Art, Show, Tile};
 use crate::widgets::*;
 use crate::zoom;
 
@@ -176,8 +178,8 @@ enum Column {
 /// Column, name, width, how early it leaves a narrow table (high goes first), and what it says.
 const COLUMNS: [(Column, &str, f32, u8, &str); 12] = [
     (Column::Pid, "ID", 50.0, 6, "The number Windows gave the process."),
-    (Column::Cpu, "CPU", 60.0, 0, "Share of all processors together."),
-    (Column::Gpu, "GPU", 60.0, 2, "Load of the busiest engine it uses. Training runs on the compute engine, which Task Manager leaves out."),
+    (Column::Cpu, "CPU", 68.0, 0, "Share of all processors together."),
+    (Column::Gpu, "GPU", 68.0, 2, "Load of the busiest engine it uses. Training runs on the compute engine, which Task Manager leaves out."),
     (Column::Engine, "Engine", 76.0, 11, "The part of the graphics card it works on."),
     (Column::Vram, "GPU memory", 78.0, 3, "Memory of the graphics card, and normal memory the card uses."),
     (Column::Memory, "Memory", 74.0, 1, "Memory that only this program uses."),
@@ -206,6 +208,15 @@ impl Column {
             Column::Disk => AMBER,
             Column::Net => CYAN,
             _ => MUTED(),
+        }
+    }
+
+    /// What comes up behind the numbers while the pointer is on them.
+    fn art(self) -> Option<Art> {
+        match self {
+            Column::Cpu => Some(Art::Processor),
+            Column::Gpu => Some(Art::Card),
+            _ => None,
         }
     }
 
@@ -799,14 +810,23 @@ fn heavy_tile(ui: &mut Ui, width: f32, heavy: &Heavy) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 48.0), Sense::click());
     let painter = ui.painter();
     let near = response.hovered() || response.has_focus();
-    painter.rect_filled(rect, 6.0, heavy.color.gamma_multiply(if near { 0.18 } else { 0.08 }));
+    let tinted = if near { 0.18 } else { 0.08 };
+    painter.rect_filled(rect, 6.0, heavy.color.gamma_multiply(tinted));
+    let ground = lerp_color(CARD().to_opaque(), heavy.color, tinted);
+    let mut show = Show::default();
+    if let Some(art) = heavy.column.art() {
+        let load = if art == Art::Card { heavy.entry.gpu } else { heavy.entry.cpu } / 100.0;
+        show = tile_art::follow_line(ui, response.id, near, load);
+        art.draw(painter, &Tile { rect, color: heavy.color, ground, load, words: tile_art::Words::Left }, show);
+    }
     painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 2.0, heavy.color);
     let left = rect.left() + 42.0;
     let room = rect.right() - 8.0 - left;
     let (name, font) = fit_text(painter, &heavy.entry.name, 12.5, 10.0, room, TEXT());
-    painter.text(pos2(left, rect.top() + 17.0), Align2::LEFT_CENTER, name, font, TEXT());
-    let (text, font) = fit_text(painter, &heavy.text, 10.0, 8.5, room, MUTED());
-    painter.text(pos2(left, rect.top() + 33.0), Align2::LEFT_CENTER, text, font, MUTED());
+    tile_art::words(painter, pos2(left, rect.top() + 17.0), Align2::LEFT_CENTER, name, font, TEXT(), ground, show);
+    let ink = lerp_color(MUTED(), TEXT(), 0.85 * show.shown);
+    let (text, font) = fit_text(painter, &heavy.text, 10.0, 8.5, room, ink);
+    tile_art::words(painter, pos2(left, rect.top() + 33.0), Align2::LEFT_CENTER, text, font, ink, ground, show);
     let picture = Rect::from_center_size(pos2(rect.left() + 23.0, rect.center().y), vec2(20.0, 20.0));
     appicon::draw_process(ui, picture, heavy.entry.pid, &heavy.entry.name, Color32::WHITE);
     named(response, &heavy.entry.name).on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -848,6 +868,8 @@ struct Look {
     near: bool,
     odd: bool,
     open: bool,
+    /// The pictures in the cells of processor and graphics card.
+    parts: [Show; 2],
 }
 
 /// The table; returns what was chosen in the menu of a line.
@@ -887,7 +909,9 @@ fn list(ui: &mut Ui, cx: &TabCtx, view: &mut View, beside: bool) -> Option<Act> 
             let rect = Rect::from_min_size(pos2(origin.x, origin.y + line as f32 * ROW), vec2(width, ROW));
             ui.allocate_rect(rect, Sense::hover());
             let response = ui.interact(rect, Id::new(("process", entry.id(), entry.inside)), Sense::click());
-            let look = Look { chosen: view.is_chosen(entry), near: response.hovered(), odd: i % 2 == 1, open: view.unfolded.contains(&entry.key) };
+            let near = response.hovered();
+            let parts = [(Art::Processor, entry.cpu), (Art::Card, entry.gpu)].map(|(art, load)| tile_art::follow_line(ui, response.id.with(art), near, load / 100.0));
+            let look = Look { chosen: view.is_chosen(entry), near, odd: i % 2 == 1, open: view.unfolded.contains(&entry.key), parts };
             let note = if entry.count > 1 { None } else { view.notes.of(entry.pid, &entry.name) };
             let picture = row(ui.painter(), rect, entry, &columns, name_w, look, note, &scale);
             let ink = if matches!(entry.condition, Condition::Asleep | Condition::Paused) { Color32::from_white_alpha(120) } else { Color32::WHITE };
@@ -1054,10 +1078,15 @@ fn header(ui: &mut Ui, cx: &TabCtx, view: &View, columns: &[&(Column, &str, f32,
         let cell_w = if *column == Column::Name { name_w } else { *cell_w };
         let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cell_w, HEAD));
         x += cell_w;
+        // the load of the whole part, for its picture
+        let load = match column {
+            Column::Cpu => tabs::cpu_load(snap),
+            Column::Gpu => snap.gpus.iter().filter_map(tabs::gpu_load).reduce(f32::max),
+            _ => None,
+        };
         let total = match column {
             Column::Name => format!("{} shown", group_thousands(view.lines.iter().filter(|e| !e.inside).count() as u64)),
-            Column::Cpu => tabs::cpu_load(snap).map(|v| format!("{v:.0} %")).unwrap_or_default(),
-            Column::Gpu => snap.gpus.iter().filter_map(tabs::gpu_load).reduce(f32::max).map(|v| format!("{v:.0} %")).unwrap_or_default(),
+            Column::Cpu | Column::Gpu => load.map(|v| format!("{v:.0} %")).unwrap_or_default(),
             Column::Memory => fmt_bytes(snap.mem.used),
             // what the lines below add up to: on the card and in shared memory
             Column::Vram => fmt_bytes(snap.gpus.iter().map(|g| g.dedicated_used.unwrap_or(0) + g.shared_used.unwrap_or(0)).sum()),
@@ -1073,14 +1102,21 @@ fn header(ui: &mut Ui, cx: &TabCtx, view: &View, columns: &[&(Column, &str, f32,
         if response.hovered() {
             painter.rect_filled(cell.shrink2(vec2(1.0, 2.0)), 5.0, HOVER());
         }
-        let color = if sorted { accent() } else { MUTED() };
+        let mut show = Show::default();
+        let ground = CARD().to_opaque();
+        if let Some(art) = column.art() {
+            let load = load.unwrap_or(0.0) / 100.0;
+            show = tile_art::follow_line(ui, response.id, response.hovered(), load);
+            art.draw_small(painter, &Tile { rect: cell.shrink2(vec2(2.0, 3.0)), color: column.color(), ground, load, words: tile_art::Words::Left }, show);
+        }
+        let color = if sorted { accent() } else { lerp_color(MUTED(), TEXT(), show.shown) };
         let (at, align) = match column {
             Column::Name => (cell.left() + ARROW, Align2::LEFT_CENTER),
             _ => (cell.right() - 8.0, Align2::RIGHT_CENTER),
         };
         let (total, font) = fit_mono(painter, &total, 11.5, 8.5, cell_w - 12.0, TEXT());
-        painter.text(pos2(at, cell.top() + 11.0), align, total, font, if *column == Column::Name { MUTED() } else { TEXT() });
-        let word = painter.text(pos2(at, cell.top() + 25.5), align, *title, FontId::proportional(10.0), color);
+        tile_art::words(painter, pos2(at, cell.top() + 11.0), align, total, font, if *column == Column::Name { MUTED() } else { TEXT() }, ground, show);
+        let word = tile_art::words(painter, pos2(at, cell.top() + 25.5), align, (*title).to_owned(), FontId::proportional(10.0), color, ground, show);
         if sorted {
             let c = pos2(if *column == Column::Name { word.right() + 8.0 } else { word.left() - 8.0 }, word.center().y);
             let up = if view.reversed { -1.0 } else { 1.0 };
@@ -1169,10 +1205,16 @@ fn row(painter: &Painter, rect: Rect, e: &Entry, columns: &[&(Column, &str, f32,
         let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(*width, ROW));
         x += width;
         let (text, share) = column.cell(e, scale);
+        let (inner, tinted) = (cell.shrink2(vec2(1.5, 2.0)), tint(share));
         if share > 0.0 {
-            // the root lets small values show without all big ones looking the same
-            let tint = share.min(1.0).sqrt() * if dark() { 0.42 } else { 0.38 };
-            painter.rect_filled(cell.shrink2(vec2(1.5, 2.0)), 4.0, column.color().gamma_multiply(tint));
+            painter.rect_filled(inner, 4.0, column.color().gamma_multiply(tinted));
+        }
+        let ground = lerp_color(CARD().to_opaque(), column.color(), tinted);
+        let mut show = Show::default();
+        if let Some(art) = column.art() {
+            let load = if art == Art::Card { e.gpu } else { e.cpu } / 100.0;
+            show = look.parts[usize::from(art == Art::Card)];
+            art.draw_small(painter, &Tile { rect: inner, color: column.color(), ground, load, words: tile_art::Words::Left }, show);
         }
         let color = if text == "·" {
             DIM()
@@ -1182,7 +1224,7 @@ fn row(painter: &Painter, rect: Rect, e: &Entry, columns: &[&(Column, &str, f32,
             TEXT()
         };
         let (text, font) = fit_mono(painter, &text, 11.0, 8.5, width - 12.0, color);
-        painter.text(pos2(cell.right() - 8.0, y), Align2::RIGHT_CENTER, text, font, color);
+        tile_art::words(painter, pos2(cell.right() - 8.0, y), Align2::RIGHT_CENTER, text, font, color, ground, show);
     }
     picture
 }

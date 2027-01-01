@@ -17,6 +17,7 @@ use crate::table::{numbers, unless_zero, words, Column, Table};
 use crate::tabs_fps;
 use crate::tabs::{anim, core_grid, drive_health_row, fps_controls, gpu_load, gpu_rings, gpu_temp, gpu_vram, TabCtx, TabState};
 use crate::theme::*;
+use crate::tile_art::Art;
 use crate::widgets::*;
 use crate::zoom;
 
@@ -326,7 +327,7 @@ fn heavy_lists(ui: &mut Ui, snap: &Snapshot) {
     const GPU: [Column; 4] = [
         words("By graphics", 0.0, 0, ""),
         words("Engine", 74.0, 1, "The part of the graphics card it uses most."),
-        numbers("GPU", 50.0, 0, "Load of that engine."),
+        numbers("GPU", 58.0, 0, "Load of that engine."),
         numbers("Memory", 72.0, 0, "Memory of the graphics card, and normal memory the card uses."),
     ];
     const RAM: [Column; 4] = [
@@ -358,7 +359,7 @@ fn heavy_lists(ui: &mut Ui, snap: &Snapshot) {
             pen.about(p.pid, false);
             pen.process(p.pid, &p.name, "");
             pen.number(&p.pid.to_string());
-            pen.colored_number(&unless_zero((p.cpu_pct * 10.0).round() as f64, || format!("{:.1}%", p.cpu_pct)), brand::processor());
+            pen.part(Art::Processor, &unless_zero((p.cpu_pct * 10.0).round() as f64, || format!("{:.1}%", p.cpu_pct)), p.cpu_pct, 100.0, brand::processor());
             pen.bar(p.cpu_pct as f64 / 100.0, brand::processor());
         });
         table("heavy_gpu", &GPU, height).show(&mut lists[1], by_gpu.len().min(lines), &mut |line, pen| {
@@ -366,7 +367,7 @@ fn heavy_lists(ui: &mut Ui, snap: &Snapshot) {
             pen.about(p.pid, false);
             pen.process(p.pid, &p.name, "");
             pen.text(&p.gpu_engine);
-            pen.colored_number(&unless_zero(p.gpu_pct.round() as f64, || format!("{:.0}%", p.gpu_pct)), brand::card(0));
+            pen.part(Art::Card, &unless_zero(p.gpu_pct.round() as f64, || format!("{:.0}%", p.gpu_pct)), p.gpu_pct, 100.0, brand::card(0));
             pen.number(&fmt_bytes(vram(p)));
         });
         table("heavy_ram", &RAM, height).show(&mut lists[2], by_ram.len().min(lines), &mut |line, pen| {
