@@ -1,6 +1,6 @@
 # What is new
 
-## 0.15.0 - 2027-01-01
+## 0.15.0 - 2027-01-02
 
 See your other PCs from anywhere.
 

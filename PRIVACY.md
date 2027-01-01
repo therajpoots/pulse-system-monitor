@@ -57,4 +57,4 @@ Pulse runs without them. Windows asks you before it gives them to Pulse for the 
 
 Open an [issue](https://github.com/therajpoots/pulse-system-monitor/issues). The source code is open, so every sentence here can be checked.
 
-As of January 1, 2027.
+As of January 2, 2027.
