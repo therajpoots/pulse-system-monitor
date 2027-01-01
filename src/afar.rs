@@ -43,12 +43,25 @@ const BELIEVED: Duration = Duration::from_secs(60 * 60);
 /// The side that is looked at ends when it has heard nothing for so long: a phone that loses its network
 /// for a moment does not cost another letter.
 const SILENCE: Duration = Duration::from_secs(60);
+/// From one reading to the next at least, however often the PC reads: some lines are paid by the megabyte.
+const RHYTHM: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_millis(950) };
 /// So many doors are knocked at, and so many letters are answered within ten minutes.
 const DOORS: usize = 10;
 const ANSWERED: usize = 30;
 /// So many letters leave this PC within a day at most. ntfy takes 250 from one line, and the alerts for
 /// the phone go the same way.
 const A_DAY: usize = 100;
+
+/// Each step with its time, for tests between two networks. No address is written down.
+fn step(_words: std::fmt::Arguments) {
+    #[cfg(feature = "samples")]
+    if let Some(path) = std::env::var_os("PULSE_AFAR_LOG") {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{:8.2} s  {_words}", crate::when::now() % 100_000.0);
+        }
+    }
+}
 
 // ---- the mailbox ----------------------------------------------------------------------------
 
@@ -178,7 +191,9 @@ impl Doors {
 
     fn send(&self, to: &SocketAddr, bytes: &[u8]) {
         if let Some(socket) = self.socket_for(to) {
-            let _ = socket.send_to(bytes, to);
+            if let Err(why) = socket.send_to(bytes, to) {
+                step(format_args!("   could not send ({}): {why}", if to.is_ipv4() { "short address" } else { "long address" }));
+            }
         }
     }
 
@@ -373,6 +388,7 @@ fn meet(doors: Doors, talk: &mut Talk, theirs: &[SocketAddr], over: &AtomicBool)
     let began = Instant::now();
     let mut knocked: Option<Instant> = None;
     let mut buffer = [0u8; 2048];
+    step(format_args!("knocking at {} doors", theirs.len()));
     while began.elapsed() < KNOCKING && !theirs.is_empty() && !over.load(Ordering::Relaxed) {
         if knocked.is_none_or(|at| at.elapsed() >= EVERY) {
             knocked = Some(Instant::now());
@@ -383,7 +399,9 @@ fn meet(doors: Doors, talk: &mut Talk, theirs: &[SocketAddr], over: &AtomicBool)
             }
         }
         while let Some((length, from)) = doors.take(&mut buffer) {
-            match talk.open(&buffer[..length]) {
+            let heard = talk.open(&buffer[..length]);
+            step(format_args!("   {length} bytes, {}", heard.as_ref().map_or("not for us".to_owned(), |(kind, _)| char::from(*kind).to_string())));
+            match heard {
                 Some((KNOCK, _)) => {
                     if let Some(packet) = talk.close(HEARD, &[]) {
                         doors.send(&from, &packet);
@@ -400,6 +418,7 @@ fn meet(doors: Doors, talk: &mut Talk, theirs: &[SocketAddr], over: &AtomicBool)
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+    step(format_args!("nobody came to the door in {:.1} s", began.elapsed().as_secs_f32()));
     None
 }
 
@@ -549,9 +568,13 @@ fn listen(server: &str, key: &Key, over: &Arc<AtomicBool>) {
 /// Answers one letter and tells its writer the numbers as long as he looks.
 fn serve(server: &str, key: &Key, letter: &Letter, renewed: &Renewed, over: &AtomicBool) {
     let Some((doors, once)) = Doors::open().zip(secret::random::<16>()) else { return };
+    step(format_args!("a letter with {} doors; {} sockets here", letter.doors.len(), doors.sockets.len()));
     let answers = Mailbox::of_answers(server, key, &letter.once);
     let own = Letter { once, name: crate::sources::win::host_name(), doors: doors.own(), over: false };
-    if let Err(why) = answers.drop_in(own.write().as_bytes()) {
+    step(format_args!("{} doors of our own", own.doors.len()));
+    let left = answers.drop_in(own.write().as_bytes());
+    step(format_args!("the answer is left: {left:?}"));
+    if let Err(why) = left {
         share::note(|status| status.afar = Afar::Trouble(why));
         return;
     }
@@ -568,13 +591,17 @@ fn serve(server: &str, key: &Key, letter: &Letter, renewed: &Renewed, over: &Ato
 fn tell(mut path: Path, mut talk: Talk, over: &AtomicBool) {
     let _ = path.socket.set_read_timeout(Some(Duration::from_millis(150)));
     let (mut told, mut number, mut heard) = (share::news_now(), 0u32, Instant::now());
+    let mut sent: Option<Instant> = None;
     while !over.load(Ordering::Relaxed) && heard.elapsed() < SILENCE {
         match path.receive(&mut talk) {
             Some((BYE, _)) => return,
             Some(_) => heard = Instant::now(),
             None => {
+                if sent.is_some_and(|at| at.elapsed() < RHYTHM) {
+                    continue;
+                }
                 let Some((next, text)) = share::news_after(told) else { continue };
-                told = next;
+                (told, sent) = (next, Some(Instant::now()));
                 number += 1;
                 parts_of(number, &text).iter().for_each(|part| path.send(&mut talk, NUMBERS, part));
             }

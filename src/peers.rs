@@ -45,11 +45,6 @@ impl Peer {
     pub fn is_somewhere(&self) -> bool {
         self.address.starts_with(AFAR)
     }
-
-    /// What stands on the page as its address.
-    pub fn place(&self) -> &str {
-        if self.is_somewhere() { "over the internet" } else { &self.address }
-    }
 }
 
 fn clean(text: &str) -> String {
