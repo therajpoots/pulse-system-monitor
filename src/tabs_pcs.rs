@@ -872,6 +872,8 @@ fn add_one(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, view: &mut View, othe
         }
     } else if !view.code.trim().is_empty() && secret::read_code(&view.code).is_none() {
         small(ui, "The code has twelve letters and digits.");
+    } else if secret::read_code(&view.code).is_some() && view.address.trim().is_empty() {
+        small(ui, "In this network the address is needed as well. With the code alone it works \"Over the internet\", see above.");
     }
     if let Some((worked, words)) = &view.said {
         ui.label(RichText::new(words).size(10.5).color(if *worked { GREEN } else { RED }));
