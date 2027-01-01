@@ -15,6 +15,8 @@ See your other PCs from anywhere.
 
 - Two buttons on top of *My PCs* say from where this PC may be seen: in your network, over the internet, both or not at all. Each says at once whether it works
 - When two networks let nothing through directly, the numbers still come, in a sealed letter every minute and later less often
+- A PC keeps the name it has told, so that one that is switched off is no longer called by its address
+- **Ways into this PC** names Pulse itself, too: from where it shows this PC, and who looks at the moment
 
 ## 0.14.0 - 2027-01-01
 

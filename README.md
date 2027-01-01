@@ -350,7 +350,7 @@ You need not believe Pulse: *Save as a table* writes every program, address, hou
 
 ### Who could get into this PC?
 
-Shared folders, Remote Desktop, AnyDesk, TeamViewer and 35 other programs for remote control, sign-ins from other devices, accounts, services that take commands, the firewall, proxies, certificates that somebody has added: twelve lines, what is open on top, and each with the button that leads to the right setting of Windows.
+Shared folders, Remote Desktop, AnyDesk, TeamViewer and 35 other programs for remote control, sign-ins from other devices, accounts, services that take commands, the firewall, proxies, certificates that somebody has added, and whether Pulse itself shows this PC to others: thirteen lines, what is open on top, and each with the button that leads to the right setting.
 
 ![The ways into a PC: remote control and a shared folder are open, the rest is closed](docs/ways-in.png)
 

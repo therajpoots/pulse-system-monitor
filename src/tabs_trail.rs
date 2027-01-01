@@ -1035,6 +1035,7 @@ pub fn ways_page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, sheet: &mut She
     match step {
         Some(Step::Open(what)) => win::shell_open(what),
         Some(Step::Network) => tabs::open_network_page(ui, "connections"),
+        Some(Step::Pcs) => crate::tabs_pcs::ask(ui.ctx()),
         Some(Step::Raise) => tabs::relaunch(ui.ctx(), state, cx.args, Tab::Privacy, &["--section", "ways"]),
         Some(Step::Hosts) => win::show_in_folder(&std::path::Path::new(&crate::sources::wincheck::windows_folder()).join(r"System32\drivers\etc\hosts")),
         None => {}
