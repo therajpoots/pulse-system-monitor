@@ -25,7 +25,7 @@ Every value explains itself when you point at it. A double-click opens a card la
 
 Rings for every graphics card (load, memory, temperature, power, FP32 TFLOPS), animated pictures of the parts (cards with turning fans, processor cores, memory modules, drive, battery, network), the way the energy takes, processor and memory with every core, the last 90 seconds, the programs that use most of the processor, graphics card and memory, and the health of the drives.
 
-Processor and graphics cards have the colour of their maker on every page, in the widget, the overlay and next to the clock: blue for Intel, red for AMD, green for NVIDIA. Under the pointer their tiles show the part itself behind the numbers, and it moves as fast as it is busy.
+Processor and graphics cards have the colour of their maker on every page, in the widget, the overlay and next to the clock: blue for Intel, red for AMD, green for NVIDIA. Under the pointer their tiles show the part itself behind the numbers, and it moves as fast as it is busy. In the lists of programs the cells for CPU and GPU do the same for each program.
 
 ### Diagnosis
 

@@ -225,7 +225,10 @@ pub fn for_title(title: &str) -> Icon {
         Icon::Database
     } else if has("DIGITS") || has("BANDWIDTH") || has("THROUGHPUT") || has("LATENCY") || has("SEQUENTIAL") || has("HISTORY") || has("TRAFFIC") {
         Icon::Chart
-    } else if has("GPU") || has("NVIDIA") || has("GRAPHICS") || has("ADAPTERS") && !has("NETWORK") {
+    } else if ["RYZEN", "THREADRIPPER", "EPYC", "ATHLON", "XEON", "CORE(TM)"].into_iter().any(has) {
+        // before the cards: a "Ryzen 7 5800H with Radeon Graphics" is a processor
+        Icon::Chip
+    } else if ["GPU", "NVIDIA", "GRAPHICS", "RADEON", "GEFORCE", "RTX", "ADRENO"].into_iter().any(has) || has("ADAPTERS") && !has("NETWORK") {
         Icon::Card
     } else if has("MEMORY") || has("MODULES") {
         Icon::Ram
@@ -804,7 +807,9 @@ mod tests {
 
     #[test]
     fn processor_and_graphics_card_have_signs_of_their_own() {
-        assert_eq!(["GPU LOAD", "NVIDIA T1200 LAPTOP GPU", "INTEL(R) UHD GRAPHICS", "GRAPHICS CARDS", "ENGINES"].map(for_title), [Icon::Card; 5]);
-        assert_eq!(["CPU LOAD", "11TH GEN INTEL(R) CORE(TM) I7-11850H @ 2.50GHZ", "PROCESSOR", "AMD RYZEN 7 7800X3D"].map(for_title), [Icon::Chip; 4]);
+        let cards = ["GPU LOAD", "NVIDIA T1200 LAPTOP GPU", "INTEL(R) UHD GRAPHICS", "AMD RADEON RX 7800 XT", "GRAPHICS CARDS", "ENGINES"];
+        assert_eq!(cards.map(for_title), [Icon::Card; 6]);
+        let processors = ["CPU LOAD", "11TH GEN INTEL(R) CORE(TM) I7-11850H @ 2.50GHZ", "PROCESSOR", "AMD RYZEN 7 7800X3D", "AMD RYZEN 7 5800H WITH RADEON GRAPHICS"];
+        assert_eq!(processors.map(for_title), [Icon::Chip; 5]);
     }
 }

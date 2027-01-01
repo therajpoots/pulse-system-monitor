@@ -16,6 +16,10 @@ Processor and graphics card are told apart at a glance.
 - **GPU no longer reads like CPU.** The G in the letters of Pulse had no bar and looked like a C; now it has a clear one
 - Memory is purple on every page, because blue belongs to the processor
 
+### Fixed
+
+- A card like *AMD Radeon RX 7800 XT* had only a dot as its sign, and a processor like *Ryzen 7 5800H with Radeon Graphics* got the sign of a graphics card
+
 ## 0.13.1 - 2027-01-01
 
 The search finds every running program.
