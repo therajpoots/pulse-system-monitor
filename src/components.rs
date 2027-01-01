@@ -82,8 +82,11 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
     let write = |at: Pos2, text: String, font: FontId, color: Color32| tile_art::words(&clip, at, text, font, color, ground, show);
     let title_ink = if card.art.is_some() { tile_art::title_ink(card.color, show) } else { MUTED() };
     let (title, title_font) = fit_text(&clip, &card.title, 9.5, 8.0, max_w, title_ink);
-    // whether everything there is to say stands on the card, and whole
-    let mut told = title == card.title;
+    // what has no room on the card, or not all of it
+    let mut missing: Vec<&str> = Vec::new();
+    if title != card.title {
+        missing.push(&card.title);
+    }
     write(pos2(text_left, rect.top() + 10.0), title, title_font, title_ink);
     let value_y = if h < 44.0 { (h * 0.5 + 6.0).min(h - 9.0) } else if compact { 26.0 } else { 29.0 };
     let mut first_line = rect.top() + if compact { 42.0 } else { 47.0 };
@@ -112,7 +115,9 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
         }
         _ => {
             let (value, value_font) = fit_text(&clip, &card.value, value_size, 11.0, max_w, TEXT());
-            told &= value == card.value;
+            if value != card.value {
+                missing.push(&card.value);
+            }
             write(pos2(text_left, rect.top() + value_y), value, value_font, TEXT());
         }
     }
@@ -120,7 +125,7 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
     let mut y = first_line;
     let lines = spread(&clip, &card.lines, room, max_w);
     let joined = |lines: &[String]| lines.iter().filter(|line| !line.is_empty()).cloned().collect::<Vec<_>>().join("·").replace(' ', "");
-    told &= joined(&lines) == joined(&card.lines);
+    let mut told = joined(&lines) == joined(&card.lines);
     for line in lines {
         let ink = lerp_color(MUTED(), TEXT(), 0.85 * show.shown);
         let (shown, font) = fit_text(&clip, &line, 9.5, 8.0, max_w, ink);
@@ -133,9 +138,14 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
         p.rect_filled(bar, 2.0, TRACK());
         p.rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * f.clamp(0.0, 1.0)).max(2.0), bar.height())), 2.0, card.color);
     }
-    // over a picture a second copy of the same words would only be in the way
-    if card.art.is_none() || !told {
+    if !told {
+        missing.extend(card.lines.iter().map(String::as_str));
+    }
+    if card.art.is_none() {
         response.on_hover_text(format!("{}\n{}\n{}", card.title, card.value, card.lines.join("\n")));
+    } else if !missing.is_empty() {
+        // a second copy of the same words would only be in the way of the picture
+        response.on_hover_text(missing.join("\n"));
     }
 }
 

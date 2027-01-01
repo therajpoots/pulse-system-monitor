@@ -78,24 +78,10 @@ static CARDS: [AtomicU8; MAX_GPUS] = [const { AtomicU8::new(0) }; MAX_GPUS];
 
 /// Called with every reading: a card can come later, when it is plugged in.
 pub fn learn(processor: &str, cards: &[GpuSample]) {
-    let (of_processor, of_cards) = made_up().unwrap_or_else(|| {
-        let of_cards = cards.iter().map(|card| Maker::of_card(card.vendor_id, &card.name)).collect();
-        (Maker::of_processor(processor), of_cards)
-    });
-    of_processor.store(&PROCESSOR);
-    for (maker, at) in of_cards.into_iter().zip(&CARDS) {
-        maker.store(at);
+    Maker::of_processor(processor).store(&PROCESSOR);
+    for (card, at) in cards.iter().zip(&CARDS) {
+        Maker::of_card(card.vendor_id, &card.name).store(at);
     }
-}
-
-/// For pictures of a PC that somebody else has: `PULSE_SAMPLE_MAKERS=amd,amd,intel`.
-fn made_up() -> Option<(Maker, Vec<Maker>)> {
-    if !cfg!(feature = "samples") {
-        return None;
-    }
-    let wanted = std::env::var("PULSE_SAMPLE_MAKERS").ok()?;
-    let mut makers = wanted.split(',').map(|word| Maker::of_card(0, word));
-    Some((makers.next()?, makers.collect()))
 }
 
 pub fn of_processor() -> Maker {

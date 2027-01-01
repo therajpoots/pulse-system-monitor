@@ -883,7 +883,7 @@ impl App {
             fixed_size: opts.size,
             start_maximized: opts.maximized,
             started: Instant::now(),
-            test_input: (opts.screenshot.is_some() || cfg!(feature = "samples") && std::env::var_os("PULSE_RECORD").is_some()).then(testinput::Script::from_env).flatten(),
+            test_input: (opts.screenshot.is_some() || cfg!(feature = "samples") && ["PULSE_RECORD", "PULSE_WIDGET_PICTURE"].iter().any(|name| std::env::var_os(name).is_some())).then(testinput::Script::from_env).flatten(),
             #[cfg(feature = "samples")]
             recorder: recorder::Recorder::from_env(),
             screenshot: opts.screenshot,

@@ -493,9 +493,13 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     let brighter = |color: Color32, most: f32| lerp_color(color, TEXT(), most * show.shown);
     let write = |p: &egui::Painter, at: egui::Pos2, text: String, font: FontId, color: Color32| tile_art::words(p, at, text, font, color, ground, show);
     let h = rect.height();
-    // whether everything there is to say stands on the tile, and whole
-    let told = std::cell::Cell::new(h >= 64.0);
-    let compare = |shown: &str, full: &str| told.set(told.get() && shown == full);
+    // what has no room on the tile, or not all of it
+    let missing = std::cell::RefCell::new(Vec::new());
+    let compare = |shown: &str, full: &str| {
+        if shown != full {
+            missing.borrow_mut().push(full.to_owned());
+        }
+    };
     // the curve stands beside the words; a tall tile has room for it below them, over the whole width,
     // and a narrow one has none: the words take the width, the bar the bottom edge
     let (narrow, tall) = (rect.width() < 124.0, h >= 94.0);
@@ -582,8 +586,13 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
             if h >= 64.0 {
                 caption(45.0, &chip.line1, brighter(MUTED(), 0.85));
                 caption(57.0, &chip.line2, brighter(DIM(), 0.7));
-            } else if with_caption {
-                caption(h - if narrow { 15.5 } else { 9.0 }, &chip.line1, brighter(MUTED(), 0.85));
+            } else {
+                if with_caption {
+                    caption(h - if narrow { 15.5 } else { 9.0 }, &chip.line1, brighter(MUTED(), 0.85));
+                } else {
+                    compare("", &chip.line1);
+                }
+                compare("", &chip.line2);
             }
         }
     }
@@ -624,15 +633,15 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
             crate::theme::anim_tick(ui.ctx());
         }
     }
-    // over a picture a second copy of the same words would only be in the way
-    if art.is_some() && told.get() {
-        return;
-    }
     let hover = match &chip.pair {
+        // a second copy of the same words would only be in the way of the picture
+        _ if art.is_some() => missing.into_inner().join("\n"),
         Some(pair) => format!("{}\ndown {}\nup {}\n{}\n{}", chip.title, chip.value, pair.value2, chip.line1, chip.line2),
         None => format!("{}\n{}\n{}\n{}", chip.title, chip.value, chip.line1, chip.line2),
     };
-    response.on_hover_text(hover);
+    if !hover.is_empty() {
+        response.on_hover_text(hover);
+    }
 }
 
 /// Every chip the overview can show, regardless of the user's selection.
