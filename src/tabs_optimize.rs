@@ -487,7 +487,7 @@ fn resting(ui: &mut Ui, cx: &TabCtx, state: &TabState, picture: Option<&Picture>
             pen.tip(|| format!("{}\n{}", rest.path, plural(rest.pids.len(), "process", "processes")));
             let count = if rest.pids.len() > 1 { format!("{}", rest.pids.len()) } else { String::new() };
             pen.file(&rest.path, &rest.name, &count);
-            pen.share(&fmt_bytes(rest.memory), rest.memory as f32 / largest, AMBER);
+            pen.part(Art::Memory, &fmt_bytes(rest.memory), rest.memory as f32 / largest * 100.0, 100.0, AMBER);
             pen.number(&fmt_bytes(rest.promised));
             pen.text(&rest.last.map_or_else(|| "not lately".to_owned(), |t| when::ago(t, now)));
         });

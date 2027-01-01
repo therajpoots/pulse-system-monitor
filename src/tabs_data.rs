@@ -17,6 +17,7 @@ use crate::sources::{firewall, win};
 use crate::table::{numbers, words, Clicks, Column, Sort, Table, NOTHING};
 use crate::tabs::{self, Tab, TabCtx, TabState};
 use crate::theme::*;
+use crate::tile_art::{Art, Picture};
 use crate::when;
 use crate::widgets::*;
 use crate::zoom;
@@ -1264,6 +1265,7 @@ pub(crate) fn chip(cx: &TabCtx) -> tabs::Chip {
         spark_max: f32::NAN,
         frac: None,
         pair: Some(tabs::ChipPair { value2: spoken(short.today.up), spark2: curve(|day| day.up), color2: UP }),
+        picture: Some(Picture::new(Art::Data, TEAL, 0.0).at_pace(0.6)),
     }
 }
 

@@ -16,13 +16,13 @@ use crate::icons::{self, Icon};
 use crate::program_notes::Notes;
 use crate::program_panel::{Act, Member, Panel, Subject};
 use crate::shell::Popup;
-use crate::snapshot::ProcSample;
+use crate::snapshot::{ProcSample, Snapshot};
 use crate::sources::proc;
 use crate::sources::win::{self, AppWindow};
 use crate::table::tint;
 use crate::tabs::{self, TabCtx, TabState};
 use crate::theme::*;
-use crate::tile_art::{self, Art, Show, Tile};
+use crate::tile_art::{self, of_speed, Art, Show, Tile};
 use crate::widgets::*;
 use crate::zoom;
 
@@ -157,7 +157,7 @@ impl Entry {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 enum Column {
     Name,
     Pid,
@@ -191,10 +191,20 @@ const COLUMNS: [(Column, &str, f32, u8, &str); 12] = [
     (Column::Age, "Running", 76.0, 7, "Time since it started."),
 ];
 
+/// The columns with a picture behind their numbers.
+const PARTS: [Column; 6] = [Column::Cpu, Column::Gpu, Column::Vram, Column::Memory, Column::Disk, Column::Net];
+
 /// What full colour means in each column.
 struct Scale {
     memory: f64,
     vram: f64,
+}
+
+impl Scale {
+    fn of(snap: &Snapshot) -> Scale {
+        let vram = snap.gpus.iter().map(|gpu| tabs::gpu_vram(gpu).1).max().unwrap_or(0);
+        Scale { memory: (snap.mem.total as f64).max(1.0), vram: vram.max(1 << 30) as f64 }
+    }
 }
 
 impl Column {
@@ -216,7 +226,24 @@ impl Column {
         match self {
             Column::Cpu => Some(Art::Processor),
             Column::Gpu => Some(Art::Card),
+            Column::Vram | Column::Memory => Some(Art::Memory),
+            Column::Disk => Some(Art::Ssd),
+            Column::Net => Some(Art::Internet),
             _ => None,
+        }
+    }
+
+    /// How much of the part a program takes, 0 to 1, for the picture of it.
+    fn load(self, e: &Entry, scale: &Scale) -> f32 {
+        match self {
+            Column::Cpu => e.cpu / 100.0,
+            Column::Gpu => e.gpu / 100.0,
+            Column::Vram => (e.vram as f64 / scale.vram) as f32,
+            Column::Memory => (e.memory as f64 / scale.memory) as f32,
+            // what the cell does not name does not move either
+            Column::Disk if e.disk >= 1024.0 => of_speed(e.disk),
+            Column::Net if e.net >= 1.0 => of_speed(e.net),
+            _ => 0.0,
         }
     }
 
@@ -350,6 +377,8 @@ struct Heavy {
     entry: Entry,
     text: String,
     color: Color32,
+    /// How much of the part it takes, 0 to 1.
+    load: f32,
     column: Column,
 }
 
@@ -525,7 +554,7 @@ impl View {
     fn arrange(&mut self, cx: &TabCtx) {
         let programs = by_program(self.singles.iter());
         self.programs = programs.len();
-        self.heaviest = heaviest(&programs, cx.snap.net_apps_available);
+        self.heaviest = heaviest(&programs, cx.snap.net_apps_available, &Scale::of(cx.snap));
 
         let wanted = self.search.trim().to_lowercase();
         let found = self.singles.iter().filter(|e| {
@@ -642,11 +671,11 @@ fn by_program<'a>(entries: impl Iterator<Item = &'a Entry>) -> Vec<Vec<&'a Entry
 }
 
 /// The program that uses most of each part, as far as it uses enough to be worth a tile.
-fn heaviest(programs: &[Vec<&Entry>], network: bool) -> Vec<Heavy> {
+fn heaviest(programs: &[Vec<&Entry>], network: bool, scale: &Scale) -> Vec<Heavy> {
     let top = |column: Column, least: f64, value: &dyn Fn(&Entry) -> f64, text: &dyn Fn(&Entry) -> String| -> Option<Heavy> {
         let (group, _) = programs.iter().map(|g| (g, g.iter().map(|e| value(e)).sum::<f64>())).filter(|(_, v)| *v >= least).max_by(|a, b| a.1.total_cmp(&b.1))?;
         let entry = if group.len() == 1 { group[0].clone() } else { Entry::join(group) };
-        Some(Heavy { text: text(&entry), color: column.color(), column, entry })
+        Some(Heavy { text: text(&entry), color: column.color(), load: column.load(&entry, scale), column, entry })
     };
     [
         top(Column::Gpu, 1.0, &|e| e.gpu as f64, &|e| format!("{:.0} % of the graphics card", e.gpu)),
@@ -815,9 +844,9 @@ fn heavy_tile(ui: &mut Ui, width: f32, heavy: &Heavy) -> egui::Response {
     let ground = lerp_color(CARD().to_opaque(), heavy.color, tinted);
     let mut show = Show::default();
     if let Some(art) = heavy.column.art() {
-        let load = if art == Art::Card { heavy.entry.gpu } else { heavy.entry.cpu } / 100.0;
+        let load = heavy.load;
         show = tile_art::follow_line(ui, response.id, near, load);
-        art.draw(painter, &Tile { rect, color: heavy.color, ground, load, words: tile_art::Words::Over }, show);
+        art.draw(painter, &Tile { rect, color: heavy.color, ground, load, second: 0.0, words: tile_art::Words::Over }, show);
     }
     painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 2.0, heavy.color);
     let left = rect.left() + 42.0;
@@ -868,8 +897,8 @@ struct Look {
     near: bool,
     odd: bool,
     open: bool,
-    /// The pictures in the cells of processor and graphics card.
-    parts: [Show; 2],
+    /// The pictures in the cells of `PARTS`.
+    parts: [Show; PARTS.len()],
 }
 
 /// The table; returns what was chosen in the menu of a line.
@@ -894,10 +923,7 @@ fn list(ui: &mut Ui, cx: &TabCtx, view: &mut View, beside: bool) -> Option<Act> 
         nothing_to_show(ui, Icon::Search, "Nothing found", "No process fits the search and the filter above.");
         return None;
     }
-    let scale = Scale {
-        memory: (snap.mem.total as f64).max(1.0),
-        vram: snap.gpus.iter().map(|g| tabs::gpu_vram(g).1).max().unwrap_or(0).max(1 << 30) as f64,
-    };
+    let scale = Scale::of(snap);
     let jump = std::mem::take(&mut view.jump).then(|| view.lines.iter().position(|e| view.is_chosen(e))).flatten();
     let mut rows: Vec<(usize, egui::Response)> = Vec::new();
     let mut toggled = None;
@@ -910,7 +936,7 @@ fn list(ui: &mut Ui, cx: &TabCtx, view: &mut View, beside: bool) -> Option<Act> 
             ui.allocate_rect(rect, Sense::hover());
             let response = ui.interact(rect, Id::new(("process", entry.id(), entry.inside)), Sense::click());
             let near = response.hovered();
-            let parts = [(Art::Processor, entry.cpu), (Art::Card, entry.gpu)].map(|(art, load)| tile_art::follow_line(ui, response.id.with(art), near, load / 100.0));
+            let parts = PARTS.map(|column| tile_art::follow_line(ui, response.id.with(column), near, column.load(entry, &scale)));
             let look = Look { chosen: view.is_chosen(entry), near, odd: i % 2 == 1, open: view.unfolded.contains(&entry.key), parts };
             let note = if entry.count > 1 { None } else { view.notes.of(entry.pid, &entry.name) };
             let picture = row(ui.painter(), rect, entry, &columns, name_w, look, note, &scale);
@@ -1078,10 +1104,15 @@ fn header(ui: &mut Ui, cx: &TabCtx, view: &View, columns: &[&(Column, &str, f32,
         let cell_w = if *column == Column::Name { name_w } else { *cell_w };
         let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cell_w, HEAD));
         x += cell_w;
-        // the load of the whole part, for its picture
+        // the load of the whole part in percent, for its picture
+        let all = |of: fn(&Entry) -> f64| view.singles.iter().map(of).sum::<f64>();
         let load = match column {
             Column::Cpu => tabs::cpu_load(snap),
             Column::Gpu => snap.gpus.iter().filter_map(tabs::gpu_load).reduce(f32::max),
+            Column::Memory => Some(snap.mem.used as f32 / snap.mem.total.max(1) as f32 * 100.0),
+            Column::Vram => snap.gpus.iter().map(tabs::gpu_vram).filter(|(_, total)| *total > 0).map(|(used, total)| used.unwrap_or(0) as f32 / total as f32 * 100.0).reduce(f32::max),
+            Column::Disk => Some(of_speed(all(|e| e.disk)) * 100.0),
+            Column::Net => Some(of_speed(all(|e| e.net)) * 100.0),
             _ => None,
         };
         let total = match column {
@@ -1090,8 +1121,8 @@ fn header(ui: &mut Ui, cx: &TabCtx, view: &View, columns: &[&(Column, &str, f32,
             Column::Memory => fmt_bytes(snap.mem.used),
             // what the lines below add up to: on the card and in shared memory
             Column::Vram => fmt_bytes(snap.gpus.iter().map(|g| g.dedicated_used.unwrap_or(0) + g.shared_used.unwrap_or(0)).sum()),
-            Column::Disk => fmt_rate(view.singles.iter().map(|e| e.disk).sum()),
-            Column::Net => fmt_net_rate(view.singles.iter().map(|e| e.net).sum()),
+            Column::Disk => fmt_rate(all(|e| e.disk)),
+            Column::Net => fmt_net_rate(all(|e| e.net)),
             Column::Threads => group_thousands(snap.mem.threads as u64),
             Column::Handles => group_thousands(tabs::all_handles(snap)),
             Column::Pid | Column::Engine | Column::Growth | Column::Age => String::new(),
@@ -1107,7 +1138,7 @@ fn header(ui: &mut Ui, cx: &TabCtx, view: &View, columns: &[&(Column, &str, f32,
         if let Some(art) = column.art() {
             let load = load.unwrap_or(0.0) / 100.0;
             show = tile_art::follow_line(ui, response.id, response.hovered(), load);
-            art.draw_small(painter, &Tile { rect: cell.shrink2(vec2(2.0, 3.0)), color: column.color(), ground, load, words: tile_art::Words::Left }, show);
+            art.draw_small(painter, &Tile { rect: cell.shrink2(vec2(2.0, 3.0)), color: column.color(), ground, load, second: 0.0, words: tile_art::Words::Left }, show);
         }
         let color = if sorted { accent() } else { lerp_color(MUTED(), TEXT(), show.shown) };
         let (at, align) = match column {
@@ -1211,10 +1242,10 @@ fn row(painter: &Painter, rect: Rect, e: &Entry, columns: &[&(Column, &str, f32,
         }
         let ground = lerp_color(CARD().to_opaque(), column.color(), tinted);
         let mut show = Show::default();
-        if let Some(art) = column.art() {
-            let load = if art == Art::Card { e.gpu } else { e.cpu } / 100.0;
-            show = look.parts[usize::from(art == Art::Card)];
-            art.draw_small(painter, &Tile { rect: inner, color: column.color(), ground, load, words: tile_art::Words::Left }, show);
+        if let (Some(art), Some(part)) = (column.art(), PARTS.iter().position(|part| part == column)) {
+            let load = column.load(e, scale);
+            show = look.parts[part];
+            art.draw_small(painter, &Tile { rect: inner, color: column.color(), ground, load, second: 0.0, words: tile_art::Words::Left }, show);
         }
         let color = if text == "·" {
             DIM()

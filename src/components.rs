@@ -3,9 +3,9 @@
 use egui::{emath::TSTransform, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Ui, Vec2};
 
 use crate::brand;
-use crate::tabs::{gpu_load, gpu_temp, gpu_vram, short_gpu_name, TabCtx};
+use crate::tabs::{battery_flow, drive_art, gpu_load, gpu_temp, gpu_vram, mains, short_gpu_name, TabCtx};
 use crate::theme::*;
-use crate::tile_art::{self, Art, Tile, Words};
+use crate::tile_art::{self, Art, Picture, Words};
 use crate::widgets::*;
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -19,8 +19,8 @@ struct Card<'a> {
     icon: Box<dyn Fn(&egui::Painter, Rect, f64) + 'a>,
     /// Second value (network up) drawn under the first, each with a painted down / up arrow.
     pair: Option<(String, Color32)>,
-    /// What comes up behind the words under the pointer; such a card has the colour of its maker.
-    art: Option<Art>,
+    /// What comes up behind the words under the pointer. Its colour is that of the card.
+    picture: Picture,
 }
 
 /// The drawings are laid out for a square of this size.
@@ -59,18 +59,12 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
     let icon = (h - 14.0 - bar_h - 4.0).clamp(22.0, 58.0).min((h - 10.0).max(16.0));
     let icon_rect = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top() + 6.0), vec2(icon, icon));
     let text_left = icon_rect.right() + 8.0;
-    let mut border = CARD_BORDER();
-    let mut ground = CARD().to_opaque();
-    let mut show = tile_art::Show::default();
-    if let Some(art) = card.art {
-        border = lerp_color(border, card.color, 0.35);
-        ground = lerp_color(ground, card.color, tile_art::TINT);
-        p.rect_filled(rect, 9.0, card.color.gamma_multiply(tile_art::TINT));
-        let load = card.frac.unwrap_or(0.0);
-        show = tile_art::follow(ui, response.id, response.contains_pointer(), load);
-        art.draw(&p, &Tile { rect, color: card.color, ground, load, words: Words::From(text_left - rect.left()) }, show);
-    }
-    p.rect_stroke(rect, 9.0, stroke(1.0, border), egui::StrokeKind::Inside);
+    let picture = &card.picture;
+    let ground = lerp_color(CARD().to_opaque(), picture.color, tile_art::TINT);
+    p.rect_filled(rect, 9.0, picture.color.gamma_multiply(tile_art::TINT));
+    let show = tile_art::follow(ui, response.id, response.contains_pointer(), picture);
+    picture.draw(&p, rect, ground, Words::From(text_left - rect.left()), show);
+    p.rect_stroke(rect, 9.0, stroke(1.0, lerp_color(CARD_BORDER(), picture.color, 0.35)), egui::StrokeKind::Inside);
     dot_grid(&p, rect);
     let t = ui.input(|i| i.time);
     // the large picture takes the place of the small one
@@ -80,7 +74,7 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
     let value_size = if h < 44.0 { 13.5 } else if compact { 15.0 } else { 17.0 };
     let max_w = (rect.right() - 6.0 - text_left).max(20.0);
     let write = |at: Pos2, text: String, font: FontId, color: Color32| tile_art::words(&clip, at, Align2::LEFT_CENTER, text, font, color, ground, show);
-    let title_ink = if card.art.is_some() { tile_art::title_ink(card.color, show) } else { MUTED() };
+    let title_ink = tile_art::title_ink(picture.color, show);
     let (title, title_font) = fit_text(&clip, &card.title, 9.5, 8.0, max_w, title_ink);
     // what has no room on the card, or not all of it
     let mut missing: Vec<&str> = Vec::new();
@@ -107,10 +101,16 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
             let y2 = y1 + size2 + if compact { 0.5 } else { 2.0 };
             arrow(pos2(text_left + 4.0, y1), false, card.color);
             let (v1, f1) = fit_text(&clip, &card.value, size2, 10.0, max_w - 12.0, TEXT());
-            clip.text(pos2(text_left + 11.0, y1), Align2::LEFT_CENTER, v1, f1, TEXT());
+            if v1 != card.value {
+                missing.push(&card.value);
+            }
+            write(pos2(text_left + 11.0, y1), v1, f1, TEXT());
             arrow(pos2(text_left + 4.0, y2), true, *up_color);
             let (v2, f2) = fit_text(&clip, up, size2, 10.0, max_w - 12.0, TEXT());
-            clip.text(pos2(text_left + 11.0, y2), Align2::LEFT_CENTER, v2, f2, TEXT());
+            if v2 != *up {
+                missing.push(up);
+            }
+            write(pos2(text_left + 11.0, y2), v2, f2, TEXT());
             first_line = y2 + size2 * 0.5 + 9.0;
         }
         _ => {
@@ -141,9 +141,7 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card) {
     if !told {
         missing.extend(card.lines.iter().map(String::as_str));
     }
-    if card.art.is_none() {
-        response.on_hover_text(format!("{}\n{}\n{}", card.title, card.value, card.lines.join("\n")));
-    } else if !missing.is_empty() {
+    if !missing.is_empty() {
         // a second copy of the same words would only be in the way of the picture
         response.on_hover_text(missing.join("\n"));
     }
@@ -431,7 +429,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
             frac: Some(load / 100.0),
             icon: Box::new(gpu_icon(color, load / 100.0, temp.unwrap_or(40.0), vram, nv.and_then(|n| n.fan).map(|f| f as f32 / 100.0))),
             pair: None,
-            art: Some(Art::Card),
+            picture: Picture::new(Art::Card, color, load / 100.0),
         });
     }
     let cpu = &snap.cpu;
@@ -446,7 +444,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         frac: cpu.load.map(|u| u / 100.0),
         icon: Box::new(cpu_icon(brand::processor(), cpu.cores.clone(), cpu.load.unwrap_or(0.0) / 100.0, cpu.temp_c.unwrap_or(40.0))),
         pair: None,
-        art: Some(Art::Processor),
+        picture: Picture::new(Art::Processor, brand::processor(), cpu.load.unwrap_or(0.0) / 100.0),
     });
     let mem = &snap.mem;
     let used = if mem.total > 0 { mem.used as f32 / mem.total as f32 } else { 0.0 };
@@ -464,7 +462,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         frac: Some(used),
         icon: Box::new(ram_icon(used, cx.info.smbios.memory.len().max(1))),
         pair: None,
-        art: None,
+        picture: Picture::new(Art::Memory, PURPLE, used).at_pace(0.35 + 0.5 * used),
     });
     let disk = snap.disks.iter().find(|d| d.name != "_Total");
     let busy = disk.and_then(|d| d.busy_pct).unwrap_or(0.0).min(100.0);
@@ -483,7 +481,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         frac: Some(busy / 100.0),
         icon: Box::new(ssd_icon(busy / 100.0, health.and_then(|h| h.temperature_c).unwrap_or(35.0), health.and_then(|h| h.nvme.as_ref()).map(|n| (100 - n.percentage_used.min(100)) as f32 / 100.0))),
         pair: None,
-        art: None,
+        picture: Picture::new(drive_art(disk.into_iter(), cx.info), AMBER, busy / 100.0),
     });
     let pw = &snap.power;
     if pw.battery_present {
@@ -512,7 +510,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
             frac: Some(pct),
             icon: Box::new(battery_icon(pct, charging, discharging)),
             pair: None,
-            art: None,
+            picture: Picture::of_battery(if charging { GREEN } else { accent() }, pct, battery_flow(pw)),
         });
     }
     // network: down / up over all interfaces, the busiest adapter and its link
@@ -542,7 +540,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         frac: link.map(|l| ((rx + tx) / l) as f32),
         icon: Box::new(net_icon(rx, tx)),
         pair: Some((fmt_net_rate(tx), BLUE)),
-        art: None,
+        picture: Picture::of_traffic(CYAN, rx, tx),
     });
     let sys = &snap.system;
     cards.push(Card {
@@ -560,7 +558,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         frac: sys.context_switches_ps.map(|v| (v / 100_000.0).min(1.0)),
         icon: Box::new(system_icon(cpu.load.unwrap_or(0.0) / 100.0)),
         pair: None,
-        art: None,
+        picture: Picture::new(Art::Tasks, TEAL, cpu.load.unwrap_or(0.0) / 100.0),
     });
     let draw = pw.battery.as_ref().and_then(|b| b.rate_mw).map(|r| r.unsigned_abs() as f32 / 1000.0).unwrap_or(0.0);
     cards.push(Card {
@@ -581,7 +579,7 @@ pub fn component_cards(ui: &mut Ui, cx: &TabCtx, height: f32) {
         frac: pw.gpu_power_w.map(|g| g / 100.0),
         icon: Box::new(power_icon(pw.ac_online == Some(true), draw)),
         pair: None,
-        art: None,
+        picture: mains(pw, if pw.ac_online == Some(true) { GREEN } else { AMBER }),
     });
 
     // a grid that uses the whole card: as many per row as fit at >= 150 pt, spread over the rows

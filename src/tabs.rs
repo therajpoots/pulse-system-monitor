@@ -17,7 +17,7 @@ use crate::snapshot::*;
 use crate::sources;
 use crate::table::{numbers, unless_zero, words, Column, Table};
 use crate::theme::*;
-use crate::tile_art::{self, Art};
+use crate::tile_art::{self, of_speed, Art, Picture};
 use crate::widgets::*;
 use crate::zoom;
 
@@ -455,6 +455,8 @@ pub(crate) struct Chip {
     /// Second value drawn under the first at the same size (network: down / up),
     /// with its own sparkline laid over the first one.
     pub pair: Option<ChipPair>,
+    /// The part it is about, which comes up under the pointer. Its colour is that of the tile.
+    pub picture: Option<Picture>,
 }
 
 pub(crate) struct ChipPair {
@@ -473,19 +475,17 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
         painter.rect_filled(rect.translate(vec2(0.0, 2.0)), 8.0, palette().shadow);
     }
     painter.rect_filled(rect, 8.0, CARD());
-    // the processor and the graphics cards have the colour of their maker, and under the pointer their picture
-    let art = Art::of(&chip.key).filter(|_| chip.frac.is_some());
-    let load = chip.frac.unwrap_or(0.0);
+    // every part has a colour, processor and graphics cards that of their maker, and under the pointer its picture
     let mut show = tile_art::Show::default();
     let mut ground = CARD().to_opaque();
-    if let Some(art) = art {
-        ground = lerp_color(ground, chip.color, tile_art::TINT);
-        painter.rect_filled(rect, 8.0, chip.color.gamma_multiply(tile_art::TINT));
-        show = tile_art::follow(ui, id, response.contains_pointer(), load);
-        art.draw(painter, &tile_art::Tile { rect, color: chip.color, ground, load, words: tile_art::Words::Left }, show);
+    if let Some(picture) = &chip.picture {
+        ground = lerp_color(ground, picture.color, tile_art::TINT);
+        painter.rect_filled(rect, 8.0, picture.color.gamma_multiply(tile_art::TINT));
+        show = tile_art::follow(ui, id, response.contains_pointer(), picture);
+        picture.draw(painter, rect, ground, tile_art::Words::Left, show);
         let edge = Rect::from_min_max(pos2(rect.left(), rect.top() + 8.0), pos2(rect.left() + 3.0, rect.bottom() - 8.0));
-        painter.rect_stroke(rect, 8.0, stroke(1.0, lerp_color(CARD_BORDER(), chip.color, 0.35)), egui::StrokeKind::Inside);
-        painter.rect_filled(edge, 1.5, chip.color);
+        painter.rect_stroke(rect, 8.0, stroke(1.0, lerp_color(CARD_BORDER(), picture.color, 0.35)), egui::StrokeKind::Inside);
+        painter.rect_filled(edge, 1.5, picture.color);
     } else {
         painter.rect_stroke(rect, 8.0, stroke(1.0, CARD_BORDER()), egui::StrokeKind::Inside);
     }
@@ -516,7 +516,7 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     // two arrows with their numbers say what they are where a title has no room above them
     let titled = chip.pair.is_none() || h >= 46.0;
     if titled {
-        let ink = if art.is_some() { tile_art::title_ink(chip.color, show) } else { MUTED() };
+        let ink = chip.picture.map_or_else(MUTED, |picture| tile_art::title_ink(picture.color, show));
         let (title, title_font) = fit_text(&text_painter, &chip.title, 9.5, 8.5, text_area.width() - 9.0, ink);
         compare(&title, &chip.title);
         write(&text_painter, pos2(rect.left() + 9.0, rect.top() + 9.0), title, title_font, ink);
@@ -549,16 +549,25 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
             let max_w = (text_area.width() - 20.0).max(20.0);
             arrow(&text_painter, pos2(x + 3.5, rect.top() + y1), false, chip.color);
             let (v1, f1) = fit_text(&text_painter, &chip.value, font, 10.0, max_w, TEXT());
-            text_painter.text(pos2(x + 10.0, rect.top() + y1), Align2::LEFT_CENTER, v1, f1, TEXT());
+            compare(&v1, &chip.value);
+            write(&text_painter, pos2(x + 10.0, rect.top() + y1), v1, f1, TEXT());
             arrow(&text_painter, pos2(x + 3.5, rect.top() + y2), true, pair.color2);
             let (v2, f2) = fit_text(&text_painter, &pair.value2, font, 10.0, max_w, TEXT());
-            text_painter.text(pos2(x + 10.0, rect.top() + y2), Align2::LEFT_CENTER, v2, f2, TEXT());
+            compare(&v2, &pair.value2);
+            write(&text_painter, pos2(x + 10.0, rect.top() + y2), v2, f2, TEXT());
             if h >= 56.0 && (h >= 64.0 || !narrow) {
                 let y3 = if h >= 64.0 { 55.0 } else { h - 8.0 };
                 let below = rect.top() + y3 - 6.0 > spark_bottom + 6.0;
                 let (p, w) = if below { (&wide_painter, wide_w) } else { (&text_painter, max_w + 10.0) };
-                let (l2, f3) = fit_text(p, &chip.line2, 9.5, 8.0, w, MUTED());
-                p.text(pos2(x, rect.top() + y3), Align2::LEFT_CENTER, l2, f3, MUTED());
+                let ink = brighter(MUTED(), 0.85);
+                let (l2, f3) = fit_text(p, &chip.line2, 9.5, 8.0, w, ink);
+                compare(&l2, &chip.line2);
+                write(p, pos2(x, rect.top() + y3), l2, f3, ink);
+            } else {
+                compare("", &chip.line2);
+            }
+            if chip.line1 != chip.line2 {
+                compare("", &chip.line1);
             }
         }
         None => {
@@ -635,13 +644,37 @@ pub(crate) fn draw_chip_in(ui: &mut Ui, rect: Rect, chip: &Chip, index: usize) {
     }
     let hover = match &chip.pair {
         // a second copy of the same words would only be in the way of the picture
-        _ if art.is_some() => missing.into_inner().join("\n"),
+        _ if chip.picture.is_some() => missing.into_inner().join("\n"),
         Some(pair) => format!("{}\ndown {}\nup {}\n{}\n{}", chip.title, chip.value, pair.value2, chip.line1, chip.line2),
         None => format!("{}\n{}\n{}\n{}", chip.title, chip.value, chip.line1, chip.line2),
     };
     if !hover.is_empty() {
         response.on_hover_text(hover);
     }
+}
+
+/// The watts that run into the battery, or out of it when they are below 0.
+pub(crate) fn battery_flow(power: &PowerSample) -> f32 {
+    let Some(battery) = &power.battery else { return 0.0 };
+    let watts = battery.rate_mw.map_or(0.0, |rate| rate as f32 / 1000.0);
+    match (battery.charging, battery.discharging) {
+        (true, _) => watts.abs().max(1.0),
+        (_, true) => -watts.abs().max(1.0),
+        _ => watts,
+    }
+}
+
+/// The current from the wall, as strong as what is known to be drawn from it.
+pub(crate) fn mains(power: &PowerSample, color: Color32) -> Picture {
+    let on = power.ac_online != Some(false);
+    Picture::new(Art::Mains, color, if on { (power.gpu_power_w.unwrap_or(0.0) / 150.0).clamp(0.2, 1.0) } else { 0.0 })
+}
+
+/// A hard disk turns; the others have no moving parts. Of several drives one without them counts.
+pub(crate) fn drive_art<'a>(drives: impl Iterator<Item = &'a DiskSample>, info: &StaticInfo) -> Art {
+    let turns = |drive: &DiskSample| drive.health.as_ref().and_then(|health| info.specs.disk(health.index)).is_some_and(|spec| spec.turns == Some(true));
+    let kinds: Vec<bool> = drives.map(turns).collect();
+    if !kinds.is_empty() && kinds.iter().all(|turns| *turns) { Art::HardDisk } else { Art::Ssd }
 }
 
 /// Every chip the overview can show, regardless of the user's selection.
@@ -681,6 +714,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
         spark_max: 100.0,
         frac: snap.cpu.load.map(|u| u / 100.0),
         pair: None,
+        picture: snap.cpu.load.map(|load| Picture::new(Art::Processor, brand::processor(), load / 100.0)),
     });
 
     // RAM
@@ -697,6 +731,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
         spark_max: 100.0,
         frac: mem_frac,
         pair: None,
+        picture: mem_frac.map(|full| Picture::new(Art::Memory, PURPLE, full).at_pace(0.35 + 0.5 * full)),
     });
 
     // GPUs
@@ -738,6 +773,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
             spark_max: 100.0,
             frac: load.map(|l| l / 100.0),
             pair: None,
+            picture: load.map(|load| Picture::new(Art::Card, brand::card(g), load / 100.0)),
         });
     }
     if snap.gpus.is_empty() {
@@ -752,6 +788,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
             spark_max: 100.0,
             frac: None,
             pair: None,
+            picture: None,
         });
     }
 
@@ -768,6 +805,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
         spark_max: f32::NAN,
         frac,
         pair: None,
+        picture: Some(Picture::new(Art::Screen, GREEN, frac.unwrap_or(0.0))),
     });
 
     // POWER
@@ -831,6 +869,10 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
         spark_max: f32::NAN,
         frac: pw.battery_pct.map(|p| p as f32 / 100.0),
         pair: None,
+        picture: Some(match pw.battery_pct {
+            Some(pct) => Picture::of_battery(ORANGE, pct as f32 / 100.0, battery_flow(pw)),
+            None => mains(pw, ORANGE),
+        }),
     });
 
     // DISK
@@ -861,6 +903,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
         spark_max: 100.0,
         frac: busy.map(|b| b / 100.0),
         pair: None,
+        picture: Some(Picture::new(drive_art(snap.disks.iter().filter(|d| d.name != "_Total"), cx.info), AMBER, busy.unwrap_or(0.0) / 100.0)),
     });
 
     // NET
@@ -890,6 +933,7 @@ pub(crate) fn build_chips(cx: &TabCtx) -> Vec<Chip> {
         spark_max: f32::NAN,
         frac: None,
         pair: Some(ChipPair { value2: fmt_net_rate(tx), spark2: recent("net.tx"), color2: BLUE }),
+        picture: Some(Picture::of_traffic(CYAN, rx, tx)),
     });
     chips.push(crate::tabs_data::chip(cx));
     // auto-scale sparks with NaN max (a pair shares one scale so down and up are comparable)
@@ -930,6 +974,7 @@ pub fn overview_bar(ui: &mut Ui, cx: &TabCtx, state: &mut TabState) {
             spark_max: 1.0,
             frac: None,
             pair: None,
+            picture: None,
         });
     }
 
@@ -1439,6 +1484,7 @@ pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
         TopBy::Memory => ("TOP MEMORY CONSUMERS", PURPLE, &TOP_MEMORY),
         TopBy::Io => ("TOP DISK I/O", AMBER, &TOP_IO),
     };
+    let drive = drive_art(snap.disks.iter().filter(|d| d.name != "_Total"), cx.info);
     flow.card(|ui| {
         section(ui, title, Some(&format!("{} processes · live", snap.processes.len())));
         let height = zoom::list_height(ui, Table::natural(FIRST, FIRST, false), f32::INFINITY);
@@ -1473,11 +1519,13 @@ pub(crate) fn top_processes_card(flow: &mut Flow, cx: &TabCtx, by: TopBy) {
                     TopBy::Memory => {
                         pen.number(&fmt_bytes(p.ws));
                         pen.number(&fmt_bytes(p.private_bytes));
-                        pen.colored_number(&fmt_bytes(p.ws_private), color);
+                        let share = (p.ws_private as f64 / whole * 100.0) as f32;
+                        pen.part(Art::Memory, &fmt_bytes(p.ws_private), share, 100.0, color);
                     }
                     TopBy::Io => {
-                        pen.colored_number(&unless_zero(p.io_read_bps, || fmt_rate(p.io_read_bps)), color);
-                        pen.colored_number(&unless_zero(p.io_write_bps, || fmt_rate(p.io_write_bps)), color);
+                        for bps in [p.io_read_bps, p.io_write_bps] {
+                            pen.part(drive, &unless_zero(bps, || fmt_rate(bps)), of_speed(bps) * 100.0, 300.0, color);
+                        }
                     }
                 }
                 pen.bar(by.amount(p) / whole, color);
@@ -1834,7 +1882,7 @@ fn gpu_processes(ui: &mut Ui, gpu: &GpuSample, i: usize) {
             }
             for bytes in [p.dedicated, p.shared] {
                 let text = unless_zero((bytes >> 20) as f64, || fmt_bytes(bytes));
-                pen.share(&text, if bytes < 1 << 20 { 0.0 } else { (bytes as f64 / vram) as f32 }, TEAL);
+                pen.part(Art::Memory, &text, if bytes < 1 << 20 { 0.0 } else { (bytes as f64 / vram * 100.0) as f32 }, 100.0, TEAL);
             }
             match known {
                 Some(n) if n.compute => pen.tag(if n.graphics { "CUDA + 3D" } else { "CUDA" }, NV_GREEN),
@@ -3477,6 +3525,7 @@ mod tests {
             spark_max: 10.0,
             frac: (!pair).then_some(0.5),
             pair: pair.then(|| ChipPair { value2: "115.7 Mb/s".to_owned(), spark2: vec![1.0, 2.0, 1.0], color2: BLUE }),
+            picture: Some(Picture::of_traffic(CYAN, 1e6, 1e5)),
         };
         for pair in [false, true] {
             for width in [92.0, 112.0, 150.0, 220.0, 320.0] {

@@ -375,7 +375,7 @@ fn heavy_lists(ui: &mut Ui, snap: &Snapshot) {
             pen.about(p.pid, false);
             pen.process(p.pid, &p.name, "");
             pen.number(&p.pid.to_string());
-            pen.colored_number(&fmt_bytes(p.ws_private), PURPLE);
+            pen.part(Art::Memory, &fmt_bytes(p.ws_private), (p.ws_private as f64 / total * 100.0) as f32, 100.0, PURPLE);
             pen.bar(p.ws_private as f64 / total, PURPLE);
         });
     });
