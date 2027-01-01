@@ -42,7 +42,7 @@ seen_by_somebody() {
 echo "=== in the same network"
 shown pulse-near --share
 # "Add a PC", the one that answered, its code, "Add it"
-looks my-pcs "4 click 617,400; 8.5 click 1040,423; 9.5 click 1159,558; 10 type $code; 11.5 click 871,626"
+looks my-pcs "4 click 617,400; 8.5 click 1040,432; 9.5 click 1159,570; 10 type $code; 11.5 click 871,638"
 seen_by_somebody pulse-near
 
 echo "=== by its code alone"
