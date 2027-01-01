@@ -38,7 +38,6 @@ impl Json {
         }
     }
 
-    #[cfg(not(windows))]
     pub fn truth(&self) -> Option<bool> {
         match self {
             Json::Truth(truth) => Some(*truth),

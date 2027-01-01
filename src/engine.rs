@@ -216,6 +216,9 @@ impl Worker {
         if services.persist || datause::for_a_real_picture() {
             self.trail.tick(services, snap, &set);
         }
+        if services.persist || share::for_a_picture() {
+            self.share.tick(services, snap, info, &set);
+        }
         if services.persist {
             self.health.tick(snap, info, services, &set);
             self.profiles.tick(services, snap, &set);
@@ -224,7 +227,6 @@ impl Worker {
             let gpu_job = services.training.lock().is_ok_and(|training| training.active.iter().any(|run| !run.idle()));
             self.clean.tick(services, &set, gpu_job);
             self.devices.tick(services, snap);
-            self.share.tick(services, snap, info, &set);
             if (snap.t_unix - self.slowly).abs() >= 30.0 {
                 self.slowly = snap.t_unix;
                 self.starts.tick(snap.t_unix);

@@ -54,6 +54,7 @@ macro_rules! here {
     };
 }
 
+mod afar;
 mod alerts;
 mod appicon;
 mod autoclean;
@@ -281,6 +282,8 @@ struct Options {
     pcs: bool,
     /// No window: only show this PC to the others.
     share: bool,
+    /// With `--share`: also over the internet.
+    internet: bool,
     bench: Option<String>,
     pi_seconds: Option<u64>,
     bench_view: Option<String>,
@@ -312,6 +315,7 @@ fn parse_args() -> Options {
         network_window: false,
         pcs: false,
         share: false,
+        internet: false,
         bench: None,
         pi_seconds: None,
         bench_view: None,
@@ -344,6 +348,7 @@ fn parse_args() -> Options {
             "--network" => opts.network_window = true,
             "--pcs" => opts.pcs = true,
             "--share" => opts.share = true,
+            "--internet" => opts.internet = true,
             "--bench" => opts.bench = args.next(),
             "--bench-view" => opts.bench_view = args.next(),
             "--section" => opts.section = args.next(),
@@ -473,7 +478,7 @@ fn main() -> eframe::Result {
     let automation = opts.screenshot.is_some() || std::env::var_os("PULSE_ALLOW_MULTIPLE").is_some();
     if !automation && !claim(&opts) {
         if opts.share {
-            println!("Pulse runs on this PC already. Click the name of the PC at the top left of its window and switch \"Show this PC to my other PCs\" on.");
+            println!("Pulse runs on this PC already. Click the name of the PC at the top left of its window, and choose there from where it may be seen.");
         }
         return Ok(());
     }
@@ -486,6 +491,8 @@ fn main() -> eframe::Result {
     let mut user = UserSettings::from_store(&store);
     if opts.share {
         user.share_on = true;
+        // without a window nobody could switch it off again
+        user.share_far = opts.internet || (cfg!(windows) && user.share_far);
         if secret::read_code(&user.share_code).is_none() {
             user.share_code = secret::new_code().unwrap_or_default();
         }
@@ -629,13 +636,26 @@ fn share_only(user: UserSettings, mut store: Store) -> eframe::Result {
     say(format!("  Address  {place}{}", if user.share_port == share::PORT { String::new() } else { format!(":{}", user.share_port) }));
     say(format!("  Code     {}\n", user.share_code));
     say("On the other PC open Pulse, click its name at the top left, choose \"Add a PC\" and type both.".to_owned());
-    say(format!("Port {} (TCP and UDP) has to be open in the firewall of this PC. Ctrl+C ends it.\n", user.share_port));
+    say(format!("Port {} (TCP and UDP) has to be open in the firewall of this PC.", user.share_port));
+    say(if user.share_far {
+        "From anywhere else the code alone is enough: choose \"Over the internet\" there.".to_owned()
+    } else {
+        "Only for PCs in your own network. With --internet as well it can be seen from anywhere, with the same code.".to_owned()
+    });
+    say("Ctrl+C ends it.\n".to_owned());
     let mut before = share::Status::default();
     loop {
         std::thread::sleep(Duration::from_secs(2));
         let status = share::status();
         if status.trouble != before.trouble {
             status.trouble.iter().for_each(|why| say(why.clone()));
+        }
+        if status.afar != before.afar {
+            match &status.afar {
+                afar::Afar::Ready => say("Ready for the internet.".to_owned()),
+                afar::Afar::Trouble(why) => say(format!("Not to be reached over the internet: {why}")),
+                _ => {}
+            }
         }
         if status.viewers != before.viewers {
             let time = when::time(when::now(), sources::win::local_utc_offset_seconds());

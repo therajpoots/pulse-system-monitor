@@ -1035,6 +1035,7 @@ pub fn ways_page(ui: &mut Ui, cx: &TabCtx, state: &mut TabState, sheet: &mut She
     match step {
         Some(Step::Open(what)) => win::shell_open(what),
         Some(Step::Network) => tabs::open_network_page(ui, "connections"),
+        Some(Step::Pcs) => crate::tabs_pcs::ask(ui.ctx()),
         Some(Step::Raise) => tabs::relaunch(ui.ctx(), state, cx.args, Tab::Privacy, &["--section", "ways"]),
         Some(Step::Hosts) => win::show_in_folder(&std::path::Path::new(&crate::sources::wincheck::windows_folder()).join(r"System32\drivers\etc\hosts")),
         None => {}
@@ -1124,7 +1125,7 @@ fn ways(ui: &mut Ui, doors: &[Door], height: Option<f32>) -> Option<Step> {
         return step;
     }
     let count = doors.len() as f32;
-    let row = height.filter(|_| !zoom::in_sheet()).map_or(46.0, |height| ((height - 2.0 - gap * (count - 1.0)) / count).floor().clamp(38.0, 66.0));
+    let row = height.filter(|_| !zoom::in_sheet()).map_or(46.0, |height| ((height - 2.0 - gap * (count - 1.0)) / count).floor().clamp(36.0, 66.0));
     for door in doors {
         // the sheet has room for everything
         let lines = if zoom::in_sheet() { door.list.len() } else { 0 };

@@ -311,6 +311,9 @@ pub struct UserSettings {
     pub share_on: bool,
     pub share_code: String,
     pub share_port: u16,
+    /// Also from anywhere (`afar`), and the server with the mailbox in which the two find each other.
+    pub share_far: bool,
+    pub far_server: String,
     /// The other PCs that are shown here (`peers`).
     pub peers: String,
     /// The small battery next to the clock, the keys that switch the limit, and the program file for
@@ -511,6 +514,8 @@ impl Default for UserSettings {
             share_on: false,
             share_code: String::new(),
             share_port: crate::share::PORT,
+            share_far: false,
+            far_server: crate::afar::POST.to_owned(),
             peers: String::new(),
             charge_icon: true,
             charge_keys: true,
@@ -904,6 +909,8 @@ impl UserSettings {
             fans_refused: text("fans_refused", &d.fans_refused),
             clocks_refused: text("clocks_refused", &d.clocks_refused),
             share_on: b("share_on", d.share_on),
+            share_far: b("share_far", d.share_far),
+            far_server: text("far_server", &d.far_server),
             share_code: text("share_code", &d.share_code),
             share_port: store.get("share_port").and_then(|v| v.parse().ok()).filter(|port| *port >= 1024).unwrap_or(d.share_port),
             peers: text("peers", &d.peers),
@@ -1103,6 +1110,8 @@ impl UserSettings {
         store.set("fans_refused", self.fans_refused.clone());
         store.set("clocks_refused", self.clocks_refused.clone());
         store.set("share_on", flag(self.share_on));
+        store.set("share_far", flag(self.share_far));
+        store.set("far_server", one_line(&self.far_server));
         store.set("share_code", one_line(&self.share_code));
         store.set("share_port", self.share_port.to_string());
         store.set("peers", one_line(&self.peers));

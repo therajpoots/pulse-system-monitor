@@ -2,7 +2,7 @@
 //! certificates of the system. What is asked goes in through standard input, so that no address with a
 //! secret in it shows up in the list of processes.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 
 use super::has;
@@ -103,6 +103,23 @@ pub fn get(url: &str, accept: &str) -> Result<Reply, String> {
         };
     }
     Ok(ask(url, &[&format!("Accept: {accept}")], None)?)
+}
+
+/// Reads an answer that has no end, line by line, until `take` says no, the other side hangs up, or nothing
+/// came for so many seconds.
+pub fn follow(url: &str, silence_s: u32, take: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
+    let mut child = curl(url, &["Accept: application/x-ndjson"], None, &["--fail", "-N", "--speed-limit", "1", "--speed-time", &silence_s.to_string()])?;
+    let Some(stream) = child.stdout.take() else { return Err("nothing came".to_owned()) };
+    for line in BufReader::new(stream).lines() {
+        let Ok(line) = line else { break };
+        if !take(line.trim()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(());
+        }
+    }
+    let done = child.wait_with_output().map_err(|e| e.to_string())?;
+    if done.status.success() { Ok(()) } else { Err(reason(done.status.code(), &String::from_utf8_lossy(&done.stderr))) }
 }
 
 /// Hands the bytes of a file to `take`, piece by piece, until it says no.

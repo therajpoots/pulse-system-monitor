@@ -107,6 +107,7 @@ fn of_a_way(title: &str) -> Option<Icon> {
         "WHO SEES YOUR WEBSITES" => Icon::Search,
         "ADDED CERTIFICATES" => Icon::Check,
         "WHAT PULSE CANNOT SEE" => Icon::Eye,
+        "PULSE ITSELF" => Icon::Pulse,
         _ => return None,
     })
 }

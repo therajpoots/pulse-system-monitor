@@ -98,6 +98,20 @@ impl Answer {
         if done == 0 { Err(reason()) } else { Ok(got as usize) }
     }
 
+    /// Waits until something is there and takes it; empty at the end.
+    fn next_piece(&mut self) -> Result<Vec<u8>, String> {
+        let mut waiting = 0u32;
+        if unsafe { WinHttpQueryDataAvailable(self.request.0, &mut waiting) } == 0 {
+            return Err(reason());
+        }
+        let mut piece = vec![0u8; waiting.min(8192) as usize];
+        if !piece.is_empty() {
+            let got = self.read(&mut piece)?;
+            piece.truncate(got);
+        }
+        Ok(piece)
+    }
+
     /// Text of at most `most` bytes.
     fn text(&mut self, most: usize) -> Result<String, String> {
         let mut all = Vec::new();
@@ -115,6 +129,12 @@ impl Answer {
 /// Sends a request and waits for the beginning of the answer. Windows follows redirections, but
 /// never from a secure address to an open one.
 fn ask(verb: &str, url: &str, headers: &str, body: &[u8]) -> Result<Answer, NoAnswer> {
+    // a mobile line may take half a minute for an answer
+    ask_with(verb, url, headers, body, if verb == "POST" { 30_000 } else { 15_000 })
+}
+
+/// `patience`: how long the other side may say nothing, in milliseconds.
+fn ask_with(verb: &str, url: &str, headers: &str, body: &[u8], patience: i32) -> Result<Answer, NoAnswer> {
     let fail = |sent: bool| NoAnswer { text: reason(), sent };
     let target = parse(url).ok_or_else(|| NoAnswer { text: "the address has to start with https:// or http://".to_owned(), sent: false })?;
     let agent = wide(concat!("Pulse/", env!("CARGO_PKG_VERSION")));
@@ -124,8 +144,7 @@ fn ask(verb: &str, url: &str, headers: &str, body: &[u8]) -> Result<Answer, NoAn
         if session.0.is_null() {
             return Err(fail(false));
         }
-        // a mobile line may take half a minute for an answer
-        WinHttpSetTimeouts(session.0, 8_000, 8_000, 10_000, if verb == "POST" { 30_000 } else { 15_000 });
+        WinHttpSetTimeouts(session.0, 8_000, 8_000, 10_000, patience);
         let connection = Handle(WinHttpConnect(session.0, wide(target.host).as_ptr(), target.port, 0));
         if connection.0.is_null() {
             return Err(fail(false));
@@ -160,6 +179,30 @@ pub fn post_json(url: &str, json: &str) -> Result<Reply, NoAnswer> {
 pub fn get(url: &str, accept: &str) -> Result<Reply, String> {
     let mut answer = ask("GET", url, &format!("Accept: {accept}\r\n"), &[])?;
     Ok(Reply { status: answer.status, body: answer.text(2 << 20)? })
+}
+
+/// Reads an answer that has no end, line by line, until `take` says no, the other side hangs up, or nothing
+/// came for so many seconds.
+pub fn follow(url: &str, silence_s: u32, take: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
+    const LONGEST: usize = 1 << 20;
+    let mut answer = ask_with("GET", url, "Accept: application/x-ndjson\r\n", &[], silence_s as i32 * 1000)?;
+    if answer.status != 200 {
+        return Err(format!("the server answered {}", answer.status));
+    }
+    let mut rest: Vec<u8> = Vec::new();
+    loop {
+        let piece = answer.next_piece()?;
+        if piece.is_empty() || rest.len() > LONGEST {
+            return Ok(());
+        }
+        rest.extend(piece);
+        while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = rest.drain(..=end).collect();
+            if !take(String::from_utf8_lossy(&line).trim()) {
+                return Ok(());
+            }
+        }
+    }
 }
 
 /// Hands the bytes of a file to `take`, piece by piece, until it says no.

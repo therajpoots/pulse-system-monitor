@@ -79,6 +79,8 @@ pub enum Step {
     Open(&'static str),
     /// The connections of every program, in Pulse.
     Network,
+    /// From where this PC may be looked at, in Pulse.
+    Pcs,
     /// The file that leads names to other addresses.
     Hosts,
     /// Pulse opens again with the rights of an administrator.
@@ -144,6 +146,9 @@ struct Now {
     names: Vec<std::net::IpAddr>,
     /// The addresses of this PC.
     own: Vec<std::net::IpAddr>,
+    /// Whether Pulse shows this PC to others, in the own network and over the internet, and who looks.
+    shown: (bool, bool),
+    viewers: Vec<String>,
 }
 
 #[derive(Default)]
@@ -177,11 +182,14 @@ pub fn keep_fresh(ctx: &egui::Context, snap: &Snapshot, utc_offset: i64, every: 
     state.busy = true;
     state.asked = now;
     drop(state);
+    let set = crate::engine::settings();
     let mut facts = Now {
         programs: snap.processes.iter().map(|process| (process.pid, process.name.clone())).collect(),
         waiting: ports(&snap.connections),
         names: snap.adapters.iter().filter(|adapter| adapter.up && !adapter.gateways.is_empty()).flat_map(|adapter| adapter.dns_servers.iter().copied()).collect(),
         own: snap.adapters.iter().flat_map(|adapter| adapter.addresses.iter().copied()).collect(),
+        shown: (set.share_on, set.share_far),
+        viewers: crate::share::status().viewers,
     };
     let ctx = ctx.clone();
     let begun = std::thread::Builder::new().name("ways into the PC".to_owned()).spawn(move || {
@@ -225,6 +233,7 @@ fn look(facts: &Now, now: f64, utc_offset: i64) -> Vec<Door> {
         signed_in(doors::sign_ins(DAYS, &facts.own), now, utc_offset),
         people(&doors::accounts(), safe.open_password),
         services(&SERVICES.map(|(service, what)| (what, doors::is_running(service)))),
+        pulse(facts.shown, &facts.viewers),
         firewall(&safe.firewall, safe.other_firewall.as_deref()),
         waiting(&facts.waiting, &facts.programs, &files),
         detour(safe.proxy.as_deref(), &wincheck::hosts().0),
@@ -234,6 +243,25 @@ fn look(facts: &Now, now: f64, utc_offset: i64) -> Vec<Door> {
     put_in_order(&mut doors);
     doors.push(blind());
     doors
+}
+
+/// Pulse shows this PC to the other PCs of its user when he wants that: a way in like any other.
+fn pulse((near, far): (bool, bool), viewers: &[String]) -> Door {
+    const TITLE: &str = "PULSE ITSELF";
+    let from = match (near, far) {
+        (false, false) => "",
+        (true, false) => "from your own network",
+        (false, true) => "from anywhere on the internet",
+        (true, true) => "from your own network and from anywhere on the internet",
+    };
+    let door = if from.is_empty() {
+        Door::new(TITLE, Level::Good, "closed", "No other PC can look at this one through Pulse. That changes only when you switch it on under My PCs.")
+    } else {
+        let word = if viewers.is_empty() { "with your code" } else { "looked at now" };
+        let text = format!("Whoever has your code can see the load, the heat and the busiest programs of this PC {from}, and change nothing. A new code locks everybody out.");
+        Door::new(TITLE, Level::Info, word, text).of(viewers.iter().map(|who| format!("{who} looks at this moment")).collect())
+    };
+    Door { step: Some(("Open My PCs", Step::Pcs)), ..door }
 }
 
 /// What no program can promise.
@@ -497,6 +525,7 @@ mod samples {
             signed_in(Ok(doors::SignIns::default()), now, 0),
             people(&[account("demo", true), account("Guest room", false)], false),
             services(&SERVICES.map(|(_, what)| (what, false))),
+            pulse((true, false), &[]),
             firewall(&[("private", true), ("public", true)], None),
             waiting(&[(1, 27036), (3, 3000)], &programs, &files),
             detour(None, &[]),
@@ -519,7 +548,7 @@ mod tests {
 
     #[test]
     fn a_closed_house() {
-        let closed = [desktop(false, &[]), control(&[(1, "explorer".to_owned())], &[]), folders(&[]), signed_in(Ok(doors::SignIns::default()), 0.0, 0), services(&[("x", false)]), firewall(&[("private", true)], None), detour(None, &[]), roots(Some(&[]))];
+        let closed = [desktop(false, &[]), control(&[(1, "explorer".to_owned())], &[]), folders(&[]), signed_in(Ok(doors::SignIns::default()), 0.0, 0), services(&[("x", false)]), pulse((false, false), &[]), firewall(&[("private", true)], None), detour(None, &[]), roots(Some(&[]))];
         assert!(closed.iter().all(|door| door.level == Level::Good && door.list.is_empty()));
     }
 
@@ -539,6 +568,10 @@ mod tests {
         assert_eq!(firewall(&[("private", true), ("public", false)], None).list, ["Off in public networks"]);
         assert_eq!(firewall(&[("public", false)], Some("Norton")).level, Level::Good);
         assert_eq!(detour(Some("10.0.0.1:8080"), &[]).word, "proxy");
+        let shown = pulse((false, true), &["DESK (internet)".to_owned()]);
+        assert_eq!((shown.level, shown.word.as_str(), shown.step.map(|(_, step)| step)), (Level::Info, "looked at now", Some(Step::Pcs)));
+        assert!(shown.text.contains("anywhere") && shown.list == ["DESK (internet) looks at this moment"]);
+        assert!(!pulse((true, false), &[]).text.contains("internet"));
         let sent = |name: &str, address: &str| (name.to_owned(), address.to_owned());
         let away = detour(None, &[sent("bank.example", "203.0.113.5"), sent("a.example", "203.0.113.9"), sent("b.example", "203.0.113.9")]);
         assert_eq!(away.list, ["2 names are sent to 203.0.113.9, such as a.example", "bank.example is sent to 203.0.113.5"]);
@@ -582,9 +615,9 @@ mod tests {
 
     #[test]
     fn this_pc_has_an_answer_for_every_door() {
-        let facts = Now { programs: Vec::new(), waiting: Vec::new(), names: vec!["8.8.8.8".parse().unwrap()], own: Vec::new() };
+        let facts = Now { programs: Vec::new(), waiting: Vec::new(), names: vec!["8.8.8.8".parse().unwrap()], own: Vec::new(), shown: (false, false), viewers: Vec::new() };
         let doors = look(&facts, when::now(), 0);
-        assert_eq!((doors.len(), doors.last().map(|door| door.title)), (12, Some("WHAT PULSE CANNOT SEE")));
+        assert_eq!((doors.len(), doors.last().map(|door| door.title)), (13, Some("WHAT PULSE CANNOT SEE")));
         assert!(doors.iter().all(|door| !door.word.is_empty() && !door.text.is_empty()));
         assert!(doors.iter().any(|door| door.list == ["Google (8.8.8.8)"]));
     }
