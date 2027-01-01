@@ -282,7 +282,7 @@ pub fn bright(color: Color32) -> Color32 {
 fn processor(p: &Painter, tile: &Tile, turn: f32) {
     const PINS: i32 = 5;
     const CELLS: i32 = 4;
-    let Tile { rect, color, ground, load, words } = *tile;
+    let Tile { rect, color, ground, load, words, .. } = *tile;
     let load = load.clamp(0.0, 1.0);
     let (w, h) = (rect.width(), rect.height());
     let (side, x) = match words {
@@ -464,6 +464,65 @@ pub fn words(painter: &Painter, at: Pos2, align: Align2, text: String, font: Fon
     }
     painter.galley(rect.min, galley, color);
     rect
+}
+
+/// All pictures beside each other at the sizes they have on the pages, for a look at them: `PULSE_SAMPLE_ART`.
+#[cfg(feature = "samples")]
+pub mod gallery {
+    use super::*;
+    use egui::{Area, Order};
+
+    pub fn show(ctx: &egui::Context) {
+        if std::env::var_os("PULSE_SAMPLE_ART").is_none() {
+            return;
+        }
+        let all = [
+            (Art::Processor, BLUE, 0.6, 0.0, "CPU"),
+            (Art::Card, NV_GREEN, 0.9, 0.0, "GPU T1200"),
+            (Art::Memory, PURPLE, 0.62, 0.0, "MEMORY"),
+            (Art::Ssd, AMBER, 0.7, 0.0, "DISK"),
+            (Art::HardDisk, AMBER, 0.7, 0.0, "HARD DISK"),
+            (Art::Internet, CYAN, 0.8, 0.5, "NETWORK"),
+            (Art::Battery, GREEN, 0.7, 0.5, "BATTERY"),
+            (Art::Battery, ORANGE, 0.35, -0.5, "POWER"),
+            (Art::Mains, GREEN, 0.6, 0.0, "POWER"),
+            (Art::Screen, GREEN, 0.9, 0.0, "FPS"),
+            (Art::Data, TEAL, 0.0, 0.0, "DATA TODAY"),
+            (Art::Tasks, TEAL, 0.5, 0.0, "SYSTEM"),
+        ];
+        Area::new(Id::new("art gallery")).order(Order::Foreground).fixed_pos(pos2(0.0, 0.0)).show(ctx, |ui| {
+            let painter = ui.painter();
+            painter.rect_filled(ctx.screen_rect(), 0.0, BG());
+            let show = Show { shown: 1.0, turn: ctx.input(|i| i.time) as f32 * 0.9 };
+            let places = [(vec2(158.0, 66.0), Words::Left), (vec2(98.0, 52.0), Words::Left), (vec2(190.0, 104.0), Words::From(74.0)), (vec2(172.0, 48.0), Words::Over)];
+            for (n, (art, color, load, second, title)) in all.into_iter().enumerate() {
+                let (mut x, y) = (10.0 + (n % 2) as f32 * 750.0, 10.0 + (n / 2) as f32 * 112.0);
+                let ground = lerp_color(CARD().to_opaque(), color, TINT);
+                for (size, place) in places {
+                    let rect = Rect::from_min_size(pos2(x, y), size);
+                    painter.rect_filled(rect, CORNER, ground);
+                    art.draw(painter, &Tile { rect, color, ground, load, second, words: place }, show);
+                    let left = rect.left() + match place {
+                        Words::From(from) => from,
+                        Words::Left => 9.0,
+                        Words::Over => 42.0,
+                    };
+                    let write = |down: f32, text: &str, size: f32, ink: Color32| words(painter, pos2(left, rect.top() + down), Align2::LEFT_CENTER, text.to_owned(), FontId::proportional(size), ink, ground, show);
+                    write(10.0, title, 9.5, title_ink(color, show));
+                    write(28.0, "64%", 18.0, TEXT());
+                    if size.y > 60.0 {
+                        write(46.0, "20.1 / 31.7 GiB", 9.5, TEXT());
+                    }
+                    x += size.x + 10.0;
+                }
+                let cell = Rect::from_min_size(pos2(x, y), vec2(70.0, 20.0));
+                painter.rect_filled(cell, 4.0, ground);
+                art.draw_small(painter, &Tile { rect: cell, color, ground, load: load * 0.3, second, words: Words::Left }, show);
+                words(painter, cell.right_center() - vec2(6.0, 0.0), Align2::RIGHT_CENTER, "412 MiB".to_owned(), FontId::monospace(11.0), TEXT(), ground, show);
+            }
+            ctx.request_repaint();
+        });
+    }
 }
 
 #[cfg(test)]

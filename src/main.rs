@@ -2020,6 +2020,8 @@ impl eframe::App for App {
         if std::env::var_os("PULSE_EMBED").is_some() {
             ctx.set_embed_viewports(true);
         }
+        #[cfg(feature = "samples")]
+        tile_art::gallery::show(ctx);
         self.finish_question(ctx);
         self.plan_question(ctx);
         if minimized {

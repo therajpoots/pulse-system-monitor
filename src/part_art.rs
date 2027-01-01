@@ -4,7 +4,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use egui::{pos2, vec2, Color32, Mesh, Painter, Pos2, Rect, Shape, StrokeKind, Vec2};
+use egui::{pos2, vec2, Mesh, Painter, Pos2, Rect, Shape, StrokeKind, Vec2};
 
 use crate::theme::*;
 use crate::tile_art::{along, bright, contacts, edge_light, Tile, Words, SMALL};
