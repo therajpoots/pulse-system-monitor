@@ -10,6 +10,40 @@ export DEBIAN_FRONTEND=noninteractive
 . /etc/os-release
 echo "=== $PRETTY_NAME, block \"$block\""
 
+# The distribution's own servers have to answer first. When they do not, that says nothing about
+# Pulse: the log says so, and a release does not wait for them.
+catalogue() {
+    if command -v apt-get >/dev/null; then
+        apt-get update -q -o APT::Update::Error-Mode=any
+    elif command -v dnf >/dev/null; then
+        dnf -q makecache
+    elif command -v zypper >/dev/null; then
+        zypper -n -q refresh
+    elif command -v pacman >/dev/null; then
+        pacman -Syy --noconfirm
+    elif command -v xbps-install >/dev/null; then
+        xbps-install -S
+    elif command -v apk >/dev/null; then
+        apk update -q
+    fi
+}
+tries=0
+until catalogue > /tmp/catalogue.txt 2>&1; do
+    tries=$((tries + 1))
+    tail -n 2 /tmp/catalogue.txt
+    if [ "$tries" -ge 5 ]; then
+        echo "::warning title=$PRETTY_NAME not checked::Its own download servers do not answer at the moment."
+        exit 0
+    fi
+    # Rocky Linux: its list of mirrors can be empty while its main server is there
+    for source in /etc/yum.repos.d/rocky*.repo; do
+        [ -e "$source" ] || continue
+        echo "--- $source: from the main server"
+        sed -i -e 's/^mirrorlist=/#mirrorlist=/' -e 's/^#baseurl=/baseurl=/' "$source"
+    done
+    sleep 20
+done
+
 # a desktop has these, a small container does not
 if command -v apt-get >/dev/null; then
     apt-get update -q >/dev/null
